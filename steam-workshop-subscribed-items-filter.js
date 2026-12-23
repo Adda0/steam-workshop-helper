@@ -1,11 +1,13 @@
 // ==UserScript==
 // @name         Steam Workshop - Hide Subscribed Items
 // @namespace    https://github.com/yourname
-// @version      2.0.0
-// @description  Adds a toggle button to hide items you're already subscribed to on Steam Workshop browse pages
+// @version      2.1.0
+// @description  Adds a toggle button to hide items you're already subscribed to on Steam Workshop browse pages and user workshop lists
 // @author       you
 // @match        https://steamcommunity.com/workshop/browse/*
 // @match        https://steamcommunity.com/app/*/workshop/*
+// @match        https://steamcommunity.com/id/*/myworkshopfiles*
+// @match        https://steamcommunity.com/profiles/*/myworkshopfiles*
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @run-at       document-idle
@@ -32,8 +34,14 @@
     // colour, not by class: a checkmark badge only counts as "subscribed" when
     // its background is dark and achromatic. A palette change therefore fails
     // visibly (nothing gets hidden) instead of silently hiding accepted items.
+    //
+    // User workshop lists (/id/<name>/myworkshopfiles/) are still the old
+    // server-rendered page: each card carries a
+    // <div class="user_action_history_icon subscribed"> that Steam renders with
+    // display:none unless you are subscribed. Those class names are not hashed.
     const ITEM_LINK_SELECTOR = 'a[href*="/sharedfiles/filedetails/"]';
     const CHECK_ICON_SELECTOR = 'svg.SVGIcon_Check';
+    const LEGACY_SUBSCRIBED_SELECTOR = '.user_action_history_icon.subscribed';
     const ITEM_ID_RE = /\/sharedfiles\/filedetails\/\?id=(\d+)/;
     const MULTI = Symbol('multiple items');
 
@@ -111,6 +119,11 @@
         for (const icon of card.querySelectorAll(CHECK_ICON_SELECTOR)) {
             const badge = icon.parentElement;
             if (badge && isNeutralBadge(getComputedStyle(badge).backgroundColor)) return true;
+        }
+        // Computed display is the element's own value, unaffected by the card
+        // itself being hidden by this script.
+        for (const icon of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR)) {
+            if (getComputedStyle(icon).display !== 'none') return true;
         }
         return false;
     }
