@@ -1,6 +1,37 @@
 import { bbLink, renderBBCode } from './bbcode.js';
-import { DETAILS_BATCH, DETAILS_COLUMNS, detailsRow, fetchDetails, itemDetails } from './details.js';
+import {
+	cardTitle,
+	findCards,
+	isSubscribed,
+	ITEM_LINK_SELECTOR,
+	itemId,
+	LEGACY_SUBSCRIBED_SELECTOR,
+	sortCards,
+} from './cards.js';
+import { COPY_FORMATS } from './copy-formats.js';
+import { DETAILS_BATCH, fetchDetails, itemDetails } from './details.js';
+import {
+	downloadJson,
+	makeDialog,
+	makeDialogButton,
+	pickJsonFile,
+	setControlDisabled,
+	setControlLabel,
+	setText,
+	setTitle,
+} from './dom.js';
+import { icon } from './icons.js';
 import { parseItemPage } from './item-page.js';
+import { log } from './log.js';
+import { IS_DETAILS_PAGE, IS_PAGED_LIST, ITEM_SUBSCRIBE_SELECTOR, listingKey, pageAppId } from './page.js';
+import {
+	fetchChangelog,
+	fetchCollectionIds,
+	loadMySubscriptions,
+	requestSubscribe,
+	requestUnsubscribe,
+	steamSessionId,
+} from './steam-requests.js';
 import { ITEM_URL_PREFIX } from './steam.js';
 
 // Whether the filter is on; the key predates the dim/only modes.
@@ -18,96 +49,8 @@ const COLLECT_COUNT_KEY = 'collectPageCount';
 // A page that loads but shows no cards for this long is past the end.
 const EMPTY_PAGE_GRACE_MS = 4000;
 const PAGE_LOAD_TIMEOUT_MS = 30000;
-
-// Steam's workshop UI is a React app whose CSS-module class names are
-// content hashes ("tmIrUKf-Mh8-"): every Steam deploy changes them, which is
-// what broke earlier versions of this script. Nothing below depends on a
-// hashed class name.
-//
-// Item cards are found structurally, from the workshop item links they
-// contain. Subscription state is read from the status badge Steam renders in
-// the card's badge strip: the badge markup is <div class="<hash>"><svg
-// class="SVGIcon_Button SVGIcon_Check">. SVGIcon_* names are hand-written in
-// Steam's icon components, not hashed, so they survive rebuilds.
-//
-// Two badges use the checkmark icon: "Subscribed" (neutral #333 background)
-// and "Accepted" (Steam green #5c7e10). They are told apart by background
-// colour, not by class: a checkmark badge only counts as "subscribed" when
-// its background is dark and achromatic. A palette change therefore fails
-// visibly (nothing gets hidden) instead of silently hiding accepted items.
-//
-// User workshop lists (/id/<name>/myworkshopfiles/) are still the old
-// server-rendered page: each card carries a
-// <div class="user_action_history_icon subscribed"> that Steam renders with
-// display:none unless you are subscribed. Those class names are not hashed.
-//
-// Collection pages (/sharedfiles/filedetails/?id=<collection>) are old-style
-// too: each item has its own subscribe button, <a class="general_btn
-// subscribe">, which Steam marks "toggled" while you are subscribed.
-//
-// Links authors write into descriptions are rendered as a.bb_link; a card
-// whose description mentions another item would otherwise cover two items
-// and never be recognised as a card.
-const ITEM_LINK_SELECTOR = 'a[href*="/sharedfiles/filedetails/"]:not(.bb_link)';
-const CHECK_ICON_SELECTOR = 'svg.SVGIcon_Check';
-const LEGACY_SUBSCRIBED_SELECTOR = '.user_action_history_icon.subscribed';
-const COLLECTION_SUBSCRIBED_SELECTOR = '.general_btn.subscribe.toggled';
-const ITEM_ID_RE = /\/sharedfiles\/filedetails\/\?id=(\d+)/;
-const MULTI = Symbol('multiple items');
 const COPY_FORMAT_KEY = 'copyFormat';
 const COPY_TITLES_KEY = 'copyTitles';
-const lines = (strings) => strings.map((s) => s + '\n').join('');
-// Tab-separated, so a paste into a spreadsheet splits into columns.
-const titled = (value, item, withTitles) => (withTitles && item.title ? `${value}\t${item.title}` : value);
-// `noun` names what the copy button copies; `titles` marks the one-per-line
-// formats that can carry a title. steamcmd lines need the item's app ID;
-// items whose app is unknown are left out (copyListedItems says so).
-const COPY_FORMATS = {
-	ids: {
-		label: 'IDs',
-		noun: 'IDs',
-		titles: true,
-		text: (items, withTitles) => lines(items.map((item) => titled(item.id, item, withTitles))),
-	},
-	idsComma: { label: 'IDs, comma', noun: 'IDs', text: (items) => items.map((item) => item.id).join(',') },
-	idsSemicolon: {
-		label: 'IDs, semicolon',
-		noun: 'IDs',
-		text: (items) => items.map((item) => item.id).join(';'),
-	},
-	urls: {
-		label: 'URLs',
-		noun: 'URLs',
-		titles: true,
-		text: (items, withTitles) => lines(items.map((item) => titled(ITEM_URL_PREFIX + item.id, item, withTitles))),
-	},
-	steamcmd: {
-		label: 'steamcmd',
-		noun: 'Commands',
-		skips: (item) => !item.appid,
-		text: (items) =>
-			lines(items.filter((item) => item.appid).map((item) => `workshop_download_item ${item.appid} ${item.id}`)),
-	},
-	csv: {
-		label: 'CSV (details)',
-		noun: 'CSV Rows',
-		details: true,
-		text: (items) =>
-			lines([
-				DETAILS_COLUMNS.join(','),
-				...items.map((item) => {
-					const row = detailsRow(item);
-					return DETAILS_COLUMNS.map((column) => `"${String(row[column]).replaceAll('"', '""')}"`).join(',');
-				}),
-			]),
-	},
-	json: {
-		label: 'JSON (details)',
-		noun: 'JSON Items',
-		details: true,
-		text: (items) => JSON.stringify(items.map(detailsRow), null, 2) + '\n',
-	},
-};
 
 // Sorting by title uses the cards' own titles; every other sort and the age
 // filter need the Web API details, fetched on demand by loadViewDetails.
@@ -181,7 +124,6 @@ if (!['wide', 'collapsed', 'rail'].includes(panelMode)) panelMode = 'wide';
 let copyFormat = GM_getValue(COPY_FORMAT_KEY, 'ids');
 if (!Object.hasOwn(COPY_FORMATS, copyFormat)) copyFormat = 'ids';
 let copyTitles = GM_getValue(COPY_TITLES_KEY, false);
-let debugMode = false;
 let applyScheduled = false;
 let panel = null;
 let button = null;
@@ -288,7 +230,6 @@ let collectionButton = null;
 let collectionDialog = null;
 let collectionBody = null;
 const TRACKED_COLLECTIONS_KEY = 'trackedCollections';
-const COLLECTION_API_URL = 'https://api.steampowered.com/ISteamRemoteStorage/GetCollectionDetails/v1/';
 // id -> { title, ids, savedAt }; ids include nested collections' items.
 let trackedCollections = GM_getValue(TRACKED_COLLECTIONS_KEY, {});
 // Reverse index item id -> collection titles, rebuilt when tracking changes.
@@ -377,104 +318,6 @@ let railForgetButton = null;
 let railFilterCount = null;
 let collectCountInput = null;
 const railButtons = {};
-
-function log(...args) {
-	if (debugMode) console.log('[HideSubscribed]', ...args);
-}
-
-function itemId(anchor) {
-	const match = ITEM_ID_RE.exec(anchor.getAttribute('href') || '');
-	return match ? match[1] : null;
-}
-
-// React cards have a title link and an image link whose alt is the title;
-// legacy cards put the title inside the item link.
-function cardTitle(card) {
-	for (const link of card.querySelectorAll(ITEM_LINK_SELECTOR)) {
-		const text = link.textContent.trim() || link.querySelector('img[alt]')?.alt.trim();
-		if (text) return text.replace(/\s+/g, ' ');
-	}
-	return '';
-}
-
-// A card is the largest ancestor of an item link that still covers exactly
-// one workshop item, and only when the ancestor above it covers several -
-// i.e. the card is one cell of a repeated group. Without that second
-// condition a page holding a single item would climb up to <body>.
-function findCards(doc = document) {
-	const anchors = [];
-	const coverage = new Map();
-
-	for (const anchor of doc.querySelectorAll(ITEM_LINK_SELECTOR)) {
-		const id = itemId(anchor);
-		if (!id) continue;
-		anchors.push([anchor, id]);
-		for (let el = anchor.parentElement; el && el !== doc.body; el = el.parentElement) {
-			const seen = coverage.get(el);
-			if (seen === undefined) coverage.set(el, id);
-			else if (seen !== id) coverage.set(el, MULTI);
-		}
-	}
-
-	const groups = new Map();
-	for (const [anchor] of anchors) {
-		let card = null;
-		for (let el = anchor.parentElement; el && el !== doc.body; el = el.parentElement) {
-			if (coverage.get(el) === MULTI) break;
-			card = el;
-		}
-		// Climb ended at <body> rather than at a shared container: not a grid
-		// cell, so there is nothing safe to hide.
-		if (!card || !card.parentElement || coverage.get(card.parentElement) !== MULTI) continue;
-		let siblings = groups.get(card.parentElement);
-		if (!siblings) groups.set(card.parentElement, (siblings = new Set()));
-		siblings.add(card);
-	}
-
-	const cards = [];
-	for (const siblings of groups.values()) {
-		if (siblings.size < 2) continue;
-		for (const card of siblings) cards.push(card);
-	}
-	return cards;
-}
-
-// #333 -> subscribed. Steam green (#5c7e10, "accepted") and gold (#bd9751)
-// are rejected, as is a transparent background.
-function isNeutralBadge(color) {
-	const match = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)\s*(?:[,/]\s*([\d.]+))?/.exec(color || '');
-	if (!match) return false;
-	const alpha = match[4] === undefined ? 1 : parseFloat(match[4]);
-	if (!(alpha > 0.5)) return false;
-	const rgb = [+match[1], +match[2], +match[3]];
-	const max = Math.max(...rgb);
-	return max <= 110 && max - Math.min(...rgb) <= 24;
-}
-
-// Cards of collected pages live in a hidden frame: use that frame's styles.
-function isSubscribed(card) {
-	const view = card.ownerDocument.defaultView;
-	for (const icon of card.querySelectorAll(CHECK_ICON_SELECTOR)) {
-		const badge = icon.parentElement;
-		if (badge && isNeutralBadge(view.getComputedStyle(badge).backgroundColor)) return true;
-	}
-	// Computed display is the element's own value, unaffected by the card
-	// itself being hidden by this script.
-	for (const icon of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR)) {
-		if (view.getComputedStyle(icon).display !== 'none') return true;
-	}
-	return card.querySelector(COLLECTION_SUBSCRIBED_SELECTOR) !== null;
-}
-
-// The app a page belongs to: browse pages carry ?appid=, app workshop pages
-// /app/<appid>/, collections the app hub's store button (data-appid).
-function pageAppId() {
-	const fromQuery = new URLSearchParams(location.search).get('appid');
-	if (fromQuery && fromQuery !== '0') return fromQuery;
-	const fromPath = /^\/app\/(\d+)\//.exec(location.pathname);
-	if (fromPath) return fromPath[1];
-	return document.querySelector('[data-appid]')?.dataset.appid ?? null;
-}
 
 function keeps(subscribed) {
 	return !filterEnabled || (filterMode === 'only') === subscribed;
@@ -614,22 +457,6 @@ function trackedTitles(itemId) {
 function saveTrackedCollections() {
 	GM_setValue(TRACKED_COLLECTIONS_KEY, trackedCollections);
 	trackedIndex = null;
-}
-
-// Children of filetype 2 are nested collections; expand them a few levels.
-async function fetchCollectionIds(id, depth = 0) {
-	const body = new URLSearchParams({ collectioncount: '1', 'publishedfileids[0]': id });
-	const response = await fetch(COLLECTION_API_URL, { method: 'POST', body });
-	if (!response.ok) throw new Error(`GetCollectionDetails answered HTTP ${response.status}`);
-	const data = await response.json();
-	const children = data.response?.collectiondetails?.[0]?.children ?? [];
-	const ids = [];
-	for (const child of children) {
-		if (child.filetype === 2 && depth < 3)
-			ids.push(...(await fetchCollectionIds(child.publishedfileid, depth + 1)));
-		else ids.push(child.publishedfileid);
-	}
-	return [...new Set(ids)];
 }
 
 function openCollection() {
@@ -1052,32 +879,6 @@ function renderNotes() {
 	if (rows.length === 0) notesList.textContent = 'No notes yet. Use the pencil on any card.';
 }
 
-function downloadJson(name, data) {
-	const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
-	const link = document.createElement('a');
-	link.href = url;
-	link.download = name;
-	link.click();
-	setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-// Resolves to the parsed file, or null when cancelled or unreadable.
-function pickJsonFile() {
-	return new Promise((resolve) => {
-		const input = document.createElement('input');
-		input.type = 'file';
-		input.accept = '.json,application/json';
-		input.addEventListener('change', async () => {
-			try {
-				resolve(JSON.parse(await input.files[0].text()));
-			} catch {
-				resolve(null);
-			}
-		});
-		input.click();
-	});
-}
-
 function openNotes() {
 	renderNotes();
 	notesDialog.showModal();
@@ -1234,15 +1035,6 @@ function applyFilter() {
 	return { cards: cards.length, subscribed: subscribedCount };
 }
 
-// Collecting continues the listing the page shows; the same listing is the
-// URL without its page number.
-function listingKey() {
-	const url = new URL(location.href);
-	url.searchParams.delete('p');
-	url.hash = '';
-	return url.href;
-}
-
 function forgetOtherListing() {
 	const key = listingKey();
 	if (key === collectKey) return;
@@ -1311,26 +1103,6 @@ function loadPageItems(page, appid) {
 		frame.src = url.href;
 		document.body.appendChild(frame);
 	});
-}
-
-// Move each container's cards into the sorted order. Collected pages have
-// no live cards. Containers already in order are left untouched, so the
-// mutation observer does not feed our own moves back into endless passes.
-function sortCards(items, cardById) {
-	const groups = new Map();
-	for (const item of items) {
-		const card = cardById.get(item.id);
-		if (!card || !card.parentElement) continue;
-		let group = groups.get(card.parentElement);
-		if (!group) groups.set(card.parentElement, (group = []));
-		group.push(card);
-	}
-	for (const [parent, group] of groups) {
-		const members = new Set(group);
-		const current = [...parent.children].filter((child) => members.has(child));
-		if (current.every((card, index) => card === group[index])) continue;
-		for (const card of group) parent.appendChild(card);
-	}
 }
 
 function changeCollectCount(value) {
@@ -1519,58 +1291,10 @@ async function extendReviewEndless(items) {
 	showReviewSummary(items);
 }
 
-// Crawls the account's subscribed-items pages. Requires a Steam login;
-// anonymous requests are redirected to the login page.
-async function loadMySubscriptions(report) {
-	const items = [];
-	const seen = new Set();
-	for (let page = 1; page <= 100; page++) {
-		report(`Loading subscribed items, page ${page}…`);
-		const response = await fetch(
-			`https://steamcommunity.com/my/myworkshopfiles/?browsefilter=mysubscriptions&p=${page}`,
-			{
-				credentials: 'same-origin',
-			},
-		);
-		if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
-		if (response.url && new URL(response.url).pathname.startsWith('/login'))
-			throw new Error('Log into Steam in this browser first.');
-		const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
-		const cards = doc.querySelectorAll('.workshopItem, .workshopItemSubscription');
-		let added = 0;
-		for (const card of cards) {
-			const link = card.querySelector('a.ugc[data-publishedfileid]');
-			const id = link?.dataset.publishedfileid;
-			if (!id || seen.has(id)) continue;
-			seen.add(id);
-			items.push({
-				id,
-				title: card.querySelector('.workshopItemTitle')?.textContent.trim() || id,
-				appid: link.dataset.appid || '',
-			});
-			added++;
-		}
-		if (added === 0) break;
-	}
-	return items;
-}
-
 function saveMySubscriptions(items) {
 	mySubs = { fetchedAt: Date.now(), items };
 	GM_setValue(SUBS_KEY, mySubs);
 	updateReviewButtons();
-}
-
-// The public changelog page works without a login; entries are newest first.
-async function fetchChangelog(id) {
-	const response = await fetch(`https://steamcommunity.com/sharedfiles/filedetails/changelog/${id}`);
-	if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
-	const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
-	return [...doc.querySelectorAll('.changeLogCtn')].slice(0, 3).map((entry) => {
-		const date = entry.querySelector('.headline')?.textContent.trim() || '';
-		const text = entry.querySelector('p')?.textContent.trim() || entry.textContent.trim();
-		return `${date}\n${text}`;
-	});
 }
 
 function renderSubscriptions(status = '') {
@@ -2233,37 +1957,6 @@ function updatePreview() {
 	next.textContent = `${position + 1 < items.length ? 'Next Item' : 'Finish Review'} (${position + 1}/${items.length})`;
 	previewParts.hideAuthor.hidden = !details?.creator;
 }
-
-function makeDialogButton(name, text, onClick) {
-	const control = document.createElement('button');
-	control.type = 'button';
-	if (name) control.id = `hide-subscribed-${name}`;
-	control.className = 'swh-review-button';
-	control.textContent = text;
-	control.addEventListener('click', onClick);
-	return control;
-}
-
-function makeDialog(name, heading, closeLabel) {
-	const dialog = document.createElement('dialog');
-	dialog.id = `hide-subscribed-${name}`;
-	dialog.className = 'swh-dialog';
-	// Keeps the panel's own tooltip from showing over the dialog.
-	dialog.title = '';
-	const title = document.createElement('strong');
-	title.id = `${dialog.id}-title`;
-	title.className = 'swh-dialog-title';
-	title.textContent = heading;
-	dialog.setAttribute('aria-labelledby', title.id);
-	const close = makeDialogButton(`${name}-close`, '', () => dialog.close());
-	close.append(icon('stop'));
-	setControlLabel(close, closeLabel);
-	const row = document.createElement('div');
-	row.className = 'swh-dialog-row';
-	row.append(title, close);
-	dialog.append(row);
-	return { dialog, title };
-}
 // The strip is built on the first click, so an item's screenshots cost
 // nothing unless they are asked for.
 function toggleShots() {
@@ -2480,14 +2173,6 @@ function createReviewChoice() {
 	reviewChoice.append(reviewChoiceText, actions, endlessLabel);
 }
 
-function steamSessionId() {
-	for (const script of document.scripts) {
-		const match = /\bg_sessionID\s*=\s*"([0-9a-f]+)"/.exec(script.textContent);
-		if (match) return match[1];
-	}
-	return null;
-}
-
 function markItemSubscribed(item) {
 	subscribedItemIds.add(item.id);
 	const collectedItem = collected.get(item.id);
@@ -2507,41 +2192,6 @@ function showSubscribeNotice(text) {
 		subscribeNotice = '';
 		updateSubscribeAllButton();
 	}, 4000);
-}
-
-// `includeDependencies` is Steam's own recursion: it subscribes to the item
-// and to everything it requires, however deep.
-async function requestSubscribe(item, sessionid, includeDependencies = false) {
-	if (!item.appid) throw new Error('item has no app ID');
-	if (!sessionid) throw new Error('Steam session not found');
-	const response = await fetch('https://steamcommunity.com/sharedfiles/subscribe', {
-		method: 'POST',
-		credentials: 'same-origin',
-		headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-		body: new URLSearchParams({
-			id: item.id,
-			appid: item.appid,
-			include_dependencies: String(includeDependencies),
-			sessionid,
-		}),
-	});
-	if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
-	const data = await response.json();
-	if (Number(data.success) !== 1) throw new Error(`Steam answered success ${data.success}`);
-}
-
-async function requestUnsubscribe(item, sessionid) {
-	if (!item.appid) throw new Error('item has no app ID');
-	if (!sessionid) throw new Error('Steam session not found');
-	const response = await fetch('https://steamcommunity.com/sharedfiles/unsubscribe', {
-		method: 'POST',
-		credentials: 'same-origin',
-		headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-		body: new URLSearchParams({ id: item.id, appid: item.appid, sessionid }),
-	});
-	if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
-	const data = await response.json();
-	if (Number(data.success) !== 1) throw new Error(`Steam answered success ${data.success}`);
 }
 
 async function subscribeToListedItems() {
@@ -2625,62 +2275,6 @@ function scheduleApplyFilter() {
 		applyScheduled = false;
 		applyFilter();
 	});
-}
-
-const IS_PAGED_LIST = /^\/workshop\/browse\/|\/myworkshopfiles/.test(location.pathname);
-const ICON_PATHS = {
-	filter: '<path d="M3 4h18l-7 8v6l-4 2v-8z"/>',
-	settings:
-		'<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/>',
-	open: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/>',
-	review: '<rect x="3" y="5" width="12" height="14" rx="1"/><path d="M18 7v10M21 9v6"/>',
-	eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
-	compare: '<rect x="3" y="4" width="7" height="16" rx="1"/><rect x="14" y="4" width="7" height="16" rx="1"/>',
-	note: '<path d="M4 20l4-1L19 8l-3-3L5 16z"/><path d="m13 6 3 3"/>',
-	hide: '<path d="m3 3 18 18M10.5 10.5a3 3 0 0 0 4 4M6.2 6.2C3.6 8 2 12 2 12s3.5 7 10 7c1.9 0 3.6-.6 5-1.4M12 5c6.5 0 10 7 10 7s-.8 1.7-2.3 3.3"/>',
-	resume: '<path d="m7 4 12 8-12 8z"/>',
-	next: '<path d="m5 5 9 7-9 7zM19 5v14"/>',
-	finish: '<path d="m5 12 5 5 9-10"/>',
-	stop: '<path d="m6 6 12 12M18 6 6 18"/>',
-	reject: '<circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/>',
-	later: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>',
-	subscribe: '<path d="M6 3h12v18l-6-4-6 4z"/><path d="M9 8h6M12 5v6"/>',
-	subscribed: '<path d="M6 3h12v18l-6-4-6 4z"/><path d="m9 9 2 2 4-4"/>',
-	copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
-	sort: '<path d="M8 5v14m0 0-4-4m4 4 4-4M16 19V5m0 0-4 4m4-4 4 4"/>',
-	pages: '<rect x="7" y="5" width="13" height="16" rx="1"/><path d="M4 18V3h10M11 10h5M11 14h5"/>',
-	rail: '<rect x="3" y="3" width="5" height="18" rx="1"/><path d="M12 6h9M12 12h9M12 18h9"/>',
-	wide: '<rect x="2" y="5" width="20" height="14" rx="1"/><path d="M6 9h12M6 13h8"/>',
-	collapse: '<path d="m6 9 6 6 6-6"/>',
-	expand: '<path d="m6 15 6-6 6 6"/>',
-};
-
-function icon(name) {
-	const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-	svg.setAttribute('viewBox', '0 0 24 24');
-	svg.setAttribute('aria-hidden', 'true');
-	svg.classList.add('swh-icon');
-	svg.innerHTML = ICON_PATHS[name];
-	return svg;
-}
-
-// Called on every filter pass: writing only changes keeps it cheap.
-function setControlLabel(control, text) {
-	if (control.title === text) return;
-	control.title = text;
-	control.setAttribute('aria-label', text);
-}
-
-function setText(element, text) {
-	if (element.textContent !== text) element.textContent = text;
-}
-
-function setControlDisabled(control, disabled) {
-	if (control.disabled !== disabled) control.disabled = disabled;
-}
-
-function setTitle(element, title) {
-	if (element.title !== title) element.title = title;
 }
 
 function makeRailButton(name, iconName, onClick) {
@@ -3073,14 +2667,6 @@ function updateCopyButton() {
 	copyRow.style.display = listedItems.length === 0 ? 'none' : 'flex';
 	updateRailButtons();
 }
-
-// /filedetails/ serves both collections and single items. A single item
-// has nothing to filter: the panel shows just its subscribe button there.
-// List pages keep showing "no items found" so broken selectors stay visible.
-const IS_DETAILS_PAGE = /\/filedetails\/?$/.test(location.pathname);
-// Steam's own subscribe button on a single item page, far down the page.
-// SubscribeItem() toggles its "toggled" class when the request succeeds.
-const ITEM_SUBSCRIBE_SELECTOR = '#SubscribeItemBtn';
 
 function updateStatus(cardCount, subscribedCount, itemCount) {
 	if (!status) return;
