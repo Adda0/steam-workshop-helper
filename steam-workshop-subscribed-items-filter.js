@@ -167,8 +167,15 @@
         });
     }
 
+    // /filedetails/ serves both collections and single items. Hide the panel on
+    // a single item, which has nothing to filter; list pages keep showing
+    // "no items found" so broken selectors stay visible.
+    const IS_DETAILS_PAGE = /\/filedetails\/?$/.test(location.pathname);
+
     function updateStatus(cardCount, subscribedCount) {
         if (!status) return;
+        const display = IS_DETAILS_PAGE && cardCount === 0 ? 'none' : 'flex';
+        if (panel.style.display !== display) panel.style.display = display;
         const text = cardCount === 0
             ? 'no items found'
             : `${subscribedCount}/${cardCount} subscribed`;
