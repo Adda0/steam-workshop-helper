@@ -735,7 +735,7 @@ ${text}`;
     notesDialog.showModal();
   }
   function createNotesDialog() {
-    notesDialog = makeDialog("notes", "Notes & Tags", "Close the notes").dialog;
+    notesDialog = makeDialog("notes-list", "Notes & Tags", "Close the notes").dialog;
     notesList = document.createElement("div");
     notesList.className = "swh-dialog-body";
     const notesActions = document.createElement("div");
@@ -858,7 +858,7 @@ ${text}`;
     hideRulesDialog.showModal();
   }
   function createHideRulesDialog() {
-    hideRulesDialog = makeDialog("hide-rules", "Hide Rules", "Close the rules").dialog;
+    hideRulesDialog = makeDialog("hide-rules-list", "Hide Rules", "Close the rules").dialog;
     const ruleValue = document.createElement("input");
     ruleValue.id = "hide-subscribed-rule-value";
     ruleValue.className = "swh-note-input";
@@ -3189,7 +3189,7 @@ ${text}`;
     subsDialog.showModal();
   }
   function createSubscriptionsDialog() {
-    subsDialog = makeDialog("subscriptions", "My Subscriptions", "Close subscriptions").dialog;
+    subsDialog = makeDialog("subscriptions-list", "My Subscriptions", "Close subscriptions").dialog;
     subsBody = document.createElement("div");
     subsBody.className = "swh-dialog-body";
     subsDialog.append(subsBody);

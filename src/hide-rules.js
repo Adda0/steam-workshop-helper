@@ -59,7 +59,7 @@ export function openHideRules() {
 }
 
 export function createHideRulesDialog() {
-	hideRulesDialog = makeDialog('hide-rules', 'Hide Rules', 'Close the rules').dialog;
+	hideRulesDialog = makeDialog('hide-rules-list', 'Hide Rules', 'Close the rules').dialog;
 	const ruleValue = document.createElement('input');
 	ruleValue.id = 'hide-subscribed-rule-value';
 	ruleValue.className = 'swh-note-input';

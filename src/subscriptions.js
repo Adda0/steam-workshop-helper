@@ -317,7 +317,7 @@ export function openSubscriptions() {
 }
 
 export function createSubscriptionsDialog() {
-	subsDialog = makeDialog('subscriptions', 'My Subscriptions', 'Close subscriptions').dialog;
+	subsDialog = makeDialog('subscriptions-list', 'My Subscriptions', 'Close subscriptions').dialog;
 	subsBody = document.createElement('div');
 	subsBody.className = 'swh-dialog-body';
 	subsDialog.append(subsBody);

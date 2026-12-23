@@ -72,7 +72,7 @@ export function openNotes() {
 }
 
 export function createNotesDialog() {
-	notesDialog = makeDialog('notes', 'Notes & Tags', 'Close the notes').dialog;
+	notesDialog = makeDialog('notes-list', 'Notes & Tags', 'Close the notes').dialog;
 	notesList = document.createElement('div');
 	notesList.className = 'swh-dialog-body';
 	const notesActions = document.createElement('div');
