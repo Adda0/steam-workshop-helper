@@ -35,6 +35,15 @@ subscribed.
    [steam-workshop-helper.user.js](https://raw.githubusercontent.com/Adda0/steam-workshop-helper/HEAD/steam-workshop-helper.user.js);
    the manager offers to install it. It checks the same URL for updates.
 
+## Development
+
+`nix develop` enters a shell with the tooling: `nixfmt` (also wired up as
+`nix fmt`), `markdownlint-cli2` for Markdown linting, `prettier` for Markdown
+and JavaScript formatting, and `eslint` for JavaScript linting. Configs:
+`.editorconfig`, `.markdownlint.json`, `.prettierrc.json`, `eslint.config.js`.
+JavaScript and JSON use tabs; Markdown uses 2-space indentation (tabs are legal
+CommonMark but unconventional), and `nixfmt` enforces 2 spaces for Nix.
+
 ## License
 
 [GPL-3.0-or-later](LICENSE): GNU General Public License, version 3 or (at your
