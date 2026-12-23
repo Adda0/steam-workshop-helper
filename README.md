@@ -25,9 +25,10 @@ You need to be logged in to Steam Community; logged out, nothing is marked as su
 1. Install a userscript manager:
    [Violentmonkey](https://violentmonkey.github.io/) or
    [Tampermonkey](https://www.tampermonkey.net/).
-2. Open
-   [steam-workshop-helper.user.js](https://raw.githubusercontent.com/Adda0/steam-workshop-helper/HEAD/steam-workshop-helper.user.js);
-   the manager offers to install it. It checks the same URL for updates.
+2. Install the script from
+   [Greasy Fork](https://greasyfork.org/en/scripts/612551-steam-workshop-helper), or open
+   [steam-workshop-helper.user.js](https://raw.githubusercontent.com/Adda0/steam-workshop-helper/HEAD/steam-workshop-helper.user.js)
+   directly; the manager offers to install it and checks the same source for updates.
 
 ## Development
 
