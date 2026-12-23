@@ -1532,15 +1532,43 @@
     setText(statusText, status2);
     subsBody.append(summary, refresh, statusText);
     if (mySubs) {
+      const filter = document.createElement("input");
+      filter.id = "hide-subscribed-subs-filter";
+      filter.placeholder = "Filter by title…";
       const list = document.createElement("div");
+      const rows = [];
       for (const item of mySubs.items) {
+        const row = document.createElement("div");
+        row.className = "swh-list-row";
         const link = document.createElement("a");
         link.href = ITEM_URL_PREFIX + item.id;
         link.target = "_blank";
         link.textContent = item.title;
-        list.append(link, document.createElement("br"));
+        const unsubscribe = makeDialogButton(null, "Unsubscribe", async () => {
+          unsubscribe.disabled = true;
+          try {
+            const sessionid = steamSessionId();
+            if (!sessionid) throw new Error("Steam session not found; reload the page.");
+            await requestUnsubscribe(item, sessionid);
+            mySubs = { ...mySubs, items: mySubs.items.filter((other) => other.id !== item.id) };
+            GM_setValue(SUBS_KEY, mySubs);
+            updateReviewButtons();
+            row.replaceChildren("Unsubscribed ✓");
+          } catch (error) {
+            console.error(`[HideSubscribed] unsubscribing from ${item.id} failed:`, error);
+            unsubscribe.disabled = false;
+            unsubscribe.textContent = "Failed, Retry";
+          }
+        });
+        row.append(link, unsubscribe);
+        rows.push({ row, title: item.title.toLowerCase() });
+        list.append(row);
       }
-      subsBody.append(list);
+      filter.addEventListener("input", () => {
+        const query = filter.value.trim().toLowerCase();
+        for (const { row, title } of rows) row.style.display = title.includes(query) ? "" : "none";
+      });
+      subsBody.append(filter, list);
     }
   }
   function openSubscriptions() {
@@ -2119,6 +2147,19 @@
         include_dependencies: String(includeDependencies),
         sessionid
       })
+    });
+    if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
+    const data = await response.json();
+    if (Number(data.success) !== 1) throw new Error(`Steam answered success ${data.success}`);
+  }
+  async function requestUnsubscribe(item, sessionid) {
+    if (!item.appid) throw new Error("item has no app ID");
+    if (!sessionid) throw new Error("Steam session not found");
+    const response = await fetch("https://steamcommunity.com/sharedfiles/unsubscribe", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ id: item.id, appid: item.appid, sessionid })
     });
     if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
     const data = await response.json();
