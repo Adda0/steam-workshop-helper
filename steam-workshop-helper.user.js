@@ -969,13 +969,8 @@
 
 		document.body.append(configPopover);
 		const rect = anchor.getBoundingClientRect();
-		const panelRect = panel.getBoundingClientRect();
-		const width = Math.min(300, window.innerWidth - 16);
-		const left =
-			panelRect.right + width + 16 <= window.innerWidth
-				? panelRect.right + 8
-				: Math.max(8, panelRect.left - width - 8);
-		configPopover.style.width = `${width}px`;
+		const left = panel.getBoundingClientRect().right + 8;
+		configPopover.style.width = `${Math.min(300, window.innerWidth - left - 8)}px`;
 		configPopover.style.left = `${left}px`;
 		configPopover.style.top = `${Math.max(8, Math.min(rect.top, window.innerHeight - configPopover.offsetHeight - 8))}px`;
 	}
