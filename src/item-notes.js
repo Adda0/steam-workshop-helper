@@ -1,0 +1,127 @@
+import { bbLink } from './bbcode.js';
+import { downloadJson, makeDialog, makeDialogButton, pickJsonFile, setText } from './dom.js';
+import { hooks } from './hooks.js';
+import { ITEM_URL_PREFIX } from './steam.js';
+
+// Private notes and tags by item ID. They live in script storage, so the
+// manager can export and import them for backup.
+const NOTES_KEY = 'itemNotes';
+export let itemNotes = new Map(Object.entries(GM_getValue(NOTES_KEY, {})));
+let notesDialog = null;
+let notesList = null;
+let noteEditor = null;
+let noteEditorTitle = null;
+let noteText = null;
+let noteTags = null;
+let noteDeleteButton = null;
+let noteEditingId = null;
+
+function saveNotes() {
+	GM_setValue(NOTES_KEY, Object.fromEntries(itemNotes));
+	hooks.applyFilter();
+	if (notesDialog?.open) renderNotes();
+}
+
+export function openNoteEditor(item) {
+	noteEditingId = item.id;
+	const existing = itemNotes.get(item.id);
+	setText(noteEditorTitle, `Note: ${item.title || item.id}`);
+	noteText.value = existing?.note ?? '';
+	noteTags.value = (existing?.tags ?? []).join(', ');
+	noteDeleteButton.style.display = existing ? '' : 'none';
+	notesDialog?.close();
+	noteEditor.showModal();
+	noteText.focus();
+}
+
+function saveNote() {
+	const note = noteText.value.trim();
+	const tags = [
+		...new Set(
+			noteTags.value
+				.split(',')
+				.map((tag) => tag.trim())
+				.filter(Boolean),
+		),
+	];
+	if (note || tags.length > 0) itemNotes.set(noteEditingId, { note, tags });
+	else itemNotes.delete(noteEditingId);
+	saveNotes();
+	noteEditor.close();
+}
+
+function renderNotes() {
+	const rows = [...itemNotes].map(([id, { note, tags }]) => {
+		const row = document.createElement('div');
+		row.className = 'swh-list-row';
+		const link = bbLink(ITEM_URL_PREFIX + id);
+		link.textContent = id;
+		const text = document.createElement('span');
+		text.textContent = [note, ...(tags ?? []).map((tag) => `#${tag}`)].filter(Boolean).join(' ');
+		const edit = makeDialogButton('', 'Edit', () => openNoteEditor({ id, title: id }));
+		row.append(link, text, edit);
+		return row;
+	});
+	notesList.replaceChildren(...rows);
+	if (rows.length === 0) notesList.textContent = 'No notes yet. Use the pencil on any card.';
+}
+
+export function openNotes() {
+	renderNotes();
+	notesDialog.showModal();
+}
+
+export function createNotesDialog() {
+	notesDialog = makeDialog('notes', 'Notes & Tags', 'Close the notes').dialog;
+	notesList = document.createElement('div');
+	notesList.className = 'swh-dialog-body';
+	const notesActions = document.createElement('div');
+	notesActions.className = 'swh-dialog-row';
+	notesActions.append(
+		makeDialogButton('notes-export', 'Export JSON', () =>
+			downloadJson('workshop-notes.json', { version: 1, notes: Object.fromEntries(itemNotes) }),
+		),
+		makeDialogButton('notes-import', 'Import JSON', async () => {
+			const data = await pickJsonFile();
+			if (!data || typeof data.notes !== 'object' || !data.notes) return;
+			for (const [id, value] of Object.entries(data.notes)) {
+				if (!value || typeof value.note !== 'string') continue;
+				itemNotes.set(id, {
+					note: value.note,
+					tags: Array.isArray(value.tags) ? value.tags.filter((tag) => typeof tag === 'string') : [],
+				});
+			}
+			saveNotes();
+		}),
+	);
+	notesDialog.append(notesList, notesActions);
+	return notesDialog;
+}
+
+export function createNoteEditor() {
+	const editor = makeDialog('note-editor', 'Item Note', 'Close without saving');
+	noteEditor = editor.dialog;
+	noteEditorTitle = editor.title;
+	noteText = document.createElement('textarea');
+	noteText.id = 'hide-subscribed-note-text';
+	noteText.className = 'swh-note-input';
+	noteText.rows = 4;
+	noteText.placeholder = 'Breaks with X, try next run…';
+	noteTags = document.createElement('input');
+	noteTags.id = 'hide-subscribed-note-tags';
+	noteTags.className = 'swh-note-input';
+	noteTags.placeholder = 'tags, comma separated';
+	noteDeleteButton = makeDialogButton('note-delete', 'Delete Note', () => {
+		itemNotes.delete(noteEditingId);
+		saveNotes();
+		noteEditor.close();
+	});
+	const editorBody = document.createElement('div');
+	editorBody.className = 'swh-dialog-body';
+	editorBody.append(noteText, noteTags);
+	const editorActions = document.createElement('div');
+	editorActions.className = 'swh-dialog-row';
+	editorActions.append(noteDeleteButton, makeDialogButton('note-save', 'Save Note', saveNote));
+	noteEditor.append(editorBody, editorActions);
+	return noteEditor;
+}

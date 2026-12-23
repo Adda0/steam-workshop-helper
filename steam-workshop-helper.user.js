@@ -279,54 +279,6 @@
     }
   }
 
-  // src/copy-formats.js
-  var lines = (strings) => strings.map((s) => s + "\n").join("");
-  var titled = (value, item, withTitles) => withTitles && item.title ? `${value}	${item.title}` : value;
-  var COPY_FORMATS = {
-    ids: {
-      label: "IDs",
-      noun: "IDs",
-      titles: true,
-      text: (items, withTitles) => lines(items.map((item) => titled(item.id, item, withTitles)))
-    },
-    idsComma: { label: "IDs, comma", noun: "IDs", text: (items) => items.map((item) => item.id).join(",") },
-    idsSemicolon: {
-      label: "IDs, semicolon",
-      noun: "IDs",
-      text: (items) => items.map((item) => item.id).join(";")
-    },
-    urls: {
-      label: "URLs",
-      noun: "URLs",
-      titles: true,
-      text: (items, withTitles) => lines(items.map((item) => titled(ITEM_URL_PREFIX + item.id, item, withTitles)))
-    },
-    steamcmd: {
-      label: "steamcmd",
-      noun: "Commands",
-      skips: (item) => !item.appid,
-      text: (items) => lines(items.filter((item) => item.appid).map((item) => `workshop_download_item ${item.appid} ${item.id}`))
-    },
-    csv: {
-      label: "CSV (details)",
-      noun: "CSV Rows",
-      details: true,
-      text: (items) => lines([
-        DETAILS_COLUMNS.join(","),
-        ...items.map((item) => {
-          const row = detailsRow(item);
-          return DETAILS_COLUMNS.map((column) => `"${String(row[column]).replaceAll('"', '""')}"`).join(",");
-        })
-      ])
-    },
-    json: {
-      label: "JSON (details)",
-      noun: "JSON Items",
-      details: true,
-      text: (items) => JSON.stringify(items.map(detailsRow), null, 2) + "\n"
-    }
-  };
-
   // src/icons.js
   var ICON_PATHS = {
     filter: '<path d="M3 4h18l-7 8v6l-4 2v-8z"/>',
@@ -429,6 +381,349 @@
     if (element.title !== title) element.title = title;
   }
 
+  // src/hooks.js
+  var nothing = () => {
+  };
+  var hooks = {
+    applyFilter: nothing,
+    updatePreview: nothing
+  };
+  var applyScheduled = false;
+  function scheduleApplyFilter() {
+    if (applyScheduled) return;
+    applyScheduled = true;
+    requestAnimationFrame(() => {
+      applyScheduled = false;
+      hooks.applyFilter();
+    });
+  }
+
+  // src/number-formats.js
+  var COMPACT_NUMBER = new Intl.NumberFormat("en", { notation: "compact" });
+  var FULL_NUMBER = new Intl.NumberFormat("en");
+
+  // src/compare.js
+  var COMPARE_MAX = 3;
+  var compareSelection = /* @__PURE__ */ new Map();
+  var compareDialog = null;
+  var compareBody = null;
+  function toggleCompare(item) {
+    if (compareSelection.has(item.id)) compareSelection.delete(item.id);
+    else if (compareSelection.size < COMPARE_MAX) compareSelection.set(item.id, item);
+    hooks.applyFilter();
+    if (compareDialog?.open) renderCompare();
+  }
+  function compareRow(label, value) {
+    return { label, value };
+  }
+  function renderCompare(progress = "") {
+    const items = [...compareSelection.values()];
+    const rows = [
+      compareRow("Updated", (d) => d ? new Date(d.time_updated * 1e3).toLocaleDateString() : "?"),
+      compareRow("Size", (d) => d ? `${(Number(d.file_size) / 1e6).toFixed(1)} MB` : "?"),
+      compareRow("Subscribers", (d) => d ? FULL_NUMBER.format(d.subscriptions) : "?"),
+      compareRow(
+        "Share kept",
+        (d) => d && d.lifetime_subscriptions > 0 ? `${Math.floor(d.subscriptions / d.lifetime_subscriptions * 100)}%` : "?"
+      ),
+      compareRow("Favourites", (d) => d ? FULL_NUMBER.format(d.favorited) : "?"),
+      compareRow(
+        "Subscribers/day",
+        (d) => d && d.time_created ? Math.round(d.subscriptions / Math.max(1, (Date.now() / 1e3 - d.time_created) / 86400)).toString() : "?"
+      )
+    ];
+    const table = document.createElement("table");
+    table.className = "swh-compare-table";
+    const head = document.createElement("tr");
+    head.append(document.createElement("th"));
+    for (const item of items) {
+      const th = document.createElement("th");
+      const link = bbLink(ITEM_URL_PREFIX + item.id);
+      const d = itemDetails.get(item.id);
+      link.textContent = d?.title || item.title || item.id;
+      const remove = makeDialogButton("", "✕", () => toggleCompare(item));
+      setControlLabel(remove, `Remove ${d?.title || item.title || item.id} from the comparison`);
+      th.append(link, " ", remove);
+      head.append(th);
+    }
+    table.append(head);
+    for (const { label, value } of rows) {
+      const tr = document.createElement("tr");
+      const th = document.createElement("th");
+      th.textContent = label;
+      tr.append(th);
+      for (const item of items) {
+        const td = document.createElement("td");
+        td.textContent = value(itemDetails.get(item.id));
+        tr.append(td);
+      }
+      table.append(tr);
+    }
+    compareBody.replaceChildren(table);
+    if (progress) compareBody.append(progress);
+  }
+  async function openCompare() {
+    compareDialog.showModal();
+    try {
+      await fetchDetails([...compareSelection.values()], renderCompare);
+    } catch (error) {
+      console.error("[HideSubscribed] fetching comparison details failed:", error);
+    }
+    renderCompare();
+  }
+  function createCompareDialog() {
+    compareDialog = makeDialog("compare", "Compare Items", "Close the comparison").dialog;
+    compareBody = document.createElement("div");
+    compareBody.className = "swh-dialog-body";
+    compareDialog.append(compareBody);
+    return compareDialog;
+  }
+
+  // src/copy-formats.js
+  var lines = (strings) => strings.map((s) => s + "\n").join("");
+  var titled = (value, item, withTitles) => withTitles && item.title ? `${value}	${item.title}` : value;
+  var COPY_FORMATS = {
+    ids: {
+      label: "IDs",
+      noun: "IDs",
+      titles: true,
+      text: (items, withTitles) => lines(items.map((item) => titled(item.id, item, withTitles)))
+    },
+    idsComma: { label: "IDs, comma", noun: "IDs", text: (items) => items.map((item) => item.id).join(",") },
+    idsSemicolon: {
+      label: "IDs, semicolon",
+      noun: "IDs",
+      text: (items) => items.map((item) => item.id).join(";")
+    },
+    urls: {
+      label: "URLs",
+      noun: "URLs",
+      titles: true,
+      text: (items, withTitles) => lines(items.map((item) => titled(ITEM_URL_PREFIX + item.id, item, withTitles)))
+    },
+    steamcmd: {
+      label: "steamcmd",
+      noun: "Commands",
+      skips: (item) => !item.appid,
+      text: (items) => lines(items.filter((item) => item.appid).map((item) => `workshop_download_item ${item.appid} ${item.id}`))
+    },
+    csv: {
+      label: "CSV (details)",
+      noun: "CSV Rows",
+      details: true,
+      text: (items) => lines([
+        DETAILS_COLUMNS.join(","),
+        ...items.map((item) => {
+          const row = detailsRow(item);
+          return DETAILS_COLUMNS.map((column) => `"${String(row[column]).replaceAll('"', '""')}"`).join(",");
+        })
+      ])
+    },
+    json: {
+      label: "JSON (details)",
+      noun: "JSON Items",
+      details: true,
+      text: (items) => JSON.stringify(items.map(detailsRow), null, 2) + "\n"
+    }
+  };
+
+  // src/hide-rules.js
+  var HIDE_RULES_KEY = "hideRules";
+  var hideRules = GM_getValue(HIDE_RULES_KEY, []);
+  var hideRulesDialog = null;
+  var hideRulesList = null;
+  function matchesHideRule(item) {
+    if (hideRules.length === 0) return false;
+    const d = itemDetails.get(item.id);
+    const title = (d?.title || item.title || "").toLowerCase();
+    return hideRules.some((rule) => {
+      if (rule.type === "keyword") return title.includes(rule.value);
+      if (!d) return false;
+      if (rule.type === "description") return (d.description || "").toLowerCase().includes(rule.value);
+      if (rule.type === "author") return String(d.creator) === rule.value;
+      return false;
+    });
+  }
+  function addHideRule(rule) {
+    if (hideRules.some((other) => other.type === rule.type && other.value === rule.value)) return;
+    hideRules = [...hideRules, rule];
+    GM_setValue(HIDE_RULES_KEY, hideRules);
+    hooks.applyFilter();
+    if (hideRulesDialog?.open) renderHideRules();
+  }
+  function removeHideRule(index) {
+    hideRules = hideRules.filter((_, other) => other !== index);
+    GM_setValue(HIDE_RULES_KEY, hideRules);
+    hooks.applyFilter();
+    renderHideRules();
+  }
+  function renderHideRules() {
+    const rows = hideRules.map((rule, index) => {
+      const row = document.createElement("div");
+      row.className = "swh-list-row";
+      const text = document.createElement("span");
+      text.textContent = rule.label;
+      row.append(
+        text,
+        makeDialogButton("", "Remove", () => removeHideRule(index))
+      );
+      return row;
+    });
+    hideRulesList.replaceChildren(...rows);
+    if (rows.length === 0) hideRulesList.textContent = "No rules. Add one above, or use Hide Author in a preview.";
+  }
+  function openHideRules() {
+    renderHideRules();
+    hideRulesDialog.showModal();
+  }
+  function createHideRulesDialog() {
+    hideRulesDialog = makeDialog("hide-rules", "Hide Rules", "Close the rules").dialog;
+    const ruleValue = document.createElement("input");
+    ruleValue.id = "hide-subscribed-rule-value";
+    ruleValue.className = "swh-note-input";
+    ruleValue.placeholder = "keyword, or the author’s Steam ID";
+    const ruleType = document.createElement("select");
+    ruleType.id = "hide-subscribed-rule-type";
+    for (const [value, label] of [
+      ["keyword", "Title keyword"],
+      ["description", "Description keyword"],
+      ["author", "Author Steam ID"]
+    ])
+      ruleType.add(new Option(label, value));
+    const ruleAdd = makeDialogButton("rule-add", "Add Rule", () => {
+      const value = ruleValue.value.trim();
+      if (!value) return;
+      const label = `${ruleType.selectedOptions[0].textContent}: ${value}`;
+      addHideRule({
+        type: ruleType.value,
+        value: ruleType.value === "author" ? value : value.toLowerCase(),
+        label
+      });
+      ruleValue.value = "";
+    });
+    const ruleForm = document.createElement("div");
+    ruleForm.className = "swh-dialog-row";
+    ruleForm.append(ruleValue, ruleType, ruleAdd);
+    hideRulesList = document.createElement("div");
+    hideRulesList.className = "swh-dialog-body";
+    hideRulesDialog.append(ruleForm, hideRulesList);
+    return hideRulesDialog;
+  }
+
+  // src/item-notes.js
+  var NOTES_KEY = "itemNotes";
+  var itemNotes = new Map(Object.entries(GM_getValue(NOTES_KEY, {})));
+  var notesDialog = null;
+  var notesList = null;
+  var noteEditor = null;
+  var noteEditorTitle = null;
+  var noteText = null;
+  var noteTags = null;
+  var noteDeleteButton = null;
+  var noteEditingId = null;
+  function saveNotes() {
+    GM_setValue(NOTES_KEY, Object.fromEntries(itemNotes));
+    hooks.applyFilter();
+    if (notesDialog?.open) renderNotes();
+  }
+  function openNoteEditor(item) {
+    noteEditingId = item.id;
+    const existing = itemNotes.get(item.id);
+    setText(noteEditorTitle, `Note: ${item.title || item.id}`);
+    noteText.value = existing?.note ?? "";
+    noteTags.value = (existing?.tags ?? []).join(", ");
+    noteDeleteButton.style.display = existing ? "" : "none";
+    notesDialog?.close();
+    noteEditor.showModal();
+    noteText.focus();
+  }
+  function saveNote() {
+    const note = noteText.value.trim();
+    const tags = [
+      ...new Set(
+        noteTags.value.split(",").map((tag) => tag.trim()).filter(Boolean)
+      )
+    ];
+    if (note || tags.length > 0) itemNotes.set(noteEditingId, { note, tags });
+    else itemNotes.delete(noteEditingId);
+    saveNotes();
+    noteEditor.close();
+  }
+  function renderNotes() {
+    const rows = [...itemNotes].map(([id, { note, tags }]) => {
+      const row = document.createElement("div");
+      row.className = "swh-list-row";
+      const link = bbLink(ITEM_URL_PREFIX + id);
+      link.textContent = id;
+      const text = document.createElement("span");
+      text.textContent = [note, ...(tags ?? []).map((tag) => `#${tag}`)].filter(Boolean).join(" ");
+      const edit = makeDialogButton("", "Edit", () => openNoteEditor({ id, title: id }));
+      row.append(link, text, edit);
+      return row;
+    });
+    notesList.replaceChildren(...rows);
+    if (rows.length === 0) notesList.textContent = "No notes yet. Use the pencil on any card.";
+  }
+  function openNotes() {
+    renderNotes();
+    notesDialog.showModal();
+  }
+  function createNotesDialog() {
+    notesDialog = makeDialog("notes", "Notes & Tags", "Close the notes").dialog;
+    notesList = document.createElement("div");
+    notesList.className = "swh-dialog-body";
+    const notesActions = document.createElement("div");
+    notesActions.className = "swh-dialog-row";
+    notesActions.append(
+      makeDialogButton(
+        "notes-export",
+        "Export JSON",
+        () => downloadJson("workshop-notes.json", { version: 1, notes: Object.fromEntries(itemNotes) })
+      ),
+      makeDialogButton("notes-import", "Import JSON", async () => {
+        const data = await pickJsonFile();
+        if (!data || typeof data.notes !== "object" || !data.notes) return;
+        for (const [id, value] of Object.entries(data.notes)) {
+          if (!value || typeof value.note !== "string") continue;
+          itemNotes.set(id, {
+            note: value.note,
+            tags: Array.isArray(value.tags) ? value.tags.filter((tag) => typeof tag === "string") : []
+          });
+        }
+        saveNotes();
+      })
+    );
+    notesDialog.append(notesList, notesActions);
+    return notesDialog;
+  }
+  function createNoteEditor() {
+    const editor = makeDialog("note-editor", "Item Note", "Close without saving");
+    noteEditor = editor.dialog;
+    noteEditorTitle = editor.title;
+    noteText = document.createElement("textarea");
+    noteText.id = "hide-subscribed-note-text";
+    noteText.className = "swh-note-input";
+    noteText.rows = 4;
+    noteText.placeholder = "Breaks with X, try next run…";
+    noteTags = document.createElement("input");
+    noteTags.id = "hide-subscribed-note-tags";
+    noteTags.className = "swh-note-input";
+    noteTags.placeholder = "tags, comma separated";
+    noteDeleteButton = makeDialogButton("note-delete", "Delete Note", () => {
+      itemNotes.delete(noteEditingId);
+      saveNotes();
+      noteEditor.close();
+    });
+    const editorBody = document.createElement("div");
+    editorBody.className = "swh-dialog-body";
+    editorBody.append(noteText, noteTags);
+    const editorActions = document.createElement("div");
+    editorActions.className = "swh-dialog-row";
+    editorActions.append(noteDeleteButton, makeDialogButton("note-save", "Save Note", saveNote));
+    noteEditor.append(editorBody, editorActions);
+    return noteEditor;
+  }
+
   // src/item-page.js
   var ANY_ITEM_ID_RE = /\/(?:sharedfiles|workshop)\/filedetails\/\?id=(\d+)/;
   function parseItemPage(html) {
@@ -456,6 +751,24 @@
   var debugMode = false;
   function log(...args) {
     if (debugMode) console.log("[HideSubscribed]", ...args);
+  }
+
+  // src/not-interested.js
+  var NOT_INTERESTED_KEY = "notInterested";
+  var notInterested = new Map(GM_getValue(NOT_INTERESTED_KEY, []));
+  function isRejected(item) {
+    return !item.subscribed && notInterested.has(item.id);
+  }
+  function syncNotInterested() {
+    notInterested = new Map(GM_getValue(NOT_INTERESTED_KEY, []));
+  }
+  function setNotInterested({ id, title }, rejected) {
+    syncNotInterested();
+    if (rejected) notInterested.set(id, title);
+    else notInterested.delete(id);
+    GM_setValue(NOT_INTERESTED_KEY, [...notInterested]);
+    hooks.applyFilter();
+    hooks.updatePreview();
   }
 
   // src/page.js
@@ -562,6 +875,66 @@
     GM_setValue(SETTINGS[name].key, value);
   }
 
+  // src/seen.js
+  var SEEN_KEY = "seenItems";
+  var SEEN_CAP = 5e3;
+  var seenIds = new Set(GM_getValue(SEEN_KEY, []));
+  var seenObserver = null;
+  var seenTimers = /* @__PURE__ */ new Map();
+  var seenSaveTimer = null;
+  function markSeen(id) {
+    if (!id || seenIds.has(id)) return;
+    seenIds.add(id);
+    if (seenIds.size > SEEN_CAP) seenIds = new Set([...seenIds].slice(-SEEN_CAP));
+    clearTimeout(seenSaveTimer);
+    seenSaveTimer = setTimeout(() => GM_setValue(SEEN_KEY, [...seenIds]), 2e3);
+    scheduleApplyFilter();
+  }
+  function watchSeen(card, item) {
+    if (!item.id) return;
+    card.seenItemId = item.id;
+    if (settings.seenMode === "off" || seenIds.has(item.id)) return;
+    seenObserver?.observe(card);
+  }
+  function changeSeenMode(value) {
+    saveSetting("seenMode", value);
+    hooks.applyFilter();
+  }
+  function clearSeen() {
+    seenIds = /* @__PURE__ */ new Set();
+    GM_setValue(SEEN_KEY, []);
+    hooks.applyFilter();
+  }
+  function startSeenTracking() {
+    seenObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const card = entry.target;
+          clearTimeout(seenTimers.get(card));
+          seenTimers.delete(card);
+          if (!entry.isIntersecting || settings.seenMode === "off") continue;
+          seenTimers.set(
+            card,
+            setTimeout(() => {
+              seenTimers.delete(card);
+              seenObserver.unobserve(card);
+              markSeen(card.seenItemId);
+            }, 1e3)
+          );
+        }
+      },
+      { threshold: [0.5] }
+    );
+    document.addEventListener(
+      "click",
+      (event) => {
+        const link = event.target.closest?.('a[href*="/sharedfiles/filedetails/"]');
+        if (link) markSeen(itemId(link));
+      },
+      true
+    );
+  }
+
   // src/steam-requests.js
   var COLLECTION_API_URL = "https://api.steampowered.com/ISteamRemoteStorage/GetCollectionDetails/v1/";
   async function fetchCollectionIds(id, depth = 0) {
@@ -661,6 +1034,27 @@ ${text}`;
     if (Number(data.success) !== 1) throw new Error(`Steam answered success ${data.success}`);
   }
 
+  // src/tracked-collections.js
+  var TRACKED_COLLECTIONS_KEY = "trackedCollections";
+  var trackedCollections = GM_getValue(TRACKED_COLLECTIONS_KEY, {});
+  var trackedIndex = null;
+  function trackedTitles(itemId2) {
+    if (!trackedIndex) {
+      trackedIndex = /* @__PURE__ */ new Map();
+      for (const collection of Object.values(trackedCollections)) {
+        for (const id of collection.ids) {
+          if (!trackedIndex.has(id)) trackedIndex.set(id, []);
+          trackedIndex.get(id).push(collection.title);
+        }
+      }
+    }
+    return trackedIndex.get(itemId2) ?? [];
+  }
+  function saveTrackedCollections() {
+    GM_setValue(TRACKED_COLLECTIONS_KEY, trackedCollections);
+    trackedIndex = null;
+  }
+
   // src/main.js
   var DIM_OPACITY = "0.3";
   var EMPTY_PAGE_GRACE_MS = 4e3;
@@ -668,8 +1062,6 @@ ${text}`;
   var VERSION_TAG_RE = /^(?:(?:build|version|v)\s*\d+(?:\.\d+)*|\d+(?:\.\d+)+)$/i;
   var VERSIONS_KEY = "gameVersions";
   var FIND_VERSIONS = "find";
-  var COMPACT_NUMBER = new Intl.NumberFormat("en", { notation: "compact" });
-  var FULL_NUMBER = new Intl.NumberFormat("en");
   var RELATIVE_TIME = new Intl.RelativeTimeFormat("en");
   var AGE_UNITS = [
     ["year", 365],
@@ -677,7 +1069,6 @@ ${text}`;
     ["week", 7],
     ["day", 1]
   ];
-  var applyScheduled = false;
   var panel = null;
   var button = null;
   var openButton = null;
@@ -706,8 +1097,6 @@ ${text}`;
   var reviewStopButton = null;
   var reviewRejectButton = null;
   var reviewLaterButton = null;
-  var NOT_INTERESTED_KEY = "notInterested";
-  var notInterested = new Map(GM_getValue(NOT_INTERESTED_KEY, []));
   var notInterestedButton = null;
   var notInterestedDialog = null;
   var notInterestedList = null;
@@ -725,41 +1114,14 @@ ${text}`;
   var reviewResumeChoice = null;
   var reviewAddChoice = null;
   var previewSubscribes = /* @__PURE__ */ new Map();
-  var COMPARE_MAX = 3;
-  var compareSelection = /* @__PURE__ */ new Map();
   var compareButton = null;
-  var compareDialog = null;
-  var compareBody = null;
-  var NOTES_KEY = "itemNotes";
-  var itemNotes = new Map(Object.entries(GM_getValue(NOTES_KEY, {})));
   var notesButton = null;
-  var notesDialog = null;
-  var notesList = null;
-  var noteEditor = null;
-  var noteEditorTitle = null;
-  var noteText = null;
-  var noteTags = null;
-  var noteDeleteButton = null;
-  var noteEditingId = null;
-  var HIDE_RULES_KEY = "hideRules";
-  var hideRules = GM_getValue(HIDE_RULES_KEY, []);
   var hideRulesButton = null;
-  var hideRulesDialog = null;
-  var hideRulesList = null;
-  var SEEN_KEY = "seenItems";
-  var SEEN_CAP = 5e3;
-  var seenIds = new Set(GM_getValue(SEEN_KEY, []));
-  var seenObserver = null;
-  var seenTimers = /* @__PURE__ */ new Map();
-  var seenSaveTimer = null;
   var seenSelect = null;
   var seenClearButton = null;
   var collectionButton = null;
   var collectionDialog = null;
   var collectionBody = null;
-  var TRACKED_COLLECTIONS_KEY = "trackedCollections";
-  var trackedCollections = GM_getValue(TRACKED_COLLECTIONS_KEY, {});
-  var trackedIndex = null;
   var reviewSummaryDialog = null;
   var reviewSummaryBody = null;
   var lastFinishedReview = null;
@@ -843,92 +1205,6 @@ ${text}`;
     if (!version) return true;
     const d = itemDetails.get(item.id);
     return Boolean(d) && (!isOfListingApp(d) || itemVersions(d).includes(version));
-  }
-  function isRejected(item) {
-    return !item.subscribed && notInterested.has(item.id);
-  }
-  function markSeen(id) {
-    if (!id || seenIds.has(id)) return;
-    seenIds.add(id);
-    if (seenIds.size > SEEN_CAP) seenIds = new Set([...seenIds].slice(-SEEN_CAP));
-    clearTimeout(seenSaveTimer);
-    seenSaveTimer = setTimeout(() => GM_setValue(SEEN_KEY, [...seenIds]), 2e3);
-    scheduleApplyFilter();
-  }
-  function watchSeen(card, item) {
-    if (!item.id) return;
-    card.seenItemId = item.id;
-    if (settings.seenMode === "off" || seenIds.has(item.id)) return;
-    seenObserver?.observe(card);
-  }
-  function changeSeenMode(value) {
-    saveSetting("seenMode", value);
-    applyFilter();
-  }
-  function clearSeen() {
-    seenIds = /* @__PURE__ */ new Set();
-    GM_setValue(SEEN_KEY, []);
-    applyFilter();
-  }
-  function matchesHideRule(item) {
-    if (hideRules.length === 0) return false;
-    const d = itemDetails.get(item.id);
-    const title = (d?.title || item.title || "").toLowerCase();
-    return hideRules.some((rule) => {
-      if (rule.type === "keyword") return title.includes(rule.value);
-      if (!d) return false;
-      if (rule.type === "description") return (d.description || "").toLowerCase().includes(rule.value);
-      if (rule.type === "author") return String(d.creator) === rule.value;
-      return false;
-    });
-  }
-  function addHideRule(rule) {
-    if (hideRules.some((other) => other.type === rule.type && other.value === rule.value)) return;
-    hideRules = [...hideRules, rule];
-    GM_setValue(HIDE_RULES_KEY, hideRules);
-    applyFilter();
-    if (hideRulesDialog?.open) renderHideRules();
-  }
-  function removeHideRule(index) {
-    hideRules = hideRules.filter((_, other) => other !== index);
-    GM_setValue(HIDE_RULES_KEY, hideRules);
-    applyFilter();
-    renderHideRules();
-  }
-  function renderHideRules() {
-    const rows = hideRules.map((rule, index) => {
-      const row = document.createElement("div");
-      row.className = "swh-list-row";
-      const text = document.createElement("span");
-      text.textContent = rule.label;
-      row.append(
-        text,
-        makeDialogButton("", "Remove", () => removeHideRule(index))
-      );
-      return row;
-    });
-    hideRulesList.replaceChildren(...rows);
-    if (rows.length === 0) hideRulesList.textContent = "No rules. Add one above, or use Hide Author in a preview.";
-  }
-  function openHideRules() {
-    renderHideRules();
-    hideRulesDialog.showModal();
-  }
-  function trackedTitles(itemId2) {
-    if (!trackedIndex) {
-      trackedIndex = /* @__PURE__ */ new Map();
-      for (const collection of Object.values(trackedCollections)) {
-        for (const id of collection.ids) {
-          if (!trackedIndex.has(id)) trackedIndex.set(id, []);
-          trackedIndex.get(id).push(collection.title);
-        }
-      }
-    }
-    return trackedIndex.get(itemId2) ?? [];
-  }
-  function saveTrackedCollections() {
-    GM_setValue(TRACKED_COLLECTIONS_KEY, trackedCollections);
-    trackedIndex = null;
   }
   function openCollection() {
     collectionBody.replaceChildren();
@@ -1207,117 +1483,6 @@ ${text}`;
     setControlDisabled(compare, !selected && compareSelection.size >= COMPARE_MAX);
     actions.querySelector('[data-action="note"]').classList.toggle("swh-active", itemNotes.has(item.id));
   }
-  function toggleCompare(item) {
-    if (compareSelection.has(item.id)) compareSelection.delete(item.id);
-    else if (compareSelection.size < COMPARE_MAX) compareSelection.set(item.id, item);
-    applyFilter();
-    if (compareDialog?.open) renderCompare();
-  }
-  function compareRow(label, value) {
-    return { label, value };
-  }
-  function renderCompare(progress = "") {
-    const items = [...compareSelection.values()];
-    const rows = [
-      compareRow("Updated", (d) => d ? new Date(d.time_updated * 1e3).toLocaleDateString() : "?"),
-      compareRow("Size", (d) => d ? `${(Number(d.file_size) / 1e6).toFixed(1)} MB` : "?"),
-      compareRow("Subscribers", (d) => d ? FULL_NUMBER.format(d.subscriptions) : "?"),
-      compareRow(
-        "Share kept",
-        (d) => d && d.lifetime_subscriptions > 0 ? `${Math.floor(d.subscriptions / d.lifetime_subscriptions * 100)}%` : "?"
-      ),
-      compareRow("Favourites", (d) => d ? FULL_NUMBER.format(d.favorited) : "?"),
-      compareRow(
-        "Subscribers/day",
-        (d) => d && d.time_created ? Math.round(d.subscriptions / Math.max(1, (Date.now() / 1e3 - d.time_created) / 86400)).toString() : "?"
-      )
-    ];
-    const table = document.createElement("table");
-    table.className = "swh-compare-table";
-    const head = document.createElement("tr");
-    head.append(document.createElement("th"));
-    for (const item of items) {
-      const th = document.createElement("th");
-      const link = bbLink(ITEM_URL_PREFIX + item.id);
-      const d = itemDetails.get(item.id);
-      link.textContent = d?.title || item.title || item.id;
-      const remove = makeDialogButton("", "✕", () => toggleCompare(item));
-      setControlLabel(remove, `Remove ${d?.title || item.title || item.id} from the comparison`);
-      th.append(link, " ", remove);
-      head.append(th);
-    }
-    table.append(head);
-    for (const { label, value } of rows) {
-      const tr = document.createElement("tr");
-      const th = document.createElement("th");
-      th.textContent = label;
-      tr.append(th);
-      for (const item of items) {
-        const td = document.createElement("td");
-        td.textContent = value(itemDetails.get(item.id));
-        tr.append(td);
-      }
-      table.append(tr);
-    }
-    compareBody.replaceChildren(table);
-    if (progress) compareBody.append(progress);
-  }
-  async function openCompare() {
-    compareDialog.showModal();
-    try {
-      await fetchDetails([...compareSelection.values()], renderCompare);
-    } catch (error) {
-      console.error("[HideSubscribed] fetching comparison details failed:", error);
-    }
-    renderCompare();
-  }
-  function saveNotes() {
-    GM_setValue(NOTES_KEY, Object.fromEntries(itemNotes));
-    applyFilter();
-    if (notesDialog?.open) renderNotes();
-  }
-  function openNoteEditor(item) {
-    noteEditingId = item.id;
-    const existing = itemNotes.get(item.id);
-    setText(noteEditorTitle, `Note: ${item.title || item.id}`);
-    noteText.value = existing?.note ?? "";
-    noteTags.value = (existing?.tags ?? []).join(", ");
-    noteDeleteButton.style.display = existing ? "" : "none";
-    notesDialog?.close();
-    noteEditor.showModal();
-    noteText.focus();
-  }
-  function saveNote() {
-    const note = noteText.value.trim();
-    const tags = [
-      ...new Set(
-        noteTags.value.split(",").map((tag) => tag.trim()).filter(Boolean)
-      )
-    ];
-    if (note || tags.length > 0) itemNotes.set(noteEditingId, { note, tags });
-    else itemNotes.delete(noteEditingId);
-    saveNotes();
-    noteEditor.close();
-  }
-  function renderNotes() {
-    const rows = [...itemNotes].map(([id, { note, tags }]) => {
-      const row = document.createElement("div");
-      row.className = "swh-list-row";
-      const link = bbLink(ITEM_URL_PREFIX + id);
-      link.textContent = id;
-      const text = document.createElement("span");
-      text.textContent = [note, ...(tags ?? []).map((tag) => `#${tag}`)].filter(Boolean).join(" ");
-      const edit = makeDialogButton("", "Edit", () => openNoteEditor({ id, title: id }));
-      row.append(link, text, edit);
-      return row;
-    });
-    notesList.replaceChildren(...rows);
-    if (rows.length === 0) notesList.textContent = "No notes yet. Use the pencil on any card.";
-  }
-  function openNotes() {
-    renderNotes();
-    notesDialog.showModal();
-  }
   async function loadViewDetails() {
     detailsBusy = true;
     try {
@@ -1574,7 +1739,7 @@ ${text}`;
   }
   function syncReview() {
     review = GM_getValue(REVIEW_KEY, null);
-    notInterested = new Map(GM_getValue(NOT_INTERESTED_KEY, []));
+    syncNotInterested();
     refreshReview();
   }
   function startReview() {
@@ -2038,14 +2203,6 @@ ${text}`;
     if (index < 0) return;
     leaveItem(index, postpone);
     if (review) location.assign(ITEM_URL_PREFIX + review.items[review.position].id);
-  }
-  function setNotInterested({ id, title }, rejected) {
-    notInterested = new Map(GM_getValue(NOT_INTERESTED_KEY, []));
-    if (rejected) notInterested.set(id, title);
-    else notInterested.delete(id);
-    GM_setValue(NOT_INTERESTED_KEY, [...notInterested]);
-    applyFilter();
-    updatePreview();
   }
   function toggleNotInterested(index) {
     const item = review.items[index];
@@ -2557,14 +2714,6 @@ ${text}`;
     }
     setTimeout(updateCopyButton, skipped ? 4e3 : 1500);
   }
-  function scheduleApplyFilter() {
-    if (applyScheduled) return;
-    applyScheduled = true;
-    requestAnimationFrame(() => {
-      applyScheduled = false;
-      applyFilter();
-    });
-  }
   function makeRailButton(name, iconName, onClick) {
     const control = document.createElement("button");
     control.type = "button";
@@ -2994,6 +3143,20 @@ ${text}`;
     }
     updateRailButtons();
   }
+  function createCollectionDialog() {
+    collectionDialog = makeDialog("collection-tools", "Collection Tools", "Close the collection tools").dialog;
+    collectionBody = document.createElement("div");
+    collectionBody.className = "swh-dialog-body";
+    collectionDialog.append(collectionBody);
+    return collectionDialog;
+  }
+  function createSubscriptionsDialog() {
+    subsDialog = makeDialog("subscriptions", "My Subscriptions", "Close subscriptions").dialog;
+    subsBody = document.createElement("div");
+    subsBody.className = "swh-dialog-body";
+    subsDialog.append(subsBody);
+    return subsDialog;
+  }
   function createFloatingPanel() {
     panel = document.createElement("div");
     panel.id = "hide-subscribed-container";
@@ -3366,97 +3529,6 @@ ${text}`;
     createReviewSummary();
     createPasteDialog();
     createReviewChoice();
-    compareDialog = makeDialog("compare", "Compare Items", "Close the comparison").dialog;
-    compareBody = document.createElement("div");
-    compareBody.className = "swh-dialog-body";
-    compareDialog.append(compareBody);
-    notesDialog = makeDialog("notes", "Notes & Tags", "Close the notes").dialog;
-    notesList = document.createElement("div");
-    notesList.className = "swh-dialog-body";
-    const notesActions = document.createElement("div");
-    notesActions.className = "swh-dialog-row";
-    notesActions.append(
-      makeDialogButton(
-        "notes-export",
-        "Export JSON",
-        () => downloadJson("workshop-notes.json", { version: 1, notes: Object.fromEntries(itemNotes) })
-      ),
-      makeDialogButton("notes-import", "Import JSON", async () => {
-        const data = await pickJsonFile();
-        if (!data || typeof data.notes !== "object" || !data.notes) return;
-        for (const [id, value] of Object.entries(data.notes)) {
-          if (!value || typeof value.note !== "string") continue;
-          itemNotes.set(id, {
-            note: value.note,
-            tags: Array.isArray(value.tags) ? value.tags.filter((tag) => typeof tag === "string") : []
-          });
-        }
-        saveNotes();
-      })
-    );
-    notesDialog.append(notesList, notesActions);
-    const editor = makeDialog("note-editor", "Item Note", "Close without saving");
-    noteEditor = editor.dialog;
-    noteEditorTitle = editor.title;
-    noteText = document.createElement("textarea");
-    noteText.id = "hide-subscribed-note-text";
-    noteText.className = "swh-note-input";
-    noteText.rows = 4;
-    noteText.placeholder = "Breaks with X, try next run…";
-    noteTags = document.createElement("input");
-    noteTags.id = "hide-subscribed-note-tags";
-    noteTags.className = "swh-note-input";
-    noteTags.placeholder = "tags, comma separated";
-    noteDeleteButton = makeDialogButton("note-delete", "Delete Note", () => {
-      itemNotes.delete(noteEditingId);
-      saveNotes();
-      noteEditor.close();
-    });
-    const editorBody = document.createElement("div");
-    editorBody.className = "swh-dialog-body";
-    editorBody.append(noteText, noteTags);
-    const editorActions = document.createElement("div");
-    editorActions.className = "swh-dialog-row";
-    editorActions.append(noteDeleteButton, makeDialogButton("note-save", "Save Note", saveNote));
-    noteEditor.append(editorBody, editorActions);
-    hideRulesDialog = makeDialog("hide-rules", "Hide Rules", "Close the rules").dialog;
-    const ruleValue = document.createElement("input");
-    ruleValue.id = "hide-subscribed-rule-value";
-    ruleValue.className = "swh-note-input";
-    ruleValue.placeholder = "keyword, or the author’s Steam ID";
-    const ruleType = document.createElement("select");
-    ruleType.id = "hide-subscribed-rule-type";
-    for (const [value, label] of [
-      ["keyword", "Title keyword"],
-      ["description", "Description keyword"],
-      ["author", "Author Steam ID"]
-    ])
-      ruleType.add(new Option(label, value));
-    const ruleAdd = makeDialogButton("rule-add", "Add Rule", () => {
-      const value = ruleValue.value.trim();
-      if (!value) return;
-      const label = `${ruleType.selectedOptions[0].textContent}: ${value}`;
-      addHideRule({
-        type: ruleType.value,
-        value: ruleType.value === "author" ? value : value.toLowerCase(),
-        label
-      });
-      ruleValue.value = "";
-    });
-    const ruleForm = document.createElement("div");
-    ruleForm.className = "swh-dialog-row";
-    ruleForm.append(ruleValue, ruleType, ruleAdd);
-    hideRulesList = document.createElement("div");
-    hideRulesList.className = "swh-dialog-body";
-    hideRulesDialog.append(ruleForm, hideRulesList);
-    collectionDialog = makeDialog("collection-tools", "Collection Tools", "Close the collection tools").dialog;
-    collectionBody = document.createElement("div");
-    collectionBody.className = "swh-dialog-body";
-    collectionDialog.append(collectionBody);
-    subsDialog = makeDialog("subscriptions", "My Subscriptions", "Close subscriptions").dialog;
-    subsBody = document.createElement("div");
-    subsBody.className = "swh-dialog-body";
-    subsDialog.append(subsBody);
     createRailPanel();
     const style = document.createElement("style");
     style.textContent = `
@@ -3926,12 +3998,12 @@ ${text}`;
       reviewSummaryDialog,
       pasteDialog,
       reviewChoice,
-      compareDialog,
-      notesDialog,
-      noteEditor,
-      hideRulesDialog,
-      collectionDialog,
-      subsDialog,
+      createCompareDialog(),
+      createNotesDialog(),
+      createNoteEditor(),
+      createHideRulesDialog(),
+      createCollectionDialog(),
+      createSubscriptionsDialog(),
       style
     );
     document.body.appendChild(panel);
@@ -3939,33 +4011,7 @@ ${text}`;
   }
   function init() {
     createFloatingPanel();
-    seenObserver = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          const card = entry.target;
-          clearTimeout(seenTimers.get(card));
-          seenTimers.delete(card);
-          if (!entry.isIntersecting || settings.seenMode === "off") continue;
-          seenTimers.set(
-            card,
-            setTimeout(() => {
-              seenTimers.delete(card);
-              seenObserver.unobserve(card);
-              markSeen(card.seenItemId);
-            }, 1e3)
-          );
-        }
-      },
-      { threshold: [0.5] }
-    );
-    document.addEventListener(
-      "click",
-      (event) => {
-        const link = event.target.closest?.('a[href*="/sharedfiles/filedetails/"]');
-        if (link) markSeen(itemId(link));
-      },
-      true
-    );
+    startSeenTracking();
     applyFilter();
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) syncReview();
@@ -3982,6 +4028,7 @@ ${text}`;
     });
     log("script initialized");
   }
+  Object.assign(hooks, { applyFilter, updatePreview });
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);
   } else {

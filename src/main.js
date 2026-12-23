@@ -8,22 +8,20 @@ import {
 	LEGACY_SUBSCRIBED_SELECTOR,
 	sortCards,
 } from './cards.js';
+import { COMPARE_MAX, compareSelection, createCompareDialog, openCompare, toggleCompare } from './compare.js';
 import { COPY_FORMATS } from './copy-formats.js';
 import { DETAILS_BATCH, fetchDetails, itemDetails } from './details.js';
-import {
-	downloadJson,
-	makeDialog,
-	makeDialogButton,
-	pickJsonFile,
-	setControlDisabled,
-	setControlLabel,
-	setText,
-	setTitle,
-} from './dom.js';
+import { makeDialog, makeDialogButton, setControlDisabled, setControlLabel, setText, setTitle } from './dom.js';
+import { addHideRule, createHideRulesDialog, hideRules, matchesHideRule, openHideRules } from './hide-rules.js';
+import { hooks, scheduleApplyFilter } from './hooks.js';
 import { icon } from './icons.js';
+import { createNoteEditor, createNotesDialog, itemNotes, openNoteEditor, openNotes } from './item-notes.js';
 import { parseItemPage } from './item-page.js';
 import { log } from './log.js';
+import { isRejected, notInterested, setNotInterested, syncNotInterested } from './not-interested.js';
+import { COMPACT_NUMBER, FULL_NUMBER } from './number-formats.js';
 import { IS_DETAILS_PAGE, IS_PAGED_LIST, ITEM_SUBSCRIBE_SELECTOR, listingKey, pageAppId } from './page.js';
+import { changeSeenMode, clearSeen, seenIds, startSeenTracking, watchSeen } from './seen.js';
 import { AGE_FILTERS, FILTER_MODES, saveSetting, SEEN_MODES, settings, VERSION_MODES } from './settings.js';
 import { sortComparator, SORTS } from './sorts.js';
 import {
@@ -35,6 +33,7 @@ import {
 	steamSessionId,
 } from './steam-requests.js';
 import { ITEM_URL_PREFIX } from './steam.js';
+import { saveTrackedCollections, trackedCollections, trackedTitles } from './tracked-collections.js';
 
 const DIM_OPACITY = '0.3';
 // A page that loads but shows no cards for this long is past the end.
@@ -46,8 +45,6 @@ const VERSION_TAG_RE = /^(?:(?:build|version|v)\s*\d+(?:\.\d+)*|\d+(?:\.\d+)+)$/
 // Chosen version by app ID.
 const VERSIONS_KEY = 'gameVersions';
 const FIND_VERSIONS = 'find';
-const COMPACT_NUMBER = new Intl.NumberFormat('en', { notation: 'compact' });
-const FULL_NUMBER = new Intl.NumberFormat('en');
 const RELATIVE_TIME = new Intl.RelativeTimeFormat('en');
 const AGE_UNITS = [
 	['year', 365],
@@ -55,8 +52,6 @@ const AGE_UNITS = [
 	['week', 7],
 	['day', 1],
 ];
-
-let applyScheduled = false;
 let panel = null;
 let button = null;
 let openButton = null;
@@ -90,9 +85,6 @@ let reviewNextButton = null;
 let reviewStopButton = null;
 let reviewRejectButton = null;
 let reviewLaterButton = null;
-// Items hidden everywhere until restored: ID -> title, oldest first.
-const NOT_INTERESTED_KEY = 'notInterested';
-let notInterested = new Map(GM_getValue(NOT_INTERESTED_KEY, []));
 let notInterestedButton = null;
 let notInterestedDialog = null;
 let notInterestedList = null;
@@ -115,52 +107,14 @@ let reviewResumeChoice = null;
 let reviewAddChoice = null;
 // Item ID -> 'busy' or 'failed', for subscribing from the preview.
 const previewSubscribes = new Map();
-// Up to three items picked on cards, session only: a comparison is a
-// question about what is on the screen now, not a saved list.
-const COMPARE_MAX = 3;
-const compareSelection = new Map();
 let compareButton = null;
-let compareDialog = null;
-let compareBody = null;
-// Private notes and tags by item ID. They live in script storage, so the
-// manager can export and import them for backup.
-const NOTES_KEY = 'itemNotes';
-let itemNotes = new Map(Object.entries(GM_getValue(NOTES_KEY, {})));
 let notesButton = null;
-let notesDialog = null;
-let notesList = null;
-let noteEditor = null;
-let noteEditorTitle = null;
-let noteText = null;
-let noteTags = null;
-let noteDeleteButton = null;
-let noteEditingId = null;
-// Permanent hiding rules: title keywords need no data, description
-// keywords and authors come from the Web API details.
-const HIDE_RULES_KEY = 'hideRules';
-let hideRules = GM_getValue(HIDE_RULES_KEY, []);
 let hideRulesButton = null;
-let hideRulesDialog = null;
-let hideRulesList = null;
-// Seen items fade, or leave the list entirely in only-new mode. An item
-// counts as seen after a second at least half on screen, or once opened.
-// The stored list is capped, dropping the oldest IDs first.
-const SEEN_KEY = 'seenItems';
-const SEEN_CAP = 5000;
-let seenIds = new Set(GM_getValue(SEEN_KEY, []));
-let seenObserver = null;
-const seenTimers = new Map();
-let seenSaveTimer = null;
 let seenSelect = null;
 let seenClearButton = null;
 let collectionButton = null;
 let collectionDialog = null;
 let collectionBody = null;
-const TRACKED_COLLECTIONS_KEY = 'trackedCollections';
-// id -> { title, ids, savedAt }; ids include nested collections' items.
-let trackedCollections = GM_getValue(TRACKED_COLLECTIONS_KEY, {});
-// Reverse index item id -> collection titles, rebuilt when tracking changes.
-let trackedIndex = null;
 let reviewSummaryDialog = null;
 let reviewSummaryBody = null;
 let lastFinishedReview = null;
@@ -275,105 +229,6 @@ function matchesVersion(item) {
 	if (!version) return true;
 	const d = itemDetails.get(item.id);
 	return Boolean(d) && (!isOfListingApp(d) || itemVersions(d).includes(version));
-}
-
-// Subscribing to an item outweighs an earlier "not interested".
-function isRejected(item) {
-	return !item.subscribed && notInterested.has(item.id);
-}
-
-function markSeen(id) {
-	if (!id || seenIds.has(id)) return;
-	seenIds.add(id);
-	if (seenIds.size > SEEN_CAP) seenIds = new Set([...seenIds].slice(-SEEN_CAP));
-	clearTimeout(seenSaveTimer);
-	seenSaveTimer = setTimeout(() => GM_setValue(SEEN_KEY, [...seenIds]), 2000);
-	scheduleApplyFilter();
-}
-
-function watchSeen(card, item) {
-	if (!item.id) return;
-	card.seenItemId = item.id;
-	if (settings.seenMode === 'off' || seenIds.has(item.id)) return;
-	seenObserver?.observe(card);
-}
-
-function changeSeenMode(value) {
-	saveSetting('seenMode', value);
-	applyFilter();
-}
-
-function clearSeen() {
-	seenIds = new Set();
-	GM_setValue(SEEN_KEY, []);
-	applyFilter();
-}
-
-function matchesHideRule(item) {
-	if (hideRules.length === 0) return false;
-	const d = itemDetails.get(item.id);
-	const title = (d?.title || item.title || '').toLowerCase();
-	return hideRules.some((rule) => {
-		if (rule.type === 'keyword') return title.includes(rule.value);
-		if (!d) return false;
-		if (rule.type === 'description') return (d.description || '').toLowerCase().includes(rule.value);
-		if (rule.type === 'author') return String(d.creator) === rule.value;
-		return false;
-	});
-}
-
-function addHideRule(rule) {
-	if (hideRules.some((other) => other.type === rule.type && other.value === rule.value)) return;
-	hideRules = [...hideRules, rule];
-	GM_setValue(HIDE_RULES_KEY, hideRules);
-	applyFilter();
-	if (hideRulesDialog?.open) renderHideRules();
-}
-
-function removeHideRule(index) {
-	hideRules = hideRules.filter((_, other) => other !== index);
-	GM_setValue(HIDE_RULES_KEY, hideRules);
-	applyFilter();
-	renderHideRules();
-}
-
-function renderHideRules() {
-	const rows = hideRules.map((rule, index) => {
-		const row = document.createElement('div');
-		row.className = 'swh-list-row';
-		const text = document.createElement('span');
-		text.textContent = rule.label;
-		row.append(
-			text,
-			makeDialogButton('', 'Remove', () => removeHideRule(index)),
-		);
-		return row;
-	});
-	hideRulesList.replaceChildren(...rows);
-	if (rows.length === 0) hideRulesList.textContent = 'No rules. Add one above, or use Hide Author in a preview.';
-}
-
-function openHideRules() {
-	renderHideRules();
-	hideRulesDialog.showModal();
-}
-
-function trackedTitles(itemId) {
-	if (!trackedIndex) {
-		trackedIndex = new Map();
-		for (const collection of Object.values(trackedCollections)) {
-			for (const id of collection.ids) {
-				if (!trackedIndex.has(id)) trackedIndex.set(id, []);
-				trackedIndex.get(id).push(collection.title);
-			}
-		}
-	}
-	return trackedIndex.get(itemId) ?? [];
-}
-
-function saveTrackedCollections() {
-	GM_setValue(TRACKED_COLLECTIONS_KEY, trackedCollections);
-	trackedIndex = null;
 }
 
 function openCollection() {
@@ -675,132 +530,6 @@ function updateCardActions(card, item) {
 	actions.querySelector('[data-action="note"]').classList.toggle('swh-active', itemNotes.has(item.id));
 }
 
-function toggleCompare(item) {
-	if (compareSelection.has(item.id)) compareSelection.delete(item.id);
-	else if (compareSelection.size < COMPARE_MAX) compareSelection.set(item.id, item);
-	applyFilter();
-	if (compareDialog?.open) renderCompare();
-}
-
-function compareRow(label, value) {
-	return { label, value };
-}
-
-// One row per fact, one column per item; details arrive in one batch.
-function renderCompare(progress = '') {
-	const items = [...compareSelection.values()];
-	const rows = [
-		compareRow('Updated', (d) => (d ? new Date(d.time_updated * 1000).toLocaleDateString() : '?')),
-		compareRow('Size', (d) => (d ? `${(Number(d.file_size) / 1e6).toFixed(1)} MB` : '?')),
-		compareRow('Subscribers', (d) => (d ? FULL_NUMBER.format(d.subscriptions) : '?')),
-		compareRow('Share kept', (d) =>
-			d && d.lifetime_subscriptions > 0
-				? `${Math.floor((d.subscriptions / d.lifetime_subscriptions) * 100)}%`
-				: '?',
-		),
-		compareRow('Favourites', (d) => (d ? FULL_NUMBER.format(d.favorited) : '?')),
-		compareRow('Subscribers/day', (d) =>
-			d && d.time_created
-				? Math.round(d.subscriptions / Math.max(1, (Date.now() / 1000 - d.time_created) / 86400)).toString()
-				: '?',
-		),
-	];
-	const table = document.createElement('table');
-	table.className = 'swh-compare-table';
-	const head = document.createElement('tr');
-	head.append(document.createElement('th'));
-	for (const item of items) {
-		const th = document.createElement('th');
-		const link = bbLink(ITEM_URL_PREFIX + item.id);
-		const d = itemDetails.get(item.id);
-		link.textContent = d?.title || item.title || item.id;
-		const remove = makeDialogButton('', '✕', () => toggleCompare(item));
-		setControlLabel(remove, `Remove ${d?.title || item.title || item.id} from the comparison`);
-		th.append(link, ' ', remove);
-		head.append(th);
-	}
-	table.append(head);
-	for (const { label, value } of rows) {
-		const tr = document.createElement('tr');
-		const th = document.createElement('th');
-		th.textContent = label;
-		tr.append(th);
-		for (const item of items) {
-			const td = document.createElement('td');
-			td.textContent = value(itemDetails.get(item.id));
-			tr.append(td);
-		}
-		table.append(tr);
-	}
-	compareBody.replaceChildren(table);
-	if (progress) compareBody.append(progress);
-}
-
-async function openCompare() {
-	compareDialog.showModal();
-	try {
-		await fetchDetails([...compareSelection.values()], renderCompare);
-	} catch (error) {
-		console.error('[HideSubscribed] fetching comparison details failed:', error);
-	}
-	renderCompare();
-}
-
-function saveNotes() {
-	GM_setValue(NOTES_KEY, Object.fromEntries(itemNotes));
-	applyFilter();
-	if (notesDialog?.open) renderNotes();
-}
-
-function openNoteEditor(item) {
-	noteEditingId = item.id;
-	const existing = itemNotes.get(item.id);
-	setText(noteEditorTitle, `Note: ${item.title || item.id}`);
-	noteText.value = existing?.note ?? '';
-	noteTags.value = (existing?.tags ?? []).join(', ');
-	noteDeleteButton.style.display = existing ? '' : 'none';
-	notesDialog?.close();
-	noteEditor.showModal();
-	noteText.focus();
-}
-
-function saveNote() {
-	const note = noteText.value.trim();
-	const tags = [
-		...new Set(
-			noteTags.value
-				.split(',')
-				.map((tag) => tag.trim())
-				.filter(Boolean),
-		),
-	];
-	if (note || tags.length > 0) itemNotes.set(noteEditingId, { note, tags });
-	else itemNotes.delete(noteEditingId);
-	saveNotes();
-	noteEditor.close();
-}
-
-function renderNotes() {
-	const rows = [...itemNotes].map(([id, { note, tags }]) => {
-		const row = document.createElement('div');
-		row.className = 'swh-list-row';
-		const link = bbLink(ITEM_URL_PREFIX + id);
-		link.textContent = id;
-		const text = document.createElement('span');
-		text.textContent = [note, ...(tags ?? []).map((tag) => `#${tag}`)].filter(Boolean).join(' ');
-		const edit = makeDialogButton('', 'Edit', () => openNoteEditor({ id, title: id }));
-		row.append(link, text, edit);
-		return row;
-	});
-	notesList.replaceChildren(...rows);
-	if (rows.length === 0) notesList.textContent = 'No notes yet. Use the pencil on any card.';
-}
-
-function openNotes() {
-	renderNotes();
-	notesDialog.showModal();
-}
-
 // Fetch details for every known item, then re-apply. Sorting and the age
 // filter are only as good as full data.
 async function loadViewDetails() {
@@ -1093,7 +822,7 @@ function saveReview(value) {
 // Another tab may have moved on, finished or replaced the review.
 function syncReview() {
 	review = GM_getValue(REVIEW_KEY, null);
-	notInterested = new Map(GM_getValue(NOT_INTERESTED_KEY, []));
+	syncNotInterested();
 	refreshReview();
 }
 
@@ -1586,16 +1315,6 @@ function leavePage(postpone = false) {
 	if (index < 0) return;
 	leaveItem(index, postpone);
 	if (review) location.assign(ITEM_URL_PREFIX + review.items[review.position].id);
-}
-
-function setNotInterested({ id, title }, rejected) {
-	// Read again: another tab may have changed the list.
-	notInterested = new Map(GM_getValue(NOT_INTERESTED_KEY, []));
-	if (rejected) notInterested.set(id, title);
-	else notInterested.delete(id);
-	GM_setValue(NOT_INTERESTED_KEY, [...notInterested]);
-	applyFilter();
-	updatePreview();
 }
 
 // Returns whether the item is rejected now, i.e. whether to move on.
@@ -2170,15 +1889,6 @@ async function copyListedItems() {
 	setTimeout(updateCopyButton, skipped ? 4000 : 1500);
 }
 
-function scheduleApplyFilter() {
-	if (applyScheduled) return;
-	applyScheduled = true;
-	requestAnimationFrame(() => {
-		applyScheduled = false;
-		applyFilter();
-	});
-}
-
 function makeRailButton(name, iconName, onClick) {
 	const control = document.createElement('button');
 	control.type = 'button';
@@ -2637,6 +2347,22 @@ function updateButton() {
 	updateRailButtons();
 }
 
+function createCollectionDialog() {
+	collectionDialog = makeDialog('collection-tools', 'Collection Tools', 'Close the collection tools').dialog;
+	collectionBody = document.createElement('div');
+	collectionBody.className = 'swh-dialog-body';
+	collectionDialog.append(collectionBody);
+	return collectionDialog;
+}
+
+function createSubscriptionsDialog() {
+	subsDialog = makeDialog('subscriptions', 'My Subscriptions', 'Close subscriptions').dialog;
+	subsBody = document.createElement('div');
+	subsBody.className = 'swh-dialog-body';
+	subsDialog.append(subsBody);
+	return subsDialog;
+}
+
 function createFloatingPanel() {
 	panel = document.createElement('div');
 	panel.id = 'hide-subscribed-container';
@@ -3056,101 +2782,6 @@ function createFloatingPanel() {
 	createReviewSummary();
 	createPasteDialog();
 	createReviewChoice();
-	compareDialog = makeDialog('compare', 'Compare Items', 'Close the comparison').dialog;
-	compareBody = document.createElement('div');
-	compareBody.className = 'swh-dialog-body';
-	compareDialog.append(compareBody);
-
-	notesDialog = makeDialog('notes', 'Notes & Tags', 'Close the notes').dialog;
-	notesList = document.createElement('div');
-	notesList.className = 'swh-dialog-body';
-	const notesActions = document.createElement('div');
-	notesActions.className = 'swh-dialog-row';
-	notesActions.append(
-		makeDialogButton('notes-export', 'Export JSON', () =>
-			downloadJson('workshop-notes.json', { version: 1, notes: Object.fromEntries(itemNotes) }),
-		),
-		makeDialogButton('notes-import', 'Import JSON', async () => {
-			const data = await pickJsonFile();
-			if (!data || typeof data.notes !== 'object' || !data.notes) return;
-			for (const [id, value] of Object.entries(data.notes)) {
-				if (!value || typeof value.note !== 'string') continue;
-				itemNotes.set(id, {
-					note: value.note,
-					tags: Array.isArray(value.tags) ? value.tags.filter((tag) => typeof tag === 'string') : [],
-				});
-			}
-			saveNotes();
-		}),
-	);
-	notesDialog.append(notesList, notesActions);
-
-	const editor = makeDialog('note-editor', 'Item Note', 'Close without saving');
-	noteEditor = editor.dialog;
-	noteEditorTitle = editor.title;
-	noteText = document.createElement('textarea');
-	noteText.id = 'hide-subscribed-note-text';
-	noteText.className = 'swh-note-input';
-	noteText.rows = 4;
-	noteText.placeholder = 'Breaks with X, try next run…';
-	noteTags = document.createElement('input');
-	noteTags.id = 'hide-subscribed-note-tags';
-	noteTags.className = 'swh-note-input';
-	noteTags.placeholder = 'tags, comma separated';
-	noteDeleteButton = makeDialogButton('note-delete', 'Delete Note', () => {
-		itemNotes.delete(noteEditingId);
-		saveNotes();
-		noteEditor.close();
-	});
-	const editorBody = document.createElement('div');
-	editorBody.className = 'swh-dialog-body';
-	editorBody.append(noteText, noteTags);
-	const editorActions = document.createElement('div');
-	editorActions.className = 'swh-dialog-row';
-	editorActions.append(noteDeleteButton, makeDialogButton('note-save', 'Save Note', saveNote));
-	noteEditor.append(editorBody, editorActions);
-
-	hideRulesDialog = makeDialog('hide-rules', 'Hide Rules', 'Close the rules').dialog;
-	const ruleValue = document.createElement('input');
-	ruleValue.id = 'hide-subscribed-rule-value';
-	ruleValue.className = 'swh-note-input';
-	ruleValue.placeholder = 'keyword, or the author’s Steam ID';
-	const ruleType = document.createElement('select');
-	ruleType.id = 'hide-subscribed-rule-type';
-	for (const [value, label] of [
-		['keyword', 'Title keyword'],
-		['description', 'Description keyword'],
-		['author', 'Author Steam ID'],
-	])
-		ruleType.add(new Option(label, value));
-	const ruleAdd = makeDialogButton('rule-add', 'Add Rule', () => {
-		const value = ruleValue.value.trim();
-		if (!value) return;
-		const label = `${ruleType.selectedOptions[0].textContent}: ${value}`;
-		addHideRule({
-			type: ruleType.value,
-			value: ruleType.value === 'author' ? value : value.toLowerCase(),
-			label,
-		});
-		ruleValue.value = '';
-	});
-	const ruleForm = document.createElement('div');
-	ruleForm.className = 'swh-dialog-row';
-	ruleForm.append(ruleValue, ruleType, ruleAdd);
-	hideRulesList = document.createElement('div');
-	hideRulesList.className = 'swh-dialog-body';
-	hideRulesDialog.append(ruleForm, hideRulesList);
-
-	collectionDialog = makeDialog('collection-tools', 'Collection Tools', 'Close the collection tools').dialog;
-	collectionBody = document.createElement('div');
-	collectionBody.className = 'swh-dialog-body';
-	collectionDialog.append(collectionBody);
-
-	subsDialog = makeDialog('subscriptions', 'My Subscriptions', 'Close subscriptions').dialog;
-	subsBody = document.createElement('div');
-	subsBody.className = 'swh-dialog-body';
-	subsDialog.append(subsBody);
-
 	createRailPanel();
 	const style = document.createElement('style');
 	style.textContent = `
@@ -3621,12 +3252,12 @@ function createFloatingPanel() {
 		reviewSummaryDialog,
 		pasteDialog,
 		reviewChoice,
-		compareDialog,
-		notesDialog,
-		noteEditor,
-		hideRulesDialog,
-		collectionDialog,
-		subsDialog,
+		createCompareDialog(),
+		createNotesDialog(),
+		createNoteEditor(),
+		createHideRulesDialog(),
+		createCollectionDialog(),
+		createSubscriptionsDialog(),
 		style,
 	);
 	document.body.appendChild(panel);
@@ -3635,33 +3266,7 @@ function createFloatingPanel() {
 
 function init() {
 	createFloatingPanel();
-	seenObserver = new IntersectionObserver(
-		(entries) => {
-			for (const entry of entries) {
-				const card = entry.target;
-				clearTimeout(seenTimers.get(card));
-				seenTimers.delete(card);
-				if (!entry.isIntersecting || settings.seenMode === 'off') continue;
-				seenTimers.set(
-					card,
-					setTimeout(() => {
-						seenTimers.delete(card);
-						seenObserver.unobserve(card);
-						markSeen(card.seenItemId);
-					}, 1000),
-				);
-			}
-		},
-		{ threshold: [0.5] },
-	);
-	document.addEventListener(
-		'click',
-		(event) => {
-			const link = event.target.closest?.('a[href*="/sharedfiles/filedetails/"]');
-			if (link) markSeen(itemId(link));
-		},
-		true,
-	);
+	startSeenTracking();
 	applyFilter();
 	document.addEventListener('visibilitychange', () => {
 		if (!document.hidden) syncReview();
@@ -3684,6 +3289,8 @@ function init() {
 
 	log('script initialized');
 }
+
+Object.assign(hooks, { applyFilter, updatePreview });
 
 if (document.readyState === 'loading') {
 	document.addEventListener('DOMContentLoaded', init);

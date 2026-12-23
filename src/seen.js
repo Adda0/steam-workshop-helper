@@ -1,0 +1,70 @@
+import { itemId } from './cards.js';
+import { hooks, scheduleApplyFilter } from './hooks.js';
+import { saveSetting, settings } from './settings.js';
+
+// Seen items fade, or leave the list entirely in only-new mode. An item
+// counts as seen after a second at least half on screen, or once opened.
+// The stored list is capped, dropping the oldest IDs first.
+const SEEN_KEY = 'seenItems';
+const SEEN_CAP = 5000;
+export let seenIds = new Set(GM_getValue(SEEN_KEY, []));
+let seenObserver = null;
+const seenTimers = new Map();
+let seenSaveTimer = null;
+
+function markSeen(id) {
+	if (!id || seenIds.has(id)) return;
+	seenIds.add(id);
+	if (seenIds.size > SEEN_CAP) seenIds = new Set([...seenIds].slice(-SEEN_CAP));
+	clearTimeout(seenSaveTimer);
+	seenSaveTimer = setTimeout(() => GM_setValue(SEEN_KEY, [...seenIds]), 2000);
+	scheduleApplyFilter();
+}
+
+export function watchSeen(card, item) {
+	if (!item.id) return;
+	card.seenItemId = item.id;
+	if (settings.seenMode === 'off' || seenIds.has(item.id)) return;
+	seenObserver?.observe(card);
+}
+
+export function changeSeenMode(value) {
+	saveSetting('seenMode', value);
+	hooks.applyFilter();
+}
+
+export function clearSeen() {
+	seenIds = new Set();
+	GM_setValue(SEEN_KEY, []);
+	hooks.applyFilter();
+}
+
+export function startSeenTracking() {
+	seenObserver = new IntersectionObserver(
+		(entries) => {
+			for (const entry of entries) {
+				const card = entry.target;
+				clearTimeout(seenTimers.get(card));
+				seenTimers.delete(card);
+				if (!entry.isIntersecting || settings.seenMode === 'off') continue;
+				seenTimers.set(
+					card,
+					setTimeout(() => {
+						seenTimers.delete(card);
+						seenObserver.unobserve(card);
+						markSeen(card.seenItemId);
+					}, 1000),
+				);
+			}
+		},
+		{ threshold: [0.5] },
+	);
+	document.addEventListener(
+		'click',
+		(event) => {
+			const link = event.target.closest?.('a[href*="/sharedfiles/filedetails/"]');
+			if (link) markSeen(itemId(link));
+		},
+		true,
+	);
+}
