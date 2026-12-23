@@ -23,208 +23,206 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 (function () {
-    'use strict';
+	'use strict';
 
-    const STORAGE_KEY = 'hideSubscribedItems';
+	const STORAGE_KEY = 'hideSubscribedItems';
 
-    // Steam's workshop UI is a React app whose CSS-module class names are
-    // content hashes ("tmIrUKf-Mh8-"): every Steam deploy changes them, which is
-    // what broke earlier versions of this script. Nothing below depends on a
-    // hashed class name.
-    //
-    // Item cards are found structurally, from the workshop item links they
-    // contain. Subscription state is read from the status badge Steam renders in
-    // the card's badge strip: the badge markup is <div class="<hash>"><svg
-    // class="SVGIcon_Button SVGIcon_Check">. SVGIcon_* names are hand-written in
-    // Steam's icon components, not hashed, so they survive rebuilds.
-    //
-    // Two badges use the checkmark icon: "Subscribed" (neutral #333 background)
-    // and "Accepted" (Steam green #5c7e10). They are told apart by background
-    // colour, not by class: a checkmark badge only counts as "subscribed" when
-    // its background is dark and achromatic. A palette change therefore fails
-    // visibly (nothing gets hidden) instead of silently hiding accepted items.
-    //
-    // User workshop lists (/id/<name>/myworkshopfiles/) are still the old
-    // server-rendered page: each card carries a
-    // <div class="user_action_history_icon subscribed"> that Steam renders with
-    // display:none unless you are subscribed. Those class names are not hashed.
-    //
-    // Collection pages (/sharedfiles/filedetails/?id=<collection>) are old-style
-    // too: each item has its own subscribe button, <a class="general_btn
-    // subscribe">, which Steam marks "toggled" while you are subscribed.
-    //
-    // Links authors write into descriptions are rendered as a.bb_link; a card
-    // whose description mentions another item would otherwise cover two items
-    // and never be recognised as a card.
-    const ITEM_LINK_SELECTOR = 'a[href*="/sharedfiles/filedetails/"]:not(.bb_link)';
-    const ITEM_URL_PREFIX = 'https://steamcommunity.com/sharedfiles/filedetails/?id=';
-    const CHECK_ICON_SELECTOR = 'svg.SVGIcon_Check';
-    const LEGACY_SUBSCRIBED_SELECTOR = '.user_action_history_icon.subscribed';
-    const COLLECTION_SUBSCRIBED_SELECTOR = '.general_btn.subscribe.toggled';
-    const ITEM_ID_RE = /\/sharedfiles\/filedetails\/\?id=(\d+)/;
-    const MULTI = Symbol('multiple items');
+	// Steam's workshop UI is a React app whose CSS-module class names are
+	// content hashes ("tmIrUKf-Mh8-"): every Steam deploy changes them, which is
+	// what broke earlier versions of this script. Nothing below depends on a
+	// hashed class name.
+	//
+	// Item cards are found structurally, from the workshop item links they
+	// contain. Subscription state is read from the status badge Steam renders in
+	// the card's badge strip: the badge markup is <div class="<hash>"><svg
+	// class="SVGIcon_Button SVGIcon_Check">. SVGIcon_* names are hand-written in
+	// Steam's icon components, not hashed, so they survive rebuilds.
+	//
+	// Two badges use the checkmark icon: "Subscribed" (neutral #333 background)
+	// and "Accepted" (Steam green #5c7e10). They are told apart by background
+	// colour, not by class: a checkmark badge only counts as "subscribed" when
+	// its background is dark and achromatic. A palette change therefore fails
+	// visibly (nothing gets hidden) instead of silently hiding accepted items.
+	//
+	// User workshop lists (/id/<name>/myworkshopfiles/) are still the old
+	// server-rendered page: each card carries a
+	// <div class="user_action_history_icon subscribed"> that Steam renders with
+	// display:none unless you are subscribed. Those class names are not hashed.
+	//
+	// Collection pages (/sharedfiles/filedetails/?id=<collection>) are old-style
+	// too: each item has its own subscribe button, <a class="general_btn
+	// subscribe">, which Steam marks "toggled" while you are subscribed.
+	//
+	// Links authors write into descriptions are rendered as a.bb_link; a card
+	// whose description mentions another item would otherwise cover two items
+	// and never be recognised as a card.
+	const ITEM_LINK_SELECTOR = 'a[href*="/sharedfiles/filedetails/"]:not(.bb_link)';
+	const ITEM_URL_PREFIX = 'https://steamcommunity.com/sharedfiles/filedetails/?id=';
+	const CHECK_ICON_SELECTOR = 'svg.SVGIcon_Check';
+	const LEGACY_SUBSCRIBED_SELECTOR = '.user_action_history_icon.subscribed';
+	const COLLECTION_SUBSCRIBED_SELECTOR = '.general_btn.subscribe.toggled';
+	const ITEM_ID_RE = /\/sharedfiles\/filedetails\/\?id=(\d+)/;
+	const MULTI = Symbol('multiple items');
 
-    let hideEnabled = GM_getValue(STORAGE_KEY, false);
-    let debugMode = false;
-    let applyScheduled = false;
-    let panel = null;
-    let button = null;
-    let openButton = null;
-    let status = null;
-    let visibleItemUrls = [];
+	let hideEnabled = GM_getValue(STORAGE_KEY, false);
+	let debugMode = false;
+	let applyScheduled = false;
+	let panel = null;
+	let button = null;
+	let openButton = null;
+	let status = null;
+	let visibleItemUrls = [];
 
-    function log(...args) {
-        if (debugMode) console.log('[HideSubscribed]', ...args);
-    }
+	function log(...args) {
+		if (debugMode) console.log('[HideSubscribed]', ...args);
+	}
 
-    function itemId(anchor) {
-        const match = ITEM_ID_RE.exec(anchor.getAttribute('href') || '');
-        return match ? match[1] : null;
-    }
+	function itemId(anchor) {
+		const match = ITEM_ID_RE.exec(anchor.getAttribute('href') || '');
+		return match ? match[1] : null;
+	}
 
-    // A card is the largest ancestor of an item link that still covers exactly
-    // one workshop item, and only when the ancestor above it covers several -
-    // i.e. the card is one cell of a repeated group. Without that second
-    // condition a page holding a single item would climb up to <body>.
-    function findCards() {
-        const anchors = [];
-        const coverage = new Map();
+	// A card is the largest ancestor of an item link that still covers exactly
+	// one workshop item, and only when the ancestor above it covers several -
+	// i.e. the card is one cell of a repeated group. Without that second
+	// condition a page holding a single item would climb up to <body>.
+	function findCards() {
+		const anchors = [];
+		const coverage = new Map();
 
-        for (const anchor of document.querySelectorAll(ITEM_LINK_SELECTOR)) {
-            const id = itemId(anchor);
-            if (!id) continue;
-            anchors.push([anchor, id]);
-            for (let el = anchor.parentElement; el && el !== document.body; el = el.parentElement) {
-                const seen = coverage.get(el);
-                if (seen === undefined) coverage.set(el, id);
-                else if (seen !== id) coverage.set(el, MULTI);
-            }
-        }
+		for (const anchor of document.querySelectorAll(ITEM_LINK_SELECTOR)) {
+			const id = itemId(anchor);
+			if (!id) continue;
+			anchors.push([anchor, id]);
+			for (let el = anchor.parentElement; el && el !== document.body; el = el.parentElement) {
+				const seen = coverage.get(el);
+				if (seen === undefined) coverage.set(el, id);
+				else if (seen !== id) coverage.set(el, MULTI);
+			}
+		}
 
-        const groups = new Map();
-        for (const [anchor, id] of anchors) {
-            let card = null;
-            for (let el = anchor.parentElement; el && el !== document.body; el = el.parentElement) {
-                if (coverage.get(el) === MULTI) break;
-                card = el;
-            }
-            // Climb ended at <body> rather than at a shared container: not a grid
-            // cell, so there is nothing safe to hide.
-            if (!card || !card.parentElement || coverage.get(card.parentElement) !== MULTI) continue;
-            let siblings = groups.get(card.parentElement);
-            if (!siblings) groups.set(card.parentElement, (siblings = new Set()));
-            siblings.add(card);
-        }
+		const groups = new Map();
+		for (const [anchor] of anchors) {
+			let card = null;
+			for (let el = anchor.parentElement; el && el !== document.body; el = el.parentElement) {
+				if (coverage.get(el) === MULTI) break;
+				card = el;
+			}
+			// Climb ended at <body> rather than at a shared container: not a grid
+			// cell, so there is nothing safe to hide.
+			if (!card || !card.parentElement || coverage.get(card.parentElement) !== MULTI) continue;
+			let siblings = groups.get(card.parentElement);
+			if (!siblings) groups.set(card.parentElement, (siblings = new Set()));
+			siblings.add(card);
+		}
 
-        const cards = [];
-        for (const siblings of groups.values()) {
-            if (siblings.size < 2) continue;
-            for (const card of siblings) cards.push(card);
-        }
-        return cards;
-    }
+		const cards = [];
+		for (const siblings of groups.values()) {
+			if (siblings.size < 2) continue;
+			for (const card of siblings) cards.push(card);
+		}
+		return cards;
+	}
 
-    // #333 -> subscribed. Steam green (#5c7e10, "accepted") and gold (#bd9751)
-    // are rejected, as is a transparent background.
-    function isNeutralBadge(color) {
-        const match = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)\s*(?:[,/]\s*([\d.]+))?/.exec(color || '');
-        if (!match) return false;
-        const alpha = match[4] === undefined ? 1 : parseFloat(match[4]);
-        if (!(alpha > 0.5)) return false;
-        const rgb = [+match[1], +match[2], +match[3]];
-        const max = Math.max(...rgb);
-        return max <= 110 && max - Math.min(...rgb) <= 24;
-    }
+	// #333 -> subscribed. Steam green (#5c7e10, "accepted") and gold (#bd9751)
+	// are rejected, as is a transparent background.
+	function isNeutralBadge(color) {
+		const match = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)\s*(?:[,/]\s*([\d.]+))?/.exec(color || '');
+		if (!match) return false;
+		const alpha = match[4] === undefined ? 1 : parseFloat(match[4]);
+		if (!(alpha > 0.5)) return false;
+		const rgb = [+match[1], +match[2], +match[3]];
+		const max = Math.max(...rgb);
+		return max <= 110 && max - Math.min(...rgb) <= 24;
+	}
 
-    function isSubscribed(card) {
-        for (const icon of card.querySelectorAll(CHECK_ICON_SELECTOR)) {
-            const badge = icon.parentElement;
-            if (badge && isNeutralBadge(getComputedStyle(badge).backgroundColor)) return true;
-        }
-        // Computed display is the element's own value, unaffected by the card
-        // itself being hidden by this script.
-        for (const icon of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR)) {
-            if (getComputedStyle(icon).display !== 'none') return true;
-        }
-        return card.querySelector(COLLECTION_SUBSCRIBED_SELECTOR) !== null;
-    }
+	function isSubscribed(card) {
+		for (const icon of card.querySelectorAll(CHECK_ICON_SELECTOR)) {
+			const badge = icon.parentElement;
+			if (badge && isNeutralBadge(getComputedStyle(badge).backgroundColor)) return true;
+		}
+		// Computed display is the element's own value, unaffected by the card
+		// itself being hidden by this script.
+		for (const icon of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR)) {
+			if (getComputedStyle(icon).display !== 'none') return true;
+		}
+		return card.querySelector(COLLECTION_SUBSCRIBED_SELECTOR) !== null;
+	}
 
-    function applyFilter() {
-        const cards = findCards();
-        let subscribedCount = 0;
-        const urls = [];
+	function applyFilter() {
+		const cards = findCards();
+		let subscribedCount = 0;
+		const urls = [];
 
-        for (const card of cards) {
-            const subscribed = isSubscribed(card);
-            if (subscribed) subscribedCount++;
+		for (const card of cards) {
+			const subscribed = isSubscribed(card);
+			if (subscribed) subscribedCount++;
 
-            const shouldHide = hideEnabled && subscribed;
-            const currentlyHidden = card.style.display === 'none';
-            if (shouldHide && !currentlyHidden) card.style.display = 'none';
-            else if (!shouldHide && currentlyHidden) card.style.display = '';
+			const shouldHide = hideEnabled && subscribed;
+			const currentlyHidden = card.style.display === 'none';
+			if (shouldHide && !currentlyHidden) card.style.display = 'none';
+			else if (!shouldHide && currentlyHidden) card.style.display = '';
 
-            // "Listed" means shown on the page right now: with hiding on,
-            // subscribed items are already display:none and are skipped.
-            if (card.style.display !== 'none') {
-                const link = card.querySelector(ITEM_LINK_SELECTOR);
-                const id = link && itemId(link);
-                if (id) urls.push(ITEM_URL_PREFIX + id);
-            }
-        }
+			// "Listed" means shown on the page right now: with hiding on,
+			// subscribed items are already display:none and are skipped.
+			if (card.style.display !== 'none') {
+				const link = card.querySelector(ITEM_LINK_SELECTOR);
+				const id = link && itemId(link);
+				if (id) urls.push(ITEM_URL_PREFIX + id);
+			}
+		}
 
-        visibleItemUrls = urls;
-        updateOpenButton();
-        updateStatus(cards.length, subscribedCount);
-        log(`processed ${cards.length} items, ${subscribedCount} subscribed`);
-        return { cards: cards.length, subscribed: subscribedCount };
-    }
+		visibleItemUrls = urls;
+		updateOpenButton();
+		updateStatus(cards.length, subscribedCount);
+		log(`processed ${cards.length} items, ${subscribedCount} subscribed`);
+		return { cards: cards.length, subscribed: subscribedCount };
+	}
 
-    function openListedItems() {
-        if (visibleItemUrls.length === 0) return;
-        // Synchronous loop inside the click handler, so the browser's popup
-        // blocker sees every window.open as part of the same user gesture.
-        for (const url of visibleItemUrls) window.open(url, '_blank');
-    }
+	function openListedItems() {
+		if (visibleItemUrls.length === 0) return;
+		// Synchronous loop inside the click handler, so the browser's popup
+		// blocker sees every window.open as part of the same user gesture.
+		for (const url of visibleItemUrls) window.open(url, '_blank');
+	}
 
-    function scheduleApplyFilter() {
-        if (applyScheduled) return;
-        applyScheduled = true;
-        requestAnimationFrame(() => {
-            applyScheduled = false;
-            applyFilter();
-        });
-    }
+	function scheduleApplyFilter() {
+		if (applyScheduled) return;
+		applyScheduled = true;
+		requestAnimationFrame(() => {
+			applyScheduled = false;
+			applyFilter();
+		});
+	}
 
-    function updateOpenButton() {
-        if (!openButton) return;
-        openButton.textContent = `Open Listed Items (${visibleItemUrls.length})`;
-        openButton.style.display = visibleItemUrls.length === 0 ? 'none' : '';
-    }
+	function updateOpenButton() {
+		if (!openButton) return;
+		openButton.textContent = `Open Listed Items (${visibleItemUrls.length})`;
+		openButton.style.display = visibleItemUrls.length === 0 ? 'none' : '';
+	}
 
-    // /filedetails/ serves both collections and single items. Hide the panel on
-    // a single item, which has nothing to filter; list pages keep showing
-    // "no items found" so broken selectors stay visible.
-    const IS_DETAILS_PAGE = /\/filedetails\/?$/.test(location.pathname);
+	// /filedetails/ serves both collections and single items. Hide the panel on
+	// a single item, which has nothing to filter; list pages keep showing
+	// "no items found" so broken selectors stay visible.
+	const IS_DETAILS_PAGE = /\/filedetails\/?$/.test(location.pathname);
 
-    function updateStatus(cardCount, subscribedCount) {
-        if (!status) return;
-        const display = IS_DETAILS_PAGE && cardCount === 0 ? 'none' : 'flex';
-        if (panel.style.display !== display) panel.style.display = display;
-        const text = cardCount === 0
-            ? 'no items found'
-            : `${subscribedCount}/${cardCount} subscribed`;
-        if (status.textContent !== text) status.textContent = text;
-    }
+	function updateStatus(cardCount, subscribedCount) {
+		if (!status) return;
+		const display = IS_DETAILS_PAGE && cardCount === 0 ? 'none' : 'flex';
+		if (panel.style.display !== display) panel.style.display = display;
+		const text = cardCount === 0 ? 'no items found' : `${subscribedCount}/${cardCount} subscribed`;
+		if (status.textContent !== text) status.textContent = text;
+	}
 
-    function updateButton() {
-        button.textContent = hideEnabled ? 'Show Subscribed Items' : 'Hide Subscribed Items';
-        button.style.background = hideEnabled ? '#5c7e10' : '#67c1f5';
-    }
+	function updateButton() {
+		button.textContent = hideEnabled ? 'Show Subscribed Items' : 'Hide Subscribed Items';
+		button.style.background = hideEnabled ? '#5c7e10' : '#67c1f5';
+	}
 
-    function createFloatingPanel() {
-        panel = document.createElement('div');
-        panel.id = 'hide-subscribed-container';
-        panel.style.cssText = `
+	function createFloatingPanel() {
+		panel = document.createElement('div');
+		panel.id = 'hide-subscribed-container';
+		panel.style.cssText = `
             position: fixed;
             bottom: 20px;
             left: 20px;
@@ -241,9 +239,9 @@
             box-shadow: 0 2px 8px rgba(0,0,0,0.5);
         `;
 
-        button = document.createElement('button');
-        button.id = 'hide-subscribed-toggle';
-        button.style.cssText = `
+		button = document.createElement('button');
+		button.id = 'hide-subscribed-toggle';
+		button.style.cssText = `
             color: #ffffff;
             border: none;
             padding: 6px 14px;
@@ -253,28 +251,28 @@
             font-weight: bold;
             white-space: nowrap;
         `;
-        updateButton();
+		updateButton();
 
-        button.addEventListener('click', () => {
-            hideEnabled = !hideEnabled;
-            GM_setValue(STORAGE_KEY, hideEnabled);
-            updateButton();
-            applyFilter();
-        });
+		button.addEventListener('click', () => {
+			hideEnabled = !hideEnabled;
+			GM_setValue(STORAGE_KEY, hideEnabled);
+			updateButton();
+			applyFilter();
+		});
 
-        // Makes the "selectors went stale again" failure mode obvious instead of
-        // silent: it reads "no items found" or "0/30 subscribed".
-        status = document.createElement('div');
-        status.id = 'hide-subscribed-status';
-        status.style.cssText = `
+		// Makes the "selectors went stale again" failure mode obvious instead of
+		// silent: it reads "no items found" or "0/30 subscribed".
+		status = document.createElement('div');
+		status.id = 'hide-subscribed-status';
+		status.style.cssText = `
             color: #8f98a0;
             font-size: 11px;
             text-align: center;
         `;
 
-        openButton = document.createElement('button');
-        openButton.id = 'hide-subscribed-open-all';
-        openButton.style.cssText = `
+		openButton = document.createElement('button');
+		openButton.id = 'hide-subscribed-open-all';
+		openButton.style.cssText = `
             color: #ffffff;
             border: none;
             padding: 6px 14px;
@@ -285,40 +283,40 @@
             white-space: nowrap;
             background: #2a475e;
         `;
-        openButton.addEventListener('click', openListedItems);
-        updateOpenButton();
+		openButton.addEventListener('click', openListedItems);
+		updateOpenButton();
 
-        panel.appendChild(button);
-        panel.appendChild(openButton);
-        panel.appendChild(status);
-        document.body.appendChild(panel);
-    }
+		panel.appendChild(button);
+		panel.appendChild(openButton);
+		panel.appendChild(status);
+		document.body.appendChild(panel);
+	}
 
-    function init() {
-        createFloatingPanel();
-        applyFilter();
+	function init() {
+		createFloatingPanel();
+		applyFilter();
 
-        const observer = new MutationObserver((mutations) => {
-            // Ignore our own panel updates, otherwise the status text feeds the
-            // observer back into another pass.
-            if (mutations.every((m) => panel && panel.contains(m.target))) return;
-            scheduleApplyFilter();
-        });
-        // Subscribing from a collection page only toggles a class on the item's
-        // button, so class changes have to trigger a pass as well.
-        observer.observe(document.body, {
-            childList: true,
-            subtree: true,
-            attributes: true,
-            attributeFilter: ['class'],
-        });
+		const observer = new MutationObserver((mutations) => {
+			// Ignore our own panel updates, otherwise the status text feeds the
+			// observer back into another pass.
+			if (mutations.every((m) => panel && panel.contains(m.target))) return;
+			scheduleApplyFilter();
+		});
+		// Subscribing from a collection page only toggles a class on the item's
+		// button, so class changes have to trigger a pass as well.
+		observer.observe(document.body, {
+			childList: true,
+			subtree: true,
+			attributes: true,
+			attributeFilter: ['class'],
+		});
 
-        log('script initialized');
-    }
+		log('script initialized');
+	}
 
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', init);
-    } else {
-        init();
-    }
+	if (document.readyState === 'loading') {
+		document.addEventListener('DOMContentLoaded', init);
+	} else {
+		init();
+	}
 })();
