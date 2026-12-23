@@ -63,8 +63,20 @@ You need to be logged in to Steam Community; logged out, nothing is marked as su
 
 `nix develop` enters a shell with the tooling:
 
-- formatting and linting: `nixfmt` (also wired up as `nix fmt`)
-- With direnv installed, `direnv allow` enters that shell automatically when you `cd` here (`.envrc` runs `use flake`).
+- formatting and linting: `nixfmt` (also wired up as `nix fmt`), `prettier`, `eslint` and `markdownlint-cli2`
+- `node` for syntax checks: `node --check steam-workshop-helper.user.js`
+- `chromium` for headless live-page tests (`--headless=new --remote-debugging-port=9922` for CDP)
+
+Run the static checks with:
+
+```sh
+prettier --check steam-workshop-helper.user.js README.md
+eslint steam-workshop-helper.user.js
+markdownlint-cli2 README.md
+node --check steam-workshop-helper.user.js
+```
+
+With direnv installed, `direnv allow` enters that shell automatically when you `cd` here (`.envrc` runs `use flake`).
 
 ## License
 

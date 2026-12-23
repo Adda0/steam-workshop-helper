@@ -24,8 +24,10 @@
             packages = with pkgs; [
               nixfmt
               markdownlint-cli2
+              nodejs
               prettier
               eslint
+              chromium
             ];
           };
         };
