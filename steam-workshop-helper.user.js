@@ -24,126 +24,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 (() => {
-  // src/bbcode.js
-  function webUrl(value) {
-    try {
-      const url = new URL(value.trim().split(/\s/)[0]);
-      return /^https?:$/.test(url.protocol) ? url.href : null;
-    } catch {
-      return null;
-    }
-  }
-  function bbLink(url) {
-    const href = webUrl(url);
-    if (!href) return document.createElement("span");
-    const link = document.createElement("a");
-    link.className = "bb_link";
-    link.href = href;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    return link;
-  }
-  var BB_RAW = {
-    noparse: (text) => text,
-    code: (text) => {
-      const code = document.createElement("pre");
-      code.textContent = text;
-      return code;
-    },
-    img: (text) => {
-      const src = webUrl(text);
-      if (!src) return "";
-      const image = document.createElement("img");
-      image.loading = "lazy";
-      image.alt = "";
-      image.src = src;
-      return image;
-    },
-    previewyoutube: (text, value = "") => {
-      const link = bbLink(`https://www.youtube.com/watch?v=${encodeURIComponent(value.split(";")[0])}`);
-      link.textContent = "YouTube video";
-      return link;
-    }
-  };
-  var BB_ELEMENTS = {
-    h1: "h3",
-    h2: "h4",
-    h3: "h5",
-    b: "b",
-    i: "i",
-    u: "u",
-    strike: "s",
-    spoiler: "span",
-    quote: "blockquote",
-    list: "ul",
-    olist: "ol",
-    "*": "li",
-    table: "table",
-    tr: "tr",
-    th: "th",
-    td: "td",
-    hr: "hr",
-    url: "a"
-  };
-  var BB_INLINE = /* @__PURE__ */ new Set(["b", "i", "u", "strike", "spoiler", "url", "noparse", "img", "previewyoutube"]);
-  function renderBBCode(bbcode) {
-    const source = bbcode.replaceAll("\r", "");
-    const root = document.createElement("div");
-    const open = [{ tag: "", element: root }];
-    const add = (node) => open.at(-1).element.append(node);
-    let from = 0;
-    let afterBlock = false;
-    const addText = (end) => {
-      const text = source.slice(from, end);
-      if (!text) return;
-      add(afterBlock ? text.replace(/^\n/, "") : text);
-      afterBlock = false;
-    };
-    const tagRe = /\[(\/?)([a-z0-9]+|\*)(?:=([^\]]*)|\s+\w+=[^\]]*)?\]/gi;
-    for (let match; match = tagRe.exec(source); ) {
-      const [, slash, name, value] = match;
-      const tag = name.toLowerCase();
-      const raw = Object.hasOwn(BB_RAW, tag);
-      if (!raw && !Object.hasOwn(BB_ELEMENTS, tag)) continue;
-      addText(match.index);
-      from = tagRe.lastIndex;
-      afterBlock = !BB_INLINE.has(tag);
-      if (slash) {
-        const depth = open.findLastIndex((entry) => entry.tag === tag);
-        if (depth > 0) open.length = depth;
-        continue;
-      }
-      if (raw) {
-        const close = new RegExp(`\\[/${tag}\\]`, "gi");
-        close.lastIndex = from;
-        const end = close.exec(source)?.index ?? source.length;
-        add(BB_RAW[tag](source.slice(from, end), value));
-        from = tagRe.lastIndex = close.lastIndex || source.length;
-        continue;
-      }
-      if (tag === "*") {
-        const list = open.findLastIndex((entry) => entry.tag === "list" || entry.tag === "olist");
-        if (list < 0) {
-          add("• ");
-          afterBlock = false;
-          continue;
-        }
-        open.length = list + 1;
-      }
-      const element = tag === "url" ? bbLink(value ?? source.slice(from).split("[", 1)[0]) : document.createElement(BB_ELEMENTS[tag]);
-      if (tag === "spoiler") element.className = "swh-spoiler";
-      add(element);
-      if (tag !== "hr") open.push({ tag, element });
-    }
-    addText(source.length);
-    return root;
-  }
-
   // src/hooks.js
   var nothing = () => {
   };
   var hooks = {
     applyFilter: nothing,
+    openPreview: nothing,
     updatePreview: nothing,
     updateReviewButtons: nothing,
     updateSubscribeAllButton: nothing,
@@ -452,6 +338,121 @@ ${text}`;
     showSubscribeNotice(`Subscribed ${subscribed}` + (failed ? `, ${failed} Failed` : ""));
   }
 
+  // src/bbcode.js
+  function webUrl(value) {
+    try {
+      const url = new URL(value.trim().split(/\s/)[0]);
+      return /^https?:$/.test(url.protocol) ? url.href : null;
+    } catch {
+      return null;
+    }
+  }
+  function bbLink(url) {
+    const href = webUrl(url);
+    if (!href) return document.createElement("span");
+    const link = document.createElement("a");
+    link.className = "bb_link";
+    link.href = href;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    return link;
+  }
+  var BB_RAW = {
+    noparse: (text) => text,
+    code: (text) => {
+      const code = document.createElement("pre");
+      code.textContent = text;
+      return code;
+    },
+    img: (text) => {
+      const src = webUrl(text);
+      if (!src) return "";
+      const image = document.createElement("img");
+      image.loading = "lazy";
+      image.alt = "";
+      image.src = src;
+      return image;
+    },
+    previewyoutube: (text, value = "") => {
+      const link = bbLink(`https://www.youtube.com/watch?v=${encodeURIComponent(value.split(";")[0])}`);
+      link.textContent = "YouTube video";
+      return link;
+    }
+  };
+  var BB_ELEMENTS = {
+    h1: "h3",
+    h2: "h4",
+    h3: "h5",
+    b: "b",
+    i: "i",
+    u: "u",
+    strike: "s",
+    spoiler: "span",
+    quote: "blockquote",
+    list: "ul",
+    olist: "ol",
+    "*": "li",
+    table: "table",
+    tr: "tr",
+    th: "th",
+    td: "td",
+    hr: "hr",
+    url: "a"
+  };
+  var BB_INLINE = /* @__PURE__ */ new Set(["b", "i", "u", "strike", "spoiler", "url", "noparse", "img", "previewyoutube"]);
+  function renderBBCode(bbcode) {
+    const source = bbcode.replaceAll("\r", "");
+    const root = document.createElement("div");
+    const open = [{ tag: "", element: root }];
+    const add = (node) => open.at(-1).element.append(node);
+    let from = 0;
+    let afterBlock = false;
+    const addText = (end) => {
+      const text = source.slice(from, end);
+      if (!text) return;
+      add(afterBlock ? text.replace(/^\n/, "") : text);
+      afterBlock = false;
+    };
+    const tagRe = /\[(\/?)([a-z0-9]+|\*)(?:=([^\]]*)|\s+\w+=[^\]]*)?\]/gi;
+    for (let match; match = tagRe.exec(source); ) {
+      const [, slash, name, value] = match;
+      const tag = name.toLowerCase();
+      const raw = Object.hasOwn(BB_RAW, tag);
+      if (!raw && !Object.hasOwn(BB_ELEMENTS, tag)) continue;
+      addText(match.index);
+      from = tagRe.lastIndex;
+      afterBlock = !BB_INLINE.has(tag);
+      if (slash) {
+        const depth = open.findLastIndex((entry) => entry.tag === tag);
+        if (depth > 0) open.length = depth;
+        continue;
+      }
+      if (raw) {
+        const close = new RegExp(`\\[/${tag}\\]`, "gi");
+        close.lastIndex = from;
+        const end = close.exec(source)?.index ?? source.length;
+        add(BB_RAW[tag](source.slice(from, end), value));
+        from = tagRe.lastIndex = close.lastIndex || source.length;
+        continue;
+      }
+      if (tag === "*") {
+        const list = open.findLastIndex((entry) => entry.tag === "list" || entry.tag === "olist");
+        if (list < 0) {
+          add("• ");
+          afterBlock = false;
+          continue;
+        }
+        open.length = list + 1;
+      }
+      const element = tag === "url" ? bbLink(value ?? source.slice(from).split("[", 1)[0]) : document.createElement(BB_ELEMENTS[tag]);
+      if (tag === "spoiler") element.className = "swh-spoiler";
+      add(element);
+      if (tag !== "hr") open.push({ tag, element });
+    }
+    addText(source.length);
+    return root;
+  }
+
   // src/steam.js
   var ITEM_URL_PREFIX = "https://steamcommunity.com/sharedfiles/filedetails/?id=";
 
@@ -608,6 +609,87 @@ ${text}`;
     if (element.title !== title) element.title = title;
   }
 
+  // src/number-formats.js
+  var COMPACT_NUMBER = new Intl.NumberFormat("en", { notation: "compact" });
+  var FULL_NUMBER = new Intl.NumberFormat("en");
+
+  // src/compare.js
+  var COMPARE_MAX = 3;
+  var compareSelection = /* @__PURE__ */ new Map();
+  var compareDialog = null;
+  var compareBody = null;
+  function toggleCompare(item) {
+    if (compareSelection.has(item.id)) compareSelection.delete(item.id);
+    else if (compareSelection.size < COMPARE_MAX) compareSelection.set(item.id, item);
+    hooks.applyFilter();
+    if (compareDialog?.open) renderCompare();
+  }
+  function compareRow(label, value) {
+    return { label, value };
+  }
+  function renderCompare(progress = "") {
+    const items = [...compareSelection.values()];
+    const rows = [
+      compareRow("Updated", (d) => d ? new Date(d.time_updated * 1e3).toLocaleDateString() : "?"),
+      compareRow("Size", (d) => d ? `${(Number(d.file_size) / 1e6).toFixed(1)} MB` : "?"),
+      compareRow("Subscribers", (d) => d ? FULL_NUMBER.format(d.subscriptions) : "?"),
+      compareRow(
+        "Share kept",
+        (d) => d && d.lifetime_subscriptions > 0 ? `${Math.floor(d.subscriptions / d.lifetime_subscriptions * 100)}%` : "?"
+      ),
+      compareRow("Favourites", (d) => d ? FULL_NUMBER.format(d.favorited) : "?"),
+      compareRow(
+        "Subscribers/day",
+        (d) => d && d.time_created ? Math.round(d.subscriptions / Math.max(1, (Date.now() / 1e3 - d.time_created) / 86400)).toString() : "?"
+      )
+    ];
+    const table = document.createElement("table");
+    table.className = "swh-compare-table";
+    const head = document.createElement("tr");
+    head.append(document.createElement("th"));
+    for (const item of items) {
+      const th = document.createElement("th");
+      const link = bbLink(ITEM_URL_PREFIX + item.id);
+      const d = itemDetails.get(item.id);
+      link.textContent = d?.title || item.title || item.id;
+      const remove = makeDialogButton("", "✕", () => toggleCompare(item));
+      setControlLabel(remove, `Remove ${d?.title || item.title || item.id} from the comparison`);
+      th.append(link, " ", remove);
+      head.append(th);
+    }
+    table.append(head);
+    for (const { label, value } of rows) {
+      const tr = document.createElement("tr");
+      const th = document.createElement("th");
+      th.textContent = label;
+      tr.append(th);
+      for (const item of items) {
+        const td = document.createElement("td");
+        td.textContent = value(itemDetails.get(item.id));
+        tr.append(td);
+      }
+      table.append(tr);
+    }
+    compareBody.replaceChildren(table);
+    if (progress) compareBody.append(progress);
+  }
+  async function openCompare() {
+    compareDialog.showModal();
+    try {
+      await fetchDetails([...compareSelection.values()], renderCompare);
+    } catch (error) {
+      console.error("[HideSubscribed] fetching comparison details failed:", error);
+    }
+    renderCompare();
+  }
+  function createCompareDialog() {
+    compareDialog = makeDialog("compare", "Compare Items", "Close the comparison").dialog;
+    compareBody = document.createElement("div");
+    compareBody.className = "swh-dialog-body";
+    compareDialog.append(compareBody);
+    return compareDialog;
+  }
+
   // src/item-notes.js
   var NOTES_KEY = "itemNotes";
   var itemNotes = new Map(Object.entries(GM_getValue(NOTES_KEY, {})));
@@ -722,9 +804,183 @@ ${text}`;
     return noteEditor;
   }
 
-  // src/number-formats.js
-  var COMPACT_NUMBER = new Intl.NumberFormat("en", { notation: "compact" });
-  var FULL_NUMBER = new Intl.NumberFormat("en");
+  // src/not-interested.js
+  var NOT_INTERESTED_KEY = "notInterested";
+  var notInterested = new Map(GM_getValue(NOT_INTERESTED_KEY, []));
+  function isRejected(item) {
+    return !item.subscribed && notInterested.has(item.id);
+  }
+  function syncNotInterested() {
+    notInterested = new Map(GM_getValue(NOT_INTERESTED_KEY, []));
+  }
+  function setNotInterested({ id, title }, rejected) {
+    syncNotInterested();
+    if (rejected) notInterested.set(id, title);
+    else notInterested.delete(id);
+    GM_setValue(NOT_INTERESTED_KEY, [...notInterested]);
+    hooks.applyFilter();
+    hooks.updatePreview();
+  }
+
+  // src/hide-rules.js
+  var HIDE_RULES_KEY = "hideRules";
+  var hideRules = GM_getValue(HIDE_RULES_KEY, []);
+  var hideRulesDialog = null;
+  var hideRulesList = null;
+  function matchesHideRule(item) {
+    if (hideRules.length === 0) return false;
+    const d = itemDetails.get(item.id);
+    const title = (d?.title || item.title || "").toLowerCase();
+    return hideRules.some((rule) => {
+      if (rule.type === "keyword") return title.includes(rule.value);
+      if (!d) return false;
+      if (rule.type === "description") return (d.description || "").toLowerCase().includes(rule.value);
+      if (rule.type === "author") return String(d.creator) === rule.value;
+      return false;
+    });
+  }
+  function addHideRule(rule) {
+    if (hideRules.some((other) => other.type === rule.type && other.value === rule.value)) return;
+    hideRules = [...hideRules, rule];
+    GM_setValue(HIDE_RULES_KEY, hideRules);
+    hooks.applyFilter();
+    if (hideRulesDialog?.open) renderHideRules();
+  }
+  function removeHideRule(index) {
+    hideRules = hideRules.filter((_, other) => other !== index);
+    GM_setValue(HIDE_RULES_KEY, hideRules);
+    hooks.applyFilter();
+    renderHideRules();
+  }
+  function renderHideRules() {
+    const rows = hideRules.map((rule, index) => {
+      const row = document.createElement("div");
+      row.className = "swh-list-row";
+      const text = document.createElement("span");
+      text.textContent = rule.label;
+      row.append(
+        text,
+        makeDialogButton("", "Remove", () => removeHideRule(index))
+      );
+      return row;
+    });
+    hideRulesList.replaceChildren(...rows);
+    if (rows.length === 0) hideRulesList.textContent = "No rules. Add one above, or use Hide Author in a preview.";
+  }
+  function openHideRules() {
+    renderHideRules();
+    hideRulesDialog.showModal();
+  }
+  function createHideRulesDialog() {
+    hideRulesDialog = makeDialog("hide-rules", "Hide Rules", "Close the rules").dialog;
+    const ruleValue = document.createElement("input");
+    ruleValue.id = "hide-subscribed-rule-value";
+    ruleValue.className = "swh-note-input";
+    ruleValue.placeholder = "keyword, or the author’s Steam ID";
+    const ruleType = document.createElement("select");
+    ruleType.id = "hide-subscribed-rule-type";
+    for (const [value, label] of [
+      ["keyword", "Title keyword"],
+      ["description", "Description keyword"],
+      ["author", "Author Steam ID"]
+    ])
+      ruleType.add(new Option(label, value));
+    const ruleAdd = makeDialogButton("rule-add", "Add Rule", () => {
+      const value = ruleValue.value.trim();
+      if (!value) return;
+      const label = `${ruleType.selectedOptions[0].textContent}: ${value}`;
+      addHideRule({
+        type: ruleType.value,
+        value: ruleType.value === "author" ? value : value.toLowerCase(),
+        label
+      });
+      ruleValue.value = "";
+    });
+    const ruleForm = document.createElement("div");
+    ruleForm.className = "swh-dialog-row";
+    ruleForm.append(ruleValue, ruleType, ruleAdd);
+    hideRulesList = document.createElement("div");
+    hideRulesList.className = "swh-dialog-body";
+    hideRulesDialog.append(ruleForm, hideRulesList);
+    return hideRulesDialog;
+  }
+
+  // src/item-page.js
+  var ANY_ITEM_ID_RE = /\/(?:sharedfiles|workshop)\/filedetails\/\?id=(\d+)/;
+  function parseItemPage(html) {
+    const page = new DOMParser().parseFromString(html, "text/html");
+    const required = [];
+    for (const link of page.querySelectorAll("#RequiredItems a[href]")) {
+      const match = ANY_ITEM_ID_RE.exec(link.getAttribute("href"));
+      const title = link.textContent.trim().replace(/\s+/g, " ");
+      if (match && title) required.push({ id: match[1], title, subscribed: link.dataset.subscribed === "1" });
+    }
+    return { required, shots: parseScreenshots(html) };
+  }
+  function parseScreenshots(html) {
+    const block = /rgFullScreenshotURLs\s*=\s*\[([\s\S]*?)\]/.exec(html);
+    const shots = [];
+    if (!block) return shots;
+    for (const match of block[1].matchAll(/'url'\s*:\s*'(https:[^']+)'/g)) {
+      const url = match[1].split("?")[0];
+      if (!shots.includes(url)) shots.push(url);
+    }
+    return shots;
+  }
+
+  // src/page.js
+  function pageAppId() {
+    const fromQuery = new URLSearchParams(location.search).get("appid");
+    if (fromQuery && fromQuery !== "0") return fromQuery;
+    const fromPath = /^\/app\/(\d+)\//.exec(location.pathname);
+    if (fromPath) return fromPath[1];
+    return document.querySelector("[data-appid]")?.dataset.appid ?? null;
+  }
+  function listingKey() {
+    const url = new URL(location.href);
+    url.searchParams.delete("p");
+    url.hash = "";
+    return url.href;
+  }
+  var IS_PAGED_LIST = /^\/workshop\/browse\/|\/myworkshopfiles/.test(location.pathname);
+  var IS_DETAILS_PAGE = /\/filedetails\/?$/.test(location.pathname);
+  var ITEM_SUBSCRIBE_SELECTOR = "#SubscribeItemBtn";
+
+  // src/review-queue.js
+  var REVIEW_KEY = "reviewQueue";
+  var review = GM_getValue(REVIEW_KEY, null);
+  function saveReview(value) {
+    review = value;
+    GM_setValue(REVIEW_KEY, review);
+    refreshReview();
+  }
+  function syncReview() {
+    review = GM_getValue(REVIEW_KEY, null);
+    syncNotInterested();
+    refreshReview();
+  }
+  function toReviewItems(items) {
+    return items.map(({ id, title }) => ({ id, title }));
+  }
+  function unqueuedItems() {
+    const queued = new Set(review?.items.map((item) => item.id));
+    return listedItems.filter((item) => !queued.has(item.id));
+  }
+  function reviewIndex() {
+    if (!review || !IS_DETAILS_PAGE) return -1;
+    const id = new URLSearchParams(location.search).get("id");
+    return review.items.findIndex((item) => item.id === id);
+  }
+  function queueAfter(index, postpone) {
+    const items = [...review.items];
+    if (postpone) items.push(...items.splice(index, 1));
+    return { items, position: postpone ? index : index + 1 };
+  }
+  function refreshReview() {
+    hooks.updateReviewButtons();
+    scheduleApplyFilter();
+    hooks.updatePreview();
+  }
 
   // src/copy-formats.js
   var lines = (strings) => strings.map((s) => s + "\n").join("");
@@ -860,6 +1116,698 @@ ${text}`;
   function saveSetting(name, value) {
     settings[name] = value;
     GM_setValue(SETTINGS[name].key, value);
+  }
+
+  // src/collect.js
+  var EMPTY_PAGE_GRACE_MS = 4e3;
+  var PAGE_LOAD_TIMEOUT_MS = 3e4;
+  var collectedPages = 0;
+  var lastCollectedPage = 0;
+  var collecting = false;
+  var collectRun = 0;
+  var collectNotice = "";
+  var collectProgress = "";
+  function stopCollecting() {
+    collecting = false;
+    collectRun++;
+  }
+  function loadPageItems(page, appid) {
+    const url = new URL(location.href);
+    url.searchParams.set("p", page);
+    url.hash = "";
+    return new Promise((resolve) => {
+      const frame = document.createElement("iframe");
+      frame.setAttribute("aria-hidden", "true");
+      frame.tabIndex = -1;
+      frame.style.cssText = `
+                position: fixed;
+                left: -10000px;
+                top: 0;
+                width: 1280px;
+                height: 900px;
+                pointer-events: none;
+            `;
+      const timeout = setTimeout(() => finish(null), PAGE_LOAD_TIMEOUT_MS);
+      function finish(items) {
+        clearTimeout(timeout);
+        frame.remove();
+        resolve(items);
+      }
+      frame.addEventListener("load", () => {
+        const start = Date.now();
+        let lastCount = -1;
+        const poll = () => {
+          const doc = frame.contentDocument;
+          if (!doc) return finish(null);
+          const cards = findCards(doc);
+          if (cards.length > 0 && cards.length === lastCount) {
+            return finish(cards.map((card) => cardItem(card, appid)).filter((item) => item.id));
+          }
+          if (cards.length === 0 && Date.now() - start > EMPTY_PAGE_GRACE_MS) return finish([]);
+          lastCount = cards.length;
+          setTimeout(poll, 300);
+        };
+        poll();
+      });
+      frame.src = url.href;
+      document.body.appendChild(frame);
+    });
+  }
+  function lastLoadedPage() {
+    return Math.max(Number(new URLSearchParams(location.search).get("p")) || 1, lastCollectedPage);
+  }
+  function markPageLoaded(page) {
+    lastCollectedPage = page;
+  }
+  async function collectPages() {
+    if (collecting) {
+      stopCollecting();
+      hooks.applyFilter();
+      return;
+    }
+    collecting = true;
+    const run = ++collectRun;
+    const appid = pageAppId();
+    let page = lastLoadedPage();
+    let outcome = "";
+    for (let done = 0; done < settings.collectCount; done++) {
+      page++;
+      collectProgress = `Stop (${done + 1}/${settings.collectCount})`;
+      hooks.updateCollectButtons();
+      const items = await loadPageItems(page, appid);
+      if (run !== collectRun) return;
+      if (items === null) {
+        outcome = `Page ${page} Failed to Load`;
+        break;
+      }
+      let added = 0;
+      for (const item of items) {
+        if (collected.has(item.id)) continue;
+        collected.set(item.id, item);
+        added++;
+      }
+      if (added === 0) {
+        outcome = "No More Pages";
+        break;
+      }
+      collectedPages++;
+      lastCollectedPage = page;
+      hooks.applyFilter();
+    }
+    collecting = false;
+    hooks.applyFilter();
+    if (outcome) {
+      collectNotice = outcome;
+      hooks.updateCollectButtons();
+      setTimeout(() => {
+        collectNotice = "";
+        hooks.updateCollectButtons();
+      }, 2500);
+    }
+  }
+  function resetCollected() {
+    collected.clear();
+    collectedPages = 0;
+    lastCollectedPage = 0;
+    stopCollecting();
+  }
+  function forgetCollected() {
+    resetCollected();
+    hooks.applyFilter();
+  }
+
+  // src/review.js
+  var reviewChoice = null;
+  var reviewChoiceText = null;
+  var reviewResumeChoice = null;
+  var reviewAddChoice = null;
+  var reviewSummaryDialog = null;
+  var reviewSummaryBody = null;
+  var lastFinishedReview = null;
+  var endlessCheckbox = null;
+  function startReview() {
+    if (listedItems.length === 0) return;
+    syncReview();
+    if (!review) {
+      replaceReview();
+      return;
+    }
+    const left = review.items.length - review.position;
+    reviewChoiceText.textContent = `${left} of ${review.items.length} items are left in your last review.`;
+    const added = unqueuedItems().length;
+    reviewAddChoice.textContent = `Add ${added} New`;
+    reviewAddChoice.disabled = added === 0;
+    reviewChoice.showModal();
+    reviewResumeChoice.focus();
+  }
+  function replaceReview() {
+    saveReview({ items: toReviewItems(listedItems), position: 0 });
+    hooks.openPreview();
+  }
+  function extendReview() {
+    syncReview();
+    const items = [...review?.items ?? [], ...toReviewItems(unqueuedItems())];
+    saveReview({ items, position: review?.position ?? 0 });
+    hooks.openPreview();
+  }
+  function resumeReview() {
+    syncReview();
+    if (review) hooks.openPreview();
+  }
+  function leaveItem(index, postpone = false) {
+    const { items, position } = queueAfter(index, postpone);
+    if (position < items.length) {
+      saveReview({ items, position });
+      return;
+    }
+    if (settings.endlessReview) {
+      saveReview({ items, position });
+      void extendReviewEndless(items);
+      return;
+    }
+    saveReview(null);
+    showReviewSummary(items);
+  }
+  async function extendReviewEndless(items) {
+    const appid = pageAppId();
+    let page = lastLoadedPage();
+    const queued = new Set(items.map((item) => item.id));
+    for (let tries = 0; tries < 5; tries++) {
+      page++;
+      let loaded;
+      try {
+        loaded = await loadPageItems(page, appid);
+      } catch (error) {
+        console.error("[HideSubscribed] endless review failed to load a page:", error);
+        break;
+      }
+      if (loaded === null || loaded.length === 0) break;
+      markPageLoaded(page);
+      const fresh = loaded.filter((item) => !queued.has(item.id) && !notInterested.has(item.id));
+      if (fresh.length === 0) continue;
+      saveReview({ items: [...items, ...toReviewItems(fresh)], position: items.length });
+      return;
+    }
+    saveReview(null);
+    showReviewSummary(items);
+  }
+  function showReviewSummary(items) {
+    lastFinishedReview = items;
+    const rejected = items.filter((item) => notInterested.has(item.id));
+    const kept = items.filter((item) => !notInterested.has(item.id));
+    reviewSummaryBody.replaceChildren();
+    const text = document.createElement("div");
+    text.textContent = `Reviewed ${items.length} items: ${kept.length} kept, ${rejected.length} marked not interested.`;
+    const copy = makeDialogButton("review-summary-copy", "Copy Kept List", async () => {
+      try {
+        await navigator.clipboard.writeText(kept.map((item) => `${item.id} ${item.title}`).join("\n"));
+        copy.textContent = "Copied";
+      } catch (error) {
+        console.error("[HideSubscribed] copying the kept list failed:", error);
+        copy.textContent = "Copy failed";
+      }
+    });
+    const undo = makeDialogButton("review-summary-undo", "Undo Last Step", () => {
+      reviewSummaryDialog.close();
+      saveReview({ items: lastFinishedReview, position: lastFinishedReview.length - 1 });
+      hooks.openPreview();
+    });
+    const keepGoing = makeDialogButton("review-summary-endless", "Keep Going: Load Next Pages", () => {
+      saveSetting("endlessReview", true);
+      if (endlessCheckbox) endlessCheckbox.checked = true;
+      reviewSummaryDialog.close();
+      saveReview({ items: lastFinishedReview, position: lastFinishedReview.length });
+      void extendReviewEndless(lastFinishedReview);
+      hooks.openPreview();
+    });
+    reviewSummaryBody.append(text, copy, undo, keepGoing);
+    reviewSummaryDialog.showModal();
+  }
+  function leavePage(postpone = false) {
+    syncReview();
+    const index = reviewIndex();
+    if (index < 0) return;
+    leaveItem(index, postpone);
+    if (review) location.assign(ITEM_URL_PREFIX + review.items[review.position].id);
+  }
+  function toggleNotInterested(index) {
+    const item = review.items[index];
+    const rejected = !notInterested.has(item.id);
+    setNotInterested(item, rejected);
+    return rejected;
+  }
+  function rejectPage() {
+    syncReview();
+    const index = reviewIndex();
+    if (index >= 0 && toggleNotInterested(index)) leavePage();
+  }
+  function createReviewSummary() {
+    reviewSummaryDialog = makeDialog("review-summary", "Review Finished", "Close the summary").dialog;
+    reviewSummaryBody = document.createElement("div");
+    reviewSummaryBody.className = "swh-dialog-body";
+    reviewSummaryDialog.append(reviewSummaryBody);
+    return reviewSummaryDialog;
+  }
+  function createReviewChoice() {
+    reviewChoice = makeDialog("review-choice", "Unfinished Review", "Cancel").dialog;
+    reviewChoiceText = document.createElement("div");
+    const makeChoice = (name, text, title, onClick) => {
+      const choice = makeDialogButton(`review-choice-${name}`, text, () => {
+        reviewChoice.close();
+        onClick();
+      });
+      choice.title = title;
+      return choice;
+    };
+    reviewResumeChoice = makeChoice("resume", "Resume", "Continue where you left it", resumeReview);
+    reviewAddChoice = makeChoice(
+      "add",
+      "",
+      "Add the listed items it does not have yet to its end, and continue where you left it",
+      extendReview
+    );
+    const replace = makeChoice(
+      "replace",
+      "Start Over",
+      "Forget it and review the items listed now; decisions already made stay",
+      replaceReview
+    );
+    const actions = document.createElement("div");
+    actions.className = "swh-dialog-row";
+    actions.append(reviewResumeChoice, reviewAddChoice, replace);
+    const endlessLabel = document.createElement("label");
+    endlessCheckbox = document.createElement("input");
+    endlessCheckbox.type = "checkbox";
+    endlessCheckbox.checked = settings.endlessReview;
+    endlessCheckbox.addEventListener("change", () => {
+      saveSetting("endlessReview", endlessCheckbox.checked);
+    });
+    endlessLabel.append(endlessCheckbox, " Endless: load the next pages when the queue runs out");
+    reviewChoice.append(reviewChoiceText, actions, endlessLabel);
+    return reviewChoice;
+  }
+
+  // src/preview.js
+  var REVIEW_TAB = "steam-workshop-helper-review";
+  var PREVIEW_IMAGE_QUERY = "?imw=640&imh=360&ima=fit&impolicy=Letterbox&letterbox=false";
+  var PREVIEW_SHOT_QUERY = "?imw=150&imh=150&ima=fit&impolicy=Letterbox&letterbox=false";
+  var preview = null;
+  var previewParts = null;
+  var previewLoading = false;
+  var previewFailed = false;
+  var singlePreview = null;
+  function previewQueue() {
+    return singlePreview ?? review;
+  }
+  var previewPreload = document.createElement("img");
+  var previewSubscribes = /* @__PURE__ */ new Map();
+  var itemPages = /* @__PURE__ */ new Map();
+  function leavePreviewed(postpone = false) {
+    previewFailed = false;
+    leaveItem(review.position, postpone);
+  }
+  function openPreview() {
+    singlePreview = null;
+    previewFailed = false;
+    if (!preview.open) preview.showModal();
+    updatePreview();
+    previewParts.next.focus();
+  }
+  function openCardPreview(item) {
+    singlePreview = { items: [{ id: item.id, title: item.title }], position: 0 };
+    previewFailed = false;
+    if (!preview.open) preview.showModal();
+    updatePreview();
+    previewParts.subscribe.focus();
+  }
+  function previousPreview() {
+    previewFailed = false;
+    saveReview({ ...review, position: review.position - 1 });
+  }
+  async function loadPreviewDetails() {
+    previewLoading = true;
+    const queue = previewQueue();
+    const start = queue.position - queue.position % DETAILS_BATCH;
+    try {
+      await fetchDetails(queue.items.slice(start, start + DETAILS_BATCH), () => {
+      });
+    } catch (error) {
+      console.error("[HideSubscribed] fetching preview details failed:", error);
+      previewFailed = true;
+    }
+    previewLoading = false;
+    updatePreview();
+  }
+  async function loadItemPage(id) {
+    itemPages.set(id, false);
+    try {
+      const response = await fetch(ITEM_URL_PREFIX + id, { credentials: "same-origin" });
+      if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
+      itemPages.set(id, parseItemPage(await response.text()));
+    } catch (error) {
+      console.error(`[HideSubscribed] fetching the page of ${id} failed:`, error);
+      itemPages.set(id, null);
+    }
+    updatePreview();
+  }
+  function missingRequired(id) {
+    const page = itemPages.get(id);
+    return page ? page.required.filter((item) => !item.subscribed) : [];
+  }
+  async function subscribeFromPreview(includeRequired = false) {
+    const queue = previewQueue();
+    const item = queue.items[queue.position];
+    const { id } = item;
+    previewSubscribes.set(id, "busy");
+    updatePreview();
+    previewParts.next.focus();
+    try {
+      await requestSubscribe({ id, appid: itemDetails.get(id).consumer_app_id }, steamSessionId(), includeRequired);
+      markItemSubscribed({ id });
+      if (includeRequired) {
+        for (const required of itemPages.get(id)?.required ?? []) markItemSubscribed({ id: required.id });
+        itemPages.delete(id);
+      }
+      previewSubscribes.delete(id);
+      if (notInterested.has(id)) setNotInterested(item, false);
+      else hooks.applyFilter();
+      syncReview();
+      if (!singlePreview && review?.items[review.position].id === id) leavePreviewed();
+    } catch (error) {
+      console.error(`[HideSubscribed] subscribing to ${id} failed:`, error);
+      previewSubscribes.set(id, "failed");
+    }
+    updatePreview();
+  }
+  function previewMeta(details) {
+    return [
+      `Updated ${new Date(details.time_updated * 1e3).toLocaleDateString()}`,
+      `${(Number(details.file_size) / 1e6).toFixed(1)} MB`,
+      `${details.subscriptions.toLocaleString()} subscribers`,
+      ...details.tags.map(({ tag }) => tag)
+    ].join(" · ");
+  }
+  function updatePreview() {
+    if (!preview?.open) return;
+    const queue = previewQueue();
+    if (!queue) {
+      preview.close();
+      return;
+    }
+    const single = Boolean(singlePreview);
+    const { items, position } = queue;
+    const item = items[position];
+    if (!item) {
+      previewParts.title.textContent = "Loading the next page…";
+      previewParts.meta.textContent = "";
+      previewParts.description.textContent = "";
+      previewParts.image.removeAttribute("src");
+      previewParts.next.disabled = true;
+      previewParts.later.disabled = true;
+      previewParts.reject.disabled = true;
+      previewParts.subscribe.disabled = true;
+      return;
+    }
+    const details = itemDetails.get(item.id);
+    if (details === void 0 && !previewLoading && !previewFailed) loadPreviewDetails();
+    const {
+      title,
+      body,
+      image,
+      shotsBox,
+      shotsToggle,
+      meta,
+      description,
+      required: requiredBox,
+      previous,
+      subscribe,
+      subscribeRequired,
+      reject,
+      later,
+      next
+    } = previewParts;
+    if (!itemPages.has(item.id)) loadItemPage(item.id);
+    const page = itemPages.get(item.id);
+    const missing = missingRequired(item.id);
+    const pageState = page === void 0 ? "new" : page === false ? "busy" : page === null ? "failed" : "ready";
+    const shown = `${item.id}:${details !== void 0 || previewFailed}:${pageState}`;
+    if (preview.dataset.shown !== shown) {
+      preview.dataset.shown = shown;
+      title.textContent = details?.title || item.title || item.id;
+      const shots = page?.shots ?? [];
+      setText(shotsToggle, shots.length > 1 ? `Screenshots (${shots.length})` : "");
+      shotsToggle.hidden = shots.length < 2;
+      shotsBox.hidden = true;
+      shotsBox.replaceChildren();
+      if (page === null || missing.length > 0) {
+        requiredBox.hidden = false;
+        requiredBox.replaceChildren(
+          document.createTextNode(
+            page === null ? "Steam's page for this item did not load, so its required items are unknown." : `This item requires ${missing.length === 1 ? "1 other item" : `${missing.length} other items`} you are not subscribed to: `
+          )
+        );
+        for (const [index, required] of missing.entries()) {
+          if (index > 0) requiredBox.append(document.createTextNode(", "));
+          const link = bbLink(ITEM_URL_PREFIX + required.id);
+          link.textContent = required.title;
+          requiredBox.append(link);
+        }
+      } else {
+        requiredBox.hidden = true;
+        requiredBox.replaceChildren();
+      }
+      image.removeAttribute("src");
+      image.style.display = details?.preview_url ? "" : "none";
+      if (details?.preview_url) image.src = details.preview_url + PREVIEW_IMAGE_QUERY;
+      if (details) {
+        meta.textContent = previewMeta(details);
+        description.replaceChildren(renderBBCode(details.description));
+      } else {
+        meta.textContent = details === void 0 && !previewFailed ? "Loading…" : "Steam provided no details; use Full Page instead.";
+        description.replaceChildren();
+      }
+      body.scrollTop = 0;
+      const upcoming = itemDetails.get(items[position + 1]?.id)?.preview_url;
+      if (upcoming) previewPreload.src = upcoming + PREVIEW_IMAGE_QUERY;
+    }
+    const subscribed = isKnownSubscribed(item.id);
+    const state = previewSubscribes.get(item.id);
+    setControlDisabled(subscribeRequired, missing.length === 0 || state === "busy" || !details);
+    setTitle(
+      subscribe,
+      missing.length === 0 ? "Subscribe to this item, without its required items, and move on (S)" : `Subscribe to this item alone; its ${missing.length === 1 ? "required item stays" : `${missing.length} required items stay`} unsubscribed, and move on (S)`
+    );
+    subscribe.textContent = subscribed ? "✓ Subscribed" : { busy: "Subscribing…", failed: "Subscribe Failed, Retry" }[state] || "Subscribe";
+    subscribe.disabled = subscribed || state === "busy" || !details;
+    const rejected = notInterested.has(item.id);
+    reject.textContent = rejected ? "Undo Not Interested" : "Not Interested";
+    reject.disabled = subscribed && !rejected;
+    for (const control of [previous, later, next]) {
+      control.hidden = single;
+      control.disabled = single;
+    }
+    later.disabled ||= position + 1 === items.length;
+    previous.disabled ||= position === 0;
+    next.textContent = `${position + 1 < items.length ? "Next Item" : "Finish Review"} (${position + 1}/${items.length})`;
+    previewParts.hideAuthor.hidden = !details?.creator;
+  }
+  function toggleShots() {
+    const queue = previewQueue();
+    const { id } = queue.items[queue.position];
+    const shots = itemPages.get(id)?.shots ?? [];
+    const { image, shotsBox, shotsToggle } = previewParts;
+    if (!shotsBox.hidden) {
+      shotsBox.hidden = true;
+      setText(shotsToggle, `Screenshots (${shots.length})`);
+      const previewUrl = itemDetails.get(id)?.preview_url;
+      if (previewUrl) image.src = previewUrl + PREVIEW_IMAGE_QUERY;
+      return;
+    }
+    if (shotsBox.childElementCount === 0) {
+      for (const [index, shot] of shots.entries()) {
+        const thumb = document.createElement("img");
+        thumb.src = shot + PREVIEW_SHOT_QUERY;
+        thumb.alt = `Screenshot ${index + 1} of ${shots.length}`;
+        thumb.loading = "lazy";
+        thumb.addEventListener("click", () => {
+          image.style.display = "";
+          image.src = shot + PREVIEW_IMAGE_QUERY;
+          [...shotsBox.children].forEach(
+            (other, otherIndex) => other.classList.toggle("swh-shot-active", otherIndex === index)
+          );
+        });
+        shotsBox.append(thumb);
+      }
+    }
+    shotsBox.hidden = false;
+    setText(shotsToggle, `Hide Screenshots (${shots.length})`);
+  }
+  var PREVIEW_KEYS = {
+    arrowleft: "previous",
+    arrowright: "next",
+    s: "subscribe",
+    a: "subscribeRequired",
+    x: "reject",
+    l: "later",
+    o: "page"
+  };
+  var PREVIEW_SCROLL_KEYS = { arrowup: -80, arrowdown: 80 };
+  function handlePreviewKey(event) {
+    if (!preview.open || event.ctrlKey || event.altKey || event.metaKey) return;
+    const key = event.key.toLowerCase();
+    if (Object.hasOwn(PREVIEW_SCROLL_KEYS, key)) previewParts.body.scrollBy(0, PREVIEW_SCROLL_KEYS[key]);
+    else if (Object.hasOwn(PREVIEW_KEYS, key)) {
+      if (!event.repeat) previewParts[PREVIEW_KEYS[key]].click();
+    } else return;
+    event.preventDefault();
+  }
+  function createPreview() {
+    const makePart = (tag, name) => {
+      const part = document.createElement(tag);
+      part.id = `hide-subscribed-preview-${name}`;
+      return part;
+    };
+    const { dialog, title } = makeDialog("preview", "", "Close the preview; Resume Review continues from this item");
+    preview = dialog;
+    previewParts = {
+      title,
+      body: makePart("div", "body"),
+      image: makePart("img", "image"),
+      shotsBox: makePart("div", "shots"),
+      shotsToggle: makeDialogButton("preview-screenshots", "", toggleShots),
+      meta: makePart("div", "meta"),
+      description: makePart("div", "description"),
+      required: makePart("div", "required"),
+      previous: makeDialogButton("preview-previous", "Previous", previousPreview),
+      subscribe: makeDialogButton("preview-subscribe", "Subscribe", () => subscribeFromPreview()),
+      subscribeRequired: makeDialogButton(
+        "preview-subscribe-required",
+        "Subscribe with Required",
+        () => subscribeFromPreview(true)
+      ),
+      reject: makeDialogButton("preview-reject", "", () => {
+        if (singlePreview) {
+          const item = singlePreview.items[0];
+          setNotInterested(item, !notInterested.has(item.id));
+        } else if (toggleNotInterested(review.position)) leavePreviewed();
+      }),
+      later: makeDialogButton("preview-later", "Later", () => leavePreviewed(true)),
+      page: makeDialogButton("preview-page", "Full Page", () => {
+        const queue = previewQueue();
+        window.open(ITEM_URL_PREFIX + queue.items[queue.position].id, singlePreview ? "_blank" : REVIEW_TAB);
+      }),
+      next: makeDialogButton("preview-next", "", () => leavePreviewed()),
+      hideAuthor: makeDialogButton("preview-hide-author", "Hide Author", () => {
+        const queue = previewQueue();
+        const shown = queue.items[queue.position];
+        const d = itemDetails.get(shown.id);
+        if (!d?.creator) return;
+        addHideRule({
+          type: "author",
+          value: String(d.creator),
+          label: `Author ${d.creator} (via ${d.title})`
+        });
+      })
+    };
+    const {
+      body,
+      image,
+      shotsBox,
+      shotsToggle,
+      meta,
+      description,
+      required: requiredBox,
+      previous,
+      subscribe,
+      subscribeRequired,
+      reject,
+      later,
+      page,
+      next
+    } = previewParts;
+    body.className = "swh-dialog-body";
+    previous.title = "Go back to the item before (←)";
+    subscribeRequired.title = "Subscribe to this item and to everything it requires, however deep, and move on (A)";
+    shotsToggle.className = "swh-shots-toggle";
+    shotsToggle.hidden = true;
+    shotsToggle.title = "Show every screenshot of this item, and click one to enlarge it";
+    shotsBox.hidden = true;
+    requiredBox.hidden = true;
+    reject.title = "Hide this item from every list until you restore it, and move on (X)";
+    later.title = "Move this item to the end of the review (L)";
+    page.title = "Open the item’s Steam page in the review tab, where the review can continue too (O)";
+    next.title = "Move on without deciding (→)";
+    image.alt = "";
+    body.append(image, shotsToggle, shotsBox, meta, requiredBox, description);
+    const actions = document.createElement("div");
+    actions.className = "swh-dialog-row";
+    actions.append(previous, subscribe, subscribeRequired, reject, later, page, next, previewParts.hideAuthor);
+    previewParts.hideAuthor.title = "Hide every item by this author, until you remove the rule";
+    preview.append(body, actions);
+    preview.addEventListener("close", () => {
+      singlePreview = null;
+    });
+    document.addEventListener("keydown", handlePreviewKey);
+    return preview;
+  }
+
+  // src/card-actions.js
+  function cardAction(name, iconName, title, onClick) {
+    const control = document.createElement("button");
+    control.type = "button";
+    control.className = "swh-card-action";
+    control.dataset.action = name;
+    control.append(icon(iconName));
+    setControlLabel(control, title);
+    control.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      onClick();
+    });
+    return control;
+  }
+  function updateCardActions(card, item) {
+    if (!item.id) return;
+    let actions = card.querySelector(":scope > .swh-card-actions");
+    if (!actions) {
+      if (card.ownerDocument.defaultView.getComputedStyle(card).position === "static")
+        card.style.position = "relative";
+      actions = document.createElement("div");
+      actions.className = "swh-card-actions";
+      actions.append(
+        cardAction("note", "note", "Add a private note or tags to this item", () => openNoteEditor(actions.item)),
+        cardAction(
+          "compare",
+          "compare",
+          "Compare this item with up to two others",
+          () => toggleCompare(actions.item)
+        ),
+        cardAction(
+          "preview",
+          "eye",
+          "Preview this item here, without starting a review",
+          () => openCardPreview(actions.item)
+        ),
+        cardAction(
+          "reject",
+          "reject",
+          "Not interested: hide this item everywhere until you restore it",
+          () => setNotInterested(actions.item, !notInterested.has(actions.item.id))
+        )
+      );
+      card.append(actions);
+    }
+    actions.item = item;
+    setControlDisabled(actions.querySelector('[data-action="reject"]'), item.subscribed);
+    const compare = actions.querySelector('[data-action="compare"]');
+    const selected = compareSelection.has(item.id);
+    compare.classList.toggle("swh-active", selected);
+    setControlLabel(
+      compare,
+      selected ? "Remove this item from the comparison" : "Compare this item with up to two others"
+    );
+    setControlDisabled(compare, !selected && compareSelection.size >= COMPARE_MAX);
+    actions.querySelector('[data-action="note"]').classList.toggle("swh-active", itemNotes.has(item.id));
   }
 
   // src/tracked-collections.js
@@ -1028,142 +1976,6 @@ ${text}`;
     else card.append(note);
   }
 
-  // src/page.js
-  function pageAppId() {
-    const fromQuery = new URLSearchParams(location.search).get("appid");
-    if (fromQuery && fromQuery !== "0") return fromQuery;
-    const fromPath = /^\/app\/(\d+)\//.exec(location.pathname);
-    if (fromPath) return fromPath[1];
-    return document.querySelector("[data-appid]")?.dataset.appid ?? null;
-  }
-  function listingKey() {
-    const url = new URL(location.href);
-    url.searchParams.delete("p");
-    url.hash = "";
-    return url.href;
-  }
-  var IS_PAGED_LIST = /^\/workshop\/browse\/|\/myworkshopfiles/.test(location.pathname);
-  var IS_DETAILS_PAGE = /\/filedetails\/?$/.test(location.pathname);
-  var ITEM_SUBSCRIBE_SELECTOR = "#SubscribeItemBtn";
-
-  // src/collect.js
-  var EMPTY_PAGE_GRACE_MS = 4e3;
-  var PAGE_LOAD_TIMEOUT_MS = 3e4;
-  var collectedPages = 0;
-  var lastCollectedPage = 0;
-  var collecting = false;
-  var collectRun = 0;
-  var collectNotice = "";
-  var collectProgress = "";
-  function stopCollecting() {
-    collecting = false;
-    collectRun++;
-  }
-  function loadPageItems(page, appid) {
-    const url = new URL(location.href);
-    url.searchParams.set("p", page);
-    url.hash = "";
-    return new Promise((resolve) => {
-      const frame = document.createElement("iframe");
-      frame.setAttribute("aria-hidden", "true");
-      frame.tabIndex = -1;
-      frame.style.cssText = `
-                position: fixed;
-                left: -10000px;
-                top: 0;
-                width: 1280px;
-                height: 900px;
-                pointer-events: none;
-            `;
-      const timeout = setTimeout(() => finish(null), PAGE_LOAD_TIMEOUT_MS);
-      function finish(items) {
-        clearTimeout(timeout);
-        frame.remove();
-        resolve(items);
-      }
-      frame.addEventListener("load", () => {
-        const start = Date.now();
-        let lastCount = -1;
-        const poll = () => {
-          const doc = frame.contentDocument;
-          if (!doc) return finish(null);
-          const cards = findCards(doc);
-          if (cards.length > 0 && cards.length === lastCount) {
-            return finish(cards.map((card) => cardItem(card, appid)).filter((item) => item.id));
-          }
-          if (cards.length === 0 && Date.now() - start > EMPTY_PAGE_GRACE_MS) return finish([]);
-          lastCount = cards.length;
-          setTimeout(poll, 300);
-        };
-        poll();
-      });
-      frame.src = url.href;
-      document.body.appendChild(frame);
-    });
-  }
-  function lastLoadedPage() {
-    return Math.max(Number(new URLSearchParams(location.search).get("p")) || 1, lastCollectedPage);
-  }
-  function markPageLoaded(page) {
-    lastCollectedPage = page;
-  }
-  async function collectPages() {
-    if (collecting) {
-      stopCollecting();
-      hooks.applyFilter();
-      return;
-    }
-    collecting = true;
-    const run = ++collectRun;
-    const appid = pageAppId();
-    let page = lastLoadedPage();
-    let outcome = "";
-    for (let done = 0; done < settings.collectCount; done++) {
-      page++;
-      collectProgress = `Stop (${done + 1}/${settings.collectCount})`;
-      hooks.updateCollectButtons();
-      const items = await loadPageItems(page, appid);
-      if (run !== collectRun) return;
-      if (items === null) {
-        outcome = `Page ${page} Failed to Load`;
-        break;
-      }
-      let added = 0;
-      for (const item of items) {
-        if (collected.has(item.id)) continue;
-        collected.set(item.id, item);
-        added++;
-      }
-      if (added === 0) {
-        outcome = "No More Pages";
-        break;
-      }
-      collectedPages++;
-      lastCollectedPage = page;
-      hooks.applyFilter();
-    }
-    collecting = false;
-    hooks.applyFilter();
-    if (outcome) {
-      collectNotice = outcome;
-      hooks.updateCollectButtons();
-      setTimeout(() => {
-        collectNotice = "";
-        hooks.updateCollectButtons();
-      }, 2500);
-    }
-  }
-  function resetCollected() {
-    collected.clear();
-    collectedPages = 0;
-    lastCollectedPage = 0;
-    stopCollecting();
-  }
-  function forgetCollected() {
-    resetCollected();
-    hooks.applyFilter();
-  }
-
   // src/collection-tools.js
   var collectionDialog = null;
   var collectionBody = null;
@@ -1292,207 +2104,6 @@ ${text}`;
     return collectionDialog;
   }
 
-  // src/compare.js
-  var COMPARE_MAX = 3;
-  var compareSelection = /* @__PURE__ */ new Map();
-  var compareDialog = null;
-  var compareBody = null;
-  function toggleCompare(item) {
-    if (compareSelection.has(item.id)) compareSelection.delete(item.id);
-    else if (compareSelection.size < COMPARE_MAX) compareSelection.set(item.id, item);
-    hooks.applyFilter();
-    if (compareDialog?.open) renderCompare();
-  }
-  function compareRow(label, value) {
-    return { label, value };
-  }
-  function renderCompare(progress = "") {
-    const items = [...compareSelection.values()];
-    const rows = [
-      compareRow("Updated", (d) => d ? new Date(d.time_updated * 1e3).toLocaleDateString() : "?"),
-      compareRow("Size", (d) => d ? `${(Number(d.file_size) / 1e6).toFixed(1)} MB` : "?"),
-      compareRow("Subscribers", (d) => d ? FULL_NUMBER.format(d.subscriptions) : "?"),
-      compareRow(
-        "Share kept",
-        (d) => d && d.lifetime_subscriptions > 0 ? `${Math.floor(d.subscriptions / d.lifetime_subscriptions * 100)}%` : "?"
-      ),
-      compareRow("Favourites", (d) => d ? FULL_NUMBER.format(d.favorited) : "?"),
-      compareRow(
-        "Subscribers/day",
-        (d) => d && d.time_created ? Math.round(d.subscriptions / Math.max(1, (Date.now() / 1e3 - d.time_created) / 86400)).toString() : "?"
-      )
-    ];
-    const table = document.createElement("table");
-    table.className = "swh-compare-table";
-    const head = document.createElement("tr");
-    head.append(document.createElement("th"));
-    for (const item of items) {
-      const th = document.createElement("th");
-      const link = bbLink(ITEM_URL_PREFIX + item.id);
-      const d = itemDetails.get(item.id);
-      link.textContent = d?.title || item.title || item.id;
-      const remove = makeDialogButton("", "✕", () => toggleCompare(item));
-      setControlLabel(remove, `Remove ${d?.title || item.title || item.id} from the comparison`);
-      th.append(link, " ", remove);
-      head.append(th);
-    }
-    table.append(head);
-    for (const { label, value } of rows) {
-      const tr = document.createElement("tr");
-      const th = document.createElement("th");
-      th.textContent = label;
-      tr.append(th);
-      for (const item of items) {
-        const td = document.createElement("td");
-        td.textContent = value(itemDetails.get(item.id));
-        tr.append(td);
-      }
-      table.append(tr);
-    }
-    compareBody.replaceChildren(table);
-    if (progress) compareBody.append(progress);
-  }
-  async function openCompare() {
-    compareDialog.showModal();
-    try {
-      await fetchDetails([...compareSelection.values()], renderCompare);
-    } catch (error) {
-      console.error("[HideSubscribed] fetching comparison details failed:", error);
-    }
-    renderCompare();
-  }
-  function createCompareDialog() {
-    compareDialog = makeDialog("compare", "Compare Items", "Close the comparison").dialog;
-    compareBody = document.createElement("div");
-    compareBody.className = "swh-dialog-body";
-    compareDialog.append(compareBody);
-    return compareDialog;
-  }
-
-  // src/hide-rules.js
-  var HIDE_RULES_KEY = "hideRules";
-  var hideRules = GM_getValue(HIDE_RULES_KEY, []);
-  var hideRulesDialog = null;
-  var hideRulesList = null;
-  function matchesHideRule(item) {
-    if (hideRules.length === 0) return false;
-    const d = itemDetails.get(item.id);
-    const title = (d?.title || item.title || "").toLowerCase();
-    return hideRules.some((rule) => {
-      if (rule.type === "keyword") return title.includes(rule.value);
-      if (!d) return false;
-      if (rule.type === "description") return (d.description || "").toLowerCase().includes(rule.value);
-      if (rule.type === "author") return String(d.creator) === rule.value;
-      return false;
-    });
-  }
-  function addHideRule(rule) {
-    if (hideRules.some((other) => other.type === rule.type && other.value === rule.value)) return;
-    hideRules = [...hideRules, rule];
-    GM_setValue(HIDE_RULES_KEY, hideRules);
-    hooks.applyFilter();
-    if (hideRulesDialog?.open) renderHideRules();
-  }
-  function removeHideRule(index) {
-    hideRules = hideRules.filter((_, other) => other !== index);
-    GM_setValue(HIDE_RULES_KEY, hideRules);
-    hooks.applyFilter();
-    renderHideRules();
-  }
-  function renderHideRules() {
-    const rows = hideRules.map((rule, index) => {
-      const row = document.createElement("div");
-      row.className = "swh-list-row";
-      const text = document.createElement("span");
-      text.textContent = rule.label;
-      row.append(
-        text,
-        makeDialogButton("", "Remove", () => removeHideRule(index))
-      );
-      return row;
-    });
-    hideRulesList.replaceChildren(...rows);
-    if (rows.length === 0) hideRulesList.textContent = "No rules. Add one above, or use Hide Author in a preview.";
-  }
-  function openHideRules() {
-    renderHideRules();
-    hideRulesDialog.showModal();
-  }
-  function createHideRulesDialog() {
-    hideRulesDialog = makeDialog("hide-rules", "Hide Rules", "Close the rules").dialog;
-    const ruleValue = document.createElement("input");
-    ruleValue.id = "hide-subscribed-rule-value";
-    ruleValue.className = "swh-note-input";
-    ruleValue.placeholder = "keyword, or the author’s Steam ID";
-    const ruleType = document.createElement("select");
-    ruleType.id = "hide-subscribed-rule-type";
-    for (const [value, label] of [
-      ["keyword", "Title keyword"],
-      ["description", "Description keyword"],
-      ["author", "Author Steam ID"]
-    ])
-      ruleType.add(new Option(label, value));
-    const ruleAdd = makeDialogButton("rule-add", "Add Rule", () => {
-      const value = ruleValue.value.trim();
-      if (!value) return;
-      const label = `${ruleType.selectedOptions[0].textContent}: ${value}`;
-      addHideRule({
-        type: ruleType.value,
-        value: ruleType.value === "author" ? value : value.toLowerCase(),
-        label
-      });
-      ruleValue.value = "";
-    });
-    const ruleForm = document.createElement("div");
-    ruleForm.className = "swh-dialog-row";
-    ruleForm.append(ruleValue, ruleType, ruleAdd);
-    hideRulesList = document.createElement("div");
-    hideRulesList.className = "swh-dialog-body";
-    hideRulesDialog.append(ruleForm, hideRulesList);
-    return hideRulesDialog;
-  }
-
-  // src/item-page.js
-  var ANY_ITEM_ID_RE = /\/(?:sharedfiles|workshop)\/filedetails\/\?id=(\d+)/;
-  function parseItemPage(html) {
-    const page = new DOMParser().parseFromString(html, "text/html");
-    const required = [];
-    for (const link of page.querySelectorAll("#RequiredItems a[href]")) {
-      const match = ANY_ITEM_ID_RE.exec(link.getAttribute("href"));
-      const title = link.textContent.trim().replace(/\s+/g, " ");
-      if (match && title) required.push({ id: match[1], title, subscribed: link.dataset.subscribed === "1" });
-    }
-    return { required, shots: parseScreenshots(html) };
-  }
-  function parseScreenshots(html) {
-    const block = /rgFullScreenshotURLs\s*=\s*\[([\s\S]*?)\]/.exec(html);
-    const shots = [];
-    if (!block) return shots;
-    for (const match of block[1].matchAll(/'url'\s*:\s*'(https:[^']+)'/g)) {
-      const url = match[1].split("?")[0];
-      if (!shots.includes(url)) shots.push(url);
-    }
-    return shots;
-  }
-
-  // src/not-interested.js
-  var NOT_INTERESTED_KEY = "notInterested";
-  var notInterested = new Map(GM_getValue(NOT_INTERESTED_KEY, []));
-  function isRejected(item) {
-    return !item.subscribed && notInterested.has(item.id);
-  }
-  function syncNotInterested() {
-    notInterested = new Map(GM_getValue(NOT_INTERESTED_KEY, []));
-  }
-  function setNotInterested({ id, title }, rejected) {
-    syncNotInterested();
-    if (rejected) notInterested.set(id, title);
-    else notInterested.delete(id);
-    GM_setValue(NOT_INTERESTED_KEY, [...notInterested]);
-    hooks.applyFilter();
-    hooks.updatePreview();
-  }
-
   // src/seen.js
   var SEEN_KEY = "seenItems";
   var SEEN_CAP = 5e3;
@@ -1581,6 +2192,35 @@ ${text}`;
     if (debugMode) console.log("[HideSubscribed]", ...args);
   }
 
+  // src/not-interested-dialog.js
+  var notInterestedDialog = null;
+  var notInterestedList = null;
+  function openNotInterested() {
+    syncReview();
+    const rows = [...notInterested].reverse().map(([id, title]) => {
+      const row = document.createElement("div");
+      row.className = "swh-list-row";
+      const link = bbLink(ITEM_URL_PREFIX + id);
+      link.textContent = title || id;
+      const toggle = makeDialogButton("", "Restore", () => {
+        const rejected = !notInterested.has(id);
+        setNotInterested({ id, title }, rejected);
+        toggle.textContent = rejected ? "Restore" : "Hide Again";
+      });
+      row.append(link, toggle);
+      return row;
+    });
+    notInterestedList.replaceChildren(...rows);
+    notInterestedDialog.showModal();
+  }
+  function createNotInterestedDialog() {
+    notInterestedDialog = makeDialog("not-interested-list", "Not Interested", "Close the list").dialog;
+    notInterestedList = document.createElement("div");
+    notInterestedList.className = "swh-dialog-body";
+    notInterestedDialog.append(notInterestedList);
+    return notInterestedDialog;
+  }
+
   // src/panel-position.js
   var DRAG_THRESHOLD = 4;
   function viewport() {
@@ -1653,6 +2293,67 @@ ${text}`;
     window.addEventListener("resize", place);
     new ResizeObserver(place).observe(panel2);
     place();
+  }
+
+  // src/paste-list.js
+  var pasteDialog = null;
+  var pasteText = null;
+  var pasteCollection = null;
+  var pasteStatus = null;
+  function openPasteList() {
+    setText(pasteStatus, "");
+    pasteDialog.showModal();
+    pasteText.focus();
+  }
+  function findItemIds(text) {
+    return [...new Set([...text.matchAll(/\d{5,}/g)].map(([id]) => id))];
+  }
+  async function startPastedReview() {
+    const raw = pasteText.value.trim();
+    if (!raw) return;
+    let ids;
+    if (pasteCollection.checked) {
+      const [collectionId] = findItemIds(raw);
+      if (!collectionId) {
+        setText(pasteStatus, "No collection ID found.");
+        return;
+      }
+      setText(pasteStatus, "Loading the collection…");
+      try {
+        ids = await fetchCollectionIds(collectionId);
+      } catch (error) {
+        console.error("[HideSubscribed] loading a pasted collection failed:", error);
+        setText(pasteStatus, "Loading the collection failed; try again.");
+        return;
+      }
+    } else {
+      ids = findItemIds(raw);
+    }
+    if (ids.length === 0) {
+      setText(pasteStatus, "No item IDs found.");
+      return;
+    }
+    saveReview({ items: ids.map((id) => ({ id, title: "" })), position: 0 });
+    pasteDialog.close();
+    hooks.openPreview();
+  }
+  function createPasteDialog() {
+    pasteDialog = makeDialog("paste-list", "Review a List", "Cancel").dialog;
+    const body = document.createElement("div");
+    body.className = "swh-dialog-body";
+    pasteText = document.createElement("textarea");
+    pasteText.rows = 8;
+    pasteText.placeholder = "Workshop item IDs or URLs, one per line or mixed with other text";
+    pasteText.style.width = "100%";
+    const collectionLabel = document.createElement("label");
+    pasteCollection = document.createElement("input");
+    pasteCollection.type = "checkbox";
+    collectionLabel.append(pasteCollection, " The input is a collection: review its items");
+    pasteStatus = document.createElement("div");
+    const start = makeDialogButton("paste-start", "Start Review", startPastedReview);
+    body.append(pasteText, collectionLabel, start, pasteStatus);
+    pasteDialog.append(body);
+    return pasteDialog;
   }
 
   // src/subscription-store.js
@@ -2059,11 +2760,6 @@ ${text}`;
   var status = null;
   var collectButton = null;
   var forgetButton = null;
-  var REVIEW_KEY = "reviewQueue";
-  var REVIEW_TAB = "steam-workshop-helper-review";
-  var PREVIEW_IMAGE_QUERY = "?imw=640&imh=360&ima=fit&impolicy=Letterbox&letterbox=false";
-  var PREVIEW_SHOT_QUERY = "?imw=150&imh=150&ima=fit&impolicy=Letterbox&letterbox=false";
-  var review = GM_getValue(REVIEW_KEY, null);
   var reviewButton = null;
   var pasteButton = null;
   var resumeButton = null;
@@ -2073,38 +2769,13 @@ ${text}`;
   var reviewRejectButton = null;
   var reviewLaterButton = null;
   var notInterestedButton = null;
-  var notInterestedDialog = null;
-  var notInterestedList = null;
-  var preview = null;
-  var previewParts = null;
-  var previewLoading = false;
-  var previewFailed = false;
-  var singlePreview = null;
-  function previewQueue() {
-    return singlePreview ?? review;
-  }
-  var previewPreload = document.createElement("img");
-  var reviewChoice = null;
-  var reviewChoiceText = null;
-  var reviewResumeChoice = null;
-  var reviewAddChoice = null;
-  var previewSubscribes = /* @__PURE__ */ new Map();
   var compareButton = null;
   var notesButton = null;
   var hideRulesButton = null;
   var seenSelect = null;
   var seenClearButton = null;
   var collectionButton = null;
-  var reviewSummaryDialog = null;
-  var reviewSummaryBody = null;
-  var lastFinishedReview = null;
-  var pasteDialog = null;
-  var pasteText = null;
-  var pasteCollection = null;
-  var pasteStatus = null;
-  var endlessCheckbox = null;
   var subsButton = null;
-  var itemPages = /* @__PURE__ */ new Map();
   var collectKey = null;
   var versionSelect = null;
   var versionModeSelect = null;
@@ -2127,63 +2798,6 @@ ${text}`;
   var railFilterCount = null;
   var collectCountInput = null;
   var railButtons = {};
-  function cardAction(name, iconName, title, onClick) {
-    const control = document.createElement("button");
-    control.type = "button";
-    control.className = "swh-card-action";
-    control.dataset.action = name;
-    control.append(icon(iconName));
-    setControlLabel(control, title);
-    control.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      onClick();
-    });
-    return control;
-  }
-  function updateCardActions(card, item) {
-    if (!item.id) return;
-    let actions = card.querySelector(":scope > .swh-card-actions");
-    if (!actions) {
-      if (card.ownerDocument.defaultView.getComputedStyle(card).position === "static")
-        card.style.position = "relative";
-      actions = document.createElement("div");
-      actions.className = "swh-card-actions";
-      actions.append(
-        cardAction("note", "note", "Add a private note or tags to this item", () => openNoteEditor(actions.item)),
-        cardAction(
-          "compare",
-          "compare",
-          "Compare this item with up to two others",
-          () => toggleCompare(actions.item)
-        ),
-        cardAction(
-          "preview",
-          "eye",
-          "Preview this item here, without starting a review",
-          () => openCardPreview(actions.item)
-        ),
-        cardAction(
-          "reject",
-          "reject",
-          "Not interested: hide this item everywhere until you restore it",
-          () => setNotInterested(actions.item, !notInterested.has(actions.item.id))
-        )
-      );
-      card.append(actions);
-    }
-    actions.item = item;
-    setControlDisabled(actions.querySelector('[data-action="reject"]'), item.subscribed);
-    const compare = actions.querySelector('[data-action="compare"]');
-    const selected = compareSelection.has(item.id);
-    compare.classList.toggle("swh-active", selected);
-    setControlLabel(
-      compare,
-      selected ? "Remove this item from the comparison" : "Compare this item with up to two others"
-    );
-    setControlDisabled(compare, !selected && compareSelection.size >= COMPARE_MAX);
-    actions.querySelector('[data-action="note"]').classList.toggle("swh-active", itemNotes.has(item.id));
-  }
   function updateVersionSelects() {
     const entries = [["", "Any Game Version"], ...knownVersions.map((v) => [v, `For ${v}`])];
     if (version && !knownVersions.includes(version)) entries.push([version, `For ${version}`]);
@@ -2264,588 +2878,6 @@ ${text}`;
   function openListedItems() {
     if (listedItems.length === 0) return;
     for (const { id } of listedItems) window.open(ITEM_URL_PREFIX + id, "_blank");
-  }
-  function saveReview(value) {
-    review = value;
-    GM_setValue(REVIEW_KEY, review);
-    refreshReview();
-  }
-  function syncReview() {
-    review = GM_getValue(REVIEW_KEY, null);
-    syncNotInterested();
-    refreshReview();
-  }
-  function startReview() {
-    if (listedItems.length === 0) return;
-    syncReview();
-    if (!review) {
-      replaceReview();
-      return;
-    }
-    const left = review.items.length - review.position;
-    reviewChoiceText.textContent = `${left} of ${review.items.length} items are left in your last review.`;
-    const added = unqueuedItems().length;
-    reviewAddChoice.textContent = `Add ${added} New`;
-    reviewAddChoice.disabled = added === 0;
-    reviewChoice.showModal();
-    reviewResumeChoice.focus();
-  }
-  function toReviewItems(items) {
-    return items.map(({ id, title }) => ({ id, title }));
-  }
-  function unqueuedItems() {
-    const queued = new Set(review?.items.map((item) => item.id));
-    return listedItems.filter((item) => !queued.has(item.id));
-  }
-  function replaceReview() {
-    saveReview({ items: toReviewItems(listedItems), position: 0 });
-    openPreview();
-  }
-  function extendReview() {
-    syncReview();
-    const items = [...review?.items ?? [], ...toReviewItems(unqueuedItems())];
-    saveReview({ items, position: review?.position ?? 0 });
-    openPreview();
-  }
-  function resumeReview() {
-    syncReview();
-    if (review) openPreview();
-  }
-  function reviewIndex() {
-    if (!review || !IS_DETAILS_PAGE) return -1;
-    const id = new URLSearchParams(location.search).get("id");
-    return review.items.findIndex((item) => item.id === id);
-  }
-  function leaveItem(index, postpone = false) {
-    const items = [...review.items];
-    if (postpone) items.push(...items.splice(index, 1));
-    const position = postpone ? index : index + 1;
-    previewFailed = false;
-    if (position < items.length) {
-      saveReview({ items, position });
-      return;
-    }
-    if (settings.endlessReview && !singlePreview) {
-      saveReview({ items, position });
-      void extendReviewEndless(items);
-      return;
-    }
-    saveReview(null);
-    showReviewSummary(items);
-  }
-  async function extendReviewEndless(items) {
-    const appid = pageAppId();
-    let page = lastLoadedPage();
-    const queued = new Set(items.map((item) => item.id));
-    for (let tries = 0; tries < 5; tries++) {
-      page++;
-      let loaded;
-      try {
-        loaded = await loadPageItems(page, appid);
-      } catch (error) {
-        console.error("[HideSubscribed] endless review failed to load a page:", error);
-        break;
-      }
-      if (loaded === null || loaded.length === 0) break;
-      markPageLoaded(page);
-      const fresh = loaded.filter((item) => !queued.has(item.id) && !notInterested.has(item.id));
-      if (fresh.length === 0) continue;
-      saveReview({ items: [...items, ...toReviewItems(fresh)], position: items.length });
-      return;
-    }
-    saveReview(null);
-    showReviewSummary(items);
-  }
-  function openPasteList() {
-    setText(pasteStatus, "");
-    pasteDialog.showModal();
-    pasteText.focus();
-  }
-  async function startPastedReview() {
-    const raw = pasteText.value.trim();
-    if (!raw) return;
-    let ids;
-    if (pasteCollection.checked) {
-      const match = raw.match(/\d{5,}/);
-      if (!match) {
-        setText(pasteStatus, "No collection ID found.");
-        return;
-      }
-      setText(pasteStatus, "Loading the collection…");
-      try {
-        ids = await fetchCollectionIds(match[0]);
-      } catch (error) {
-        console.error("[HideSubscribed] loading a pasted collection failed:", error);
-        setText(pasteStatus, "Loading the collection failed; try again.");
-        return;
-      }
-    } else {
-      ids = [...new Set([...raw.matchAll(/\d{5,}/g)].map((match) => match[0]))];
-    }
-    if (ids.length === 0) {
-      setText(pasteStatus, "No item IDs found.");
-      return;
-    }
-    saveReview({ items: ids.map((id) => ({ id, title: "" })), position: 0 });
-    pasteDialog.close();
-    openPreview();
-  }
-  function showReviewSummary(items) {
-    lastFinishedReview = items;
-    const rejected = items.filter((item) => notInterested.has(item.id));
-    const kept = items.filter((item) => !notInterested.has(item.id));
-    reviewSummaryBody.replaceChildren();
-    const text = document.createElement("div");
-    text.textContent = `Reviewed ${items.length} items: ${kept.length} kept, ${rejected.length} marked not interested.`;
-    const copy = makeDialogButton("review-summary-copy", "Copy Kept List", async () => {
-      try {
-        await navigator.clipboard.writeText(kept.map((item) => `${item.id} ${item.title}`).join("\n"));
-        copy.textContent = "Copied";
-      } catch (error) {
-        console.error("[HideSubscribed] copying the kept list failed:", error);
-        copy.textContent = "Copy failed";
-      }
-    });
-    const undo = makeDialogButton("review-summary-undo", "Undo Last Step", () => {
-      reviewSummaryDialog.close();
-      saveReview({ items: lastFinishedReview, position: lastFinishedReview.length - 1 });
-      openPreview();
-    });
-    const keepGoing = makeDialogButton("review-summary-endless", "Keep Going: Load Next Pages", () => {
-      saveSetting("endlessReview", true);
-      if (endlessCheckbox) endlessCheckbox.checked = true;
-      reviewSummaryDialog.close();
-      saveReview({ items: lastFinishedReview, position: lastFinishedReview.length });
-      void extendReviewEndless(lastFinishedReview);
-      openPreview();
-    });
-    reviewSummaryBody.append(text, copy, undo, keepGoing);
-    reviewSummaryDialog.showModal();
-  }
-  function leavePage(postpone = false) {
-    syncReview();
-    const index = reviewIndex();
-    if (index < 0) return;
-    leaveItem(index, postpone);
-    if (review) location.assign(ITEM_URL_PREFIX + review.items[review.position].id);
-  }
-  function toggleNotInterested(index) {
-    const item = review.items[index];
-    const rejected = !notInterested.has(item.id);
-    setNotInterested(item, rejected);
-    return rejected;
-  }
-  function rejectPage() {
-    syncReview();
-    const index = reviewIndex();
-    if (index >= 0 && toggleNotInterested(index)) leavePage();
-  }
-  function openNotInterested() {
-    syncReview();
-    const rows = [...notInterested].reverse().map(([id, title]) => {
-      const row = document.createElement("div");
-      row.className = "swh-list-row";
-      const link = bbLink(ITEM_URL_PREFIX + id);
-      link.textContent = title || id;
-      const toggle = makeDialogButton("", "Restore", () => {
-        const rejected = !notInterested.has(id);
-        setNotInterested({ id, title }, rejected);
-        toggle.textContent = rejected ? "Restore" : "Hide Again";
-      });
-      row.append(link, toggle);
-      return row;
-    });
-    notInterestedList.replaceChildren(...rows);
-    notInterestedDialog.showModal();
-  }
-  function openPreview() {
-    singlePreview = null;
-    previewFailed = false;
-    if (!preview.open) preview.showModal();
-    updatePreview();
-    previewParts.next.focus();
-  }
-  function openCardPreview(item) {
-    singlePreview = { items: [{ id: item.id, title: item.title }], position: 0 };
-    previewFailed = false;
-    if (!preview.open) preview.showModal();
-    updatePreview();
-    previewParts.subscribe.focus();
-  }
-  function previousPreview() {
-    previewFailed = false;
-    saveReview({ ...review, position: review.position - 1 });
-  }
-  async function loadPreviewDetails() {
-    previewLoading = true;
-    const queue = previewQueue();
-    const start = queue.position - queue.position % DETAILS_BATCH;
-    try {
-      await fetchDetails(queue.items.slice(start, start + DETAILS_BATCH), () => {
-      });
-    } catch (error) {
-      console.error("[HideSubscribed] fetching preview details failed:", error);
-      previewFailed = true;
-    }
-    previewLoading = false;
-    updatePreview();
-  }
-  async function loadItemPage(id) {
-    itemPages.set(id, false);
-    try {
-      const response = await fetch(ITEM_URL_PREFIX + id, { credentials: "same-origin" });
-      if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
-      itemPages.set(id, parseItemPage(await response.text()));
-    } catch (error) {
-      console.error(`[HideSubscribed] fetching the page of ${id} failed:`, error);
-      itemPages.set(id, null);
-    }
-    updatePreview();
-  }
-  function missingRequired(id) {
-    const page = itemPages.get(id);
-    return page ? page.required.filter((item) => !item.subscribed) : [];
-  }
-  async function subscribeFromPreview(includeRequired = false) {
-    const queue = previewQueue();
-    const item = queue.items[queue.position];
-    const { id } = item;
-    previewSubscribes.set(id, "busy");
-    updatePreview();
-    previewParts.next.focus();
-    try {
-      await requestSubscribe({ id, appid: itemDetails.get(id).consumer_app_id }, steamSessionId(), includeRequired);
-      markItemSubscribed({ id });
-      if (includeRequired) {
-        for (const required of itemPages.get(id)?.required ?? []) markItemSubscribed({ id: required.id });
-        itemPages.delete(id);
-      }
-      previewSubscribes.delete(id);
-      if (notInterested.has(id)) setNotInterested(item, false);
-      else applyFilter();
-      syncReview();
-      if (!singlePreview && review?.items[review.position].id === id) leaveItem(review.position);
-    } catch (error) {
-      console.error(`[HideSubscribed] subscribing to ${id} failed:`, error);
-      previewSubscribes.set(id, "failed");
-    }
-    updatePreview();
-  }
-  function previewMeta(details) {
-    return [
-      `Updated ${new Date(details.time_updated * 1e3).toLocaleDateString()}`,
-      `${(Number(details.file_size) / 1e6).toFixed(1)} MB`,
-      `${details.subscriptions.toLocaleString()} subscribers`,
-      ...details.tags.map(({ tag }) => tag)
-    ].join(" · ");
-  }
-  function updatePreview() {
-    if (!preview?.open) return;
-    const queue = previewQueue();
-    if (!queue) {
-      preview.close();
-      return;
-    }
-    const single = Boolean(singlePreview);
-    const { items, position } = queue;
-    const item = items[position];
-    if (!item) {
-      previewParts.title.textContent = "Loading the next page…";
-      previewParts.meta.textContent = "";
-      previewParts.description.textContent = "";
-      previewParts.image.removeAttribute("src");
-      previewParts.next.disabled = true;
-      previewParts.later.disabled = true;
-      previewParts.reject.disabled = true;
-      previewParts.subscribe.disabled = true;
-      return;
-    }
-    const details = itemDetails.get(item.id);
-    if (details === void 0 && !previewLoading && !previewFailed) loadPreviewDetails();
-    const {
-      title,
-      body,
-      image,
-      shotsBox,
-      shotsToggle,
-      meta,
-      description,
-      required: requiredBox,
-      previous,
-      subscribe,
-      subscribeRequired,
-      reject,
-      later,
-      next
-    } = previewParts;
-    if (!itemPages.has(item.id)) loadItemPage(item.id);
-    const page = itemPages.get(item.id);
-    const missing = missingRequired(item.id);
-    const pageState = page === void 0 ? "new" : page === false ? "busy" : page === null ? "failed" : "ready";
-    const shown = `${item.id}:${details !== void 0 || previewFailed}:${pageState}`;
-    if (preview.dataset.shown !== shown) {
-      preview.dataset.shown = shown;
-      title.textContent = details?.title || item.title || item.id;
-      const shots = page?.shots ?? [];
-      setText(shotsToggle, shots.length > 1 ? `Screenshots (${shots.length})` : "");
-      shotsToggle.hidden = shots.length < 2;
-      shotsBox.hidden = true;
-      shotsBox.replaceChildren();
-      if (page === null || missing.length > 0) {
-        requiredBox.hidden = false;
-        requiredBox.replaceChildren(
-          document.createTextNode(
-            page === null ? "Steam's page for this item did not load, so its required items are unknown." : `This item requires ${missing.length === 1 ? "1 other item" : `${missing.length} other items`} you are not subscribed to: `
-          )
-        );
-        for (const [index, required] of missing.entries()) {
-          if (index > 0) requiredBox.append(document.createTextNode(", "));
-          const link = bbLink(ITEM_URL_PREFIX + required.id);
-          link.textContent = required.title;
-          requiredBox.append(link);
-        }
-      } else {
-        requiredBox.hidden = true;
-        requiredBox.replaceChildren();
-      }
-      image.removeAttribute("src");
-      image.style.display = details?.preview_url ? "" : "none";
-      if (details?.preview_url) image.src = details.preview_url + PREVIEW_IMAGE_QUERY;
-      if (details) {
-        meta.textContent = previewMeta(details);
-        description.replaceChildren(renderBBCode(details.description));
-      } else {
-        meta.textContent = details === void 0 && !previewFailed ? "Loading…" : "Steam provided no details; use Full Page instead.";
-        description.replaceChildren();
-      }
-      body.scrollTop = 0;
-      const upcoming = itemDetails.get(items[position + 1]?.id)?.preview_url;
-      if (upcoming) previewPreload.src = upcoming + PREVIEW_IMAGE_QUERY;
-    }
-    const subscribed = isKnownSubscribed(item.id);
-    const state = previewSubscribes.get(item.id);
-    setControlDisabled(subscribeRequired, missing.length === 0 || state === "busy" || !details);
-    setTitle(
-      subscribe,
-      missing.length === 0 ? "Subscribe to this item, without its required items, and move on (S)" : `Subscribe to this item alone; its ${missing.length === 1 ? "required item stays" : `${missing.length} required items stay`} unsubscribed, and move on (S)`
-    );
-    subscribe.textContent = subscribed ? "✓ Subscribed" : { busy: "Subscribing…", failed: "Subscribe Failed, Retry" }[state] || "Subscribe";
-    subscribe.disabled = subscribed || state === "busy" || !details;
-    const rejected = notInterested.has(item.id);
-    reject.textContent = rejected ? "Undo Not Interested" : "Not Interested";
-    reject.disabled = subscribed && !rejected;
-    for (const control of [previous, later, next]) {
-      control.hidden = single;
-      control.disabled = single;
-    }
-    later.disabled ||= position + 1 === items.length;
-    previous.disabled ||= position === 0;
-    next.textContent = `${position + 1 < items.length ? "Next Item" : "Finish Review"} (${position + 1}/${items.length})`;
-    previewParts.hideAuthor.hidden = !details?.creator;
-  }
-  function toggleShots() {
-    const queue = previewQueue();
-    const { id } = queue.items[queue.position];
-    const shots = itemPages.get(id)?.shots ?? [];
-    const { image, shotsBox, shotsToggle } = previewParts;
-    if (!shotsBox.hidden) {
-      shotsBox.hidden = true;
-      setText(shotsToggle, `Screenshots (${shots.length})`);
-      const previewUrl = itemDetails.get(id)?.preview_url;
-      if (previewUrl) image.src = previewUrl + PREVIEW_IMAGE_QUERY;
-      return;
-    }
-    if (shotsBox.childElementCount === 0) {
-      for (const [index, shot] of shots.entries()) {
-        const thumb = document.createElement("img");
-        thumb.src = shot + PREVIEW_SHOT_QUERY;
-        thumb.alt = `Screenshot ${index + 1} of ${shots.length}`;
-        thumb.loading = "lazy";
-        thumb.addEventListener("click", () => {
-          image.style.display = "";
-          image.src = shot + PREVIEW_IMAGE_QUERY;
-          [...shotsBox.children].forEach(
-            (other, otherIndex) => other.classList.toggle("swh-shot-active", otherIndex === index)
-          );
-        });
-        shotsBox.append(thumb);
-      }
-    }
-    shotsBox.hidden = false;
-    setText(shotsToggle, `Hide Screenshots (${shots.length})`);
-  }
-  var PREVIEW_KEYS = {
-    arrowleft: "previous",
-    arrowright: "next",
-    s: "subscribe",
-    a: "subscribeRequired",
-    x: "reject",
-    l: "later",
-    o: "page"
-  };
-  var PREVIEW_SCROLL_KEYS = { arrowup: -80, arrowdown: 80 };
-  function handlePreviewKey(event) {
-    if (!preview.open || event.ctrlKey || event.altKey || event.metaKey) return;
-    const key = event.key.toLowerCase();
-    if (Object.hasOwn(PREVIEW_SCROLL_KEYS, key)) previewParts.body.scrollBy(0, PREVIEW_SCROLL_KEYS[key]);
-    else if (Object.hasOwn(PREVIEW_KEYS, key)) {
-      if (!event.repeat) previewParts[PREVIEW_KEYS[key]].click();
-    } else return;
-    event.preventDefault();
-  }
-  function createPreview() {
-    const makePart = (tag, name) => {
-      const part = document.createElement(tag);
-      part.id = `hide-subscribed-preview-${name}`;
-      return part;
-    };
-    const { dialog, title } = makeDialog("preview", "", "Close the preview; Resume Review continues from this item");
-    preview = dialog;
-    previewParts = {
-      title,
-      body: makePart("div", "body"),
-      image: makePart("img", "image"),
-      shotsBox: makePart("div", "shots"),
-      shotsToggle: makeDialogButton("preview-screenshots", "", toggleShots),
-      meta: makePart("div", "meta"),
-      description: makePart("div", "description"),
-      required: makePart("div", "required"),
-      previous: makeDialogButton("preview-previous", "Previous", previousPreview),
-      subscribe: makeDialogButton("preview-subscribe", "Subscribe", () => subscribeFromPreview()),
-      subscribeRequired: makeDialogButton(
-        "preview-subscribe-required",
-        "Subscribe with Required",
-        () => subscribeFromPreview(true)
-      ),
-      reject: makeDialogButton("preview-reject", "", () => {
-        if (singlePreview) {
-          const item = singlePreview.items[0];
-          setNotInterested(item, !notInterested.has(item.id));
-        } else if (toggleNotInterested(review.position)) leaveItem(review.position);
-      }),
-      later: makeDialogButton("preview-later", "Later", () => leaveItem(review.position, true)),
-      page: makeDialogButton("preview-page", "Full Page", () => {
-        const queue = previewQueue();
-        window.open(ITEM_URL_PREFIX + queue.items[queue.position].id, singlePreview ? "_blank" : REVIEW_TAB);
-      }),
-      next: makeDialogButton("preview-next", "", () => leaveItem(review.position)),
-      hideAuthor: makeDialogButton("preview-hide-author", "Hide Author", () => {
-        const queue = previewQueue();
-        const shown = queue.items[queue.position];
-        const d = itemDetails.get(shown.id);
-        if (!d?.creator) return;
-        addHideRule({
-          type: "author",
-          value: String(d.creator),
-          label: `Author ${d.creator} (via ${d.title})`
-        });
-      })
-    };
-    const {
-      body,
-      image,
-      shotsBox,
-      shotsToggle,
-      meta,
-      description,
-      required: requiredBox,
-      previous,
-      subscribe,
-      subscribeRequired,
-      reject,
-      later,
-      page,
-      next
-    } = previewParts;
-    body.className = "swh-dialog-body";
-    previous.title = "Go back to the item before (←)";
-    subscribeRequired.title = "Subscribe to this item and to everything it requires, however deep, and move on (A)";
-    shotsToggle.className = "swh-shots-toggle";
-    shotsToggle.hidden = true;
-    shotsToggle.title = "Show every screenshot of this item, and click one to enlarge it";
-    shotsBox.hidden = true;
-    requiredBox.hidden = true;
-    reject.title = "Hide this item from every list until you restore it, and move on (X)";
-    later.title = "Move this item to the end of the review (L)";
-    page.title = "Open the item’s Steam page in the review tab, where the review can continue too (O)";
-    next.title = "Move on without deciding (→)";
-    image.alt = "";
-    body.append(image, shotsToggle, shotsBox, meta, requiredBox, description);
-    const actions = document.createElement("div");
-    actions.className = "swh-dialog-row";
-    actions.append(previous, subscribe, subscribeRequired, reject, later, page, next, previewParts.hideAuthor);
-    previewParts.hideAuthor.title = "Hide every item by this author, until you remove the rule";
-    preview.append(body, actions);
-    preview.addEventListener("close", () => {
-      singlePreview = null;
-    });
-    document.addEventListener("keydown", handlePreviewKey);
-  }
-  function createReviewSummary() {
-    reviewSummaryDialog = makeDialog("review-summary", "Review Finished", "Close the summary").dialog;
-    reviewSummaryBody = document.createElement("div");
-    reviewSummaryBody.className = "swh-dialog-body";
-    reviewSummaryDialog.append(reviewSummaryBody);
-  }
-  function createPasteDialog() {
-    pasteDialog = makeDialog("paste-list", "Review a List", "Cancel").dialog;
-    const body = document.createElement("div");
-    body.className = "swh-dialog-body";
-    pasteText = document.createElement("textarea");
-    pasteText.rows = 8;
-    pasteText.placeholder = "Workshop item IDs or URLs, one per line or mixed with other text";
-    pasteText.style.width = "100%";
-    const collectionLabel = document.createElement("label");
-    pasteCollection = document.createElement("input");
-    pasteCollection.type = "checkbox";
-    collectionLabel.append(pasteCollection, " The input is a collection: review its items");
-    pasteStatus = document.createElement("div");
-    const start = makeDialogButton("paste-start", "Start Review", startPastedReview);
-    body.append(pasteText, collectionLabel, start, pasteStatus);
-    pasteDialog.append(body);
-  }
-  function createNotInterestedDialog() {
-    notInterestedDialog = makeDialog("not-interested-list", "Not Interested", "Close the list").dialog;
-    notInterestedList = document.createElement("div");
-    notInterestedList.className = "swh-dialog-body";
-    notInterestedDialog.append(notInterestedList);
-  }
-  function createReviewChoice() {
-    reviewChoice = makeDialog("review-choice", "Unfinished Review", "Cancel").dialog;
-    reviewChoiceText = document.createElement("div");
-    const makeChoice = (name, text, title, onClick) => {
-      const choice = makeDialogButton(`review-choice-${name}`, text, () => {
-        reviewChoice.close();
-        onClick();
-      });
-      choice.title = title;
-      return choice;
-    };
-    reviewResumeChoice = makeChoice("resume", "Resume", "Continue where you left it", resumeReview);
-    reviewAddChoice = makeChoice(
-      "add",
-      "",
-      "Add the listed items it does not have yet to its end, and continue where you left it",
-      extendReview
-    );
-    const replace = makeChoice(
-      "replace",
-      "Start Over",
-      "Forget it and review the items listed now; decisions already made stay",
-      replaceReview
-    );
-    const actions = document.createElement("div");
-    actions.className = "swh-dialog-row";
-    actions.append(reviewResumeChoice, reviewAddChoice, replace);
-    const endlessLabel = document.createElement("label");
-    endlessCheckbox = document.createElement("input");
-    endlessCheckbox.type = "checkbox";
-    endlessCheckbox.checked = settings.endlessReview;
-    endlessCheckbox.addEventListener("change", () => {
-      saveSetting("endlessReview", endlessCheckbox.checked);
-    });
-    endlessLabel.append(endlessCheckbox, " Endless: load the next pages when the queue runs out");
-    reviewChoice.append(reviewChoiceText, actions, endlessLabel);
   }
   async function copyListedItems() {
     if (listedItems.length === 0) return;
@@ -3213,11 +3245,6 @@ ${text}`;
       setControlDisabled(reviewLaterButton, !next);
     }
     return true;
-  }
-  function refreshReview() {
-    updateReviewButtons();
-    scheduleApplyFilter();
-    updatePreview();
   }
   function updateSubscribeAllButton() {
     if (!subscribeAllButton) return;
@@ -3678,11 +3705,6 @@ ${text}`;
     setControlLabel(reviewLaterButton, "Later: move this item to the end of the review");
     reviewLaterButton.addEventListener("click", () => leavePage(true));
     reviewRow.append(reviewNextButton, reviewStopButton, reviewRejectButton, reviewLaterButton);
-    createPreview();
-    createNotInterestedDialog();
-    createReviewSummary();
-    createPasteDialog();
-    createReviewChoice();
     createRailPanel();
     const style = document.createElement("style");
     style.textContent = `
@@ -4154,11 +4176,11 @@ ${text}`;
       reviewRow,
       content,
       rail,
-      preview,
-      notInterestedDialog,
-      reviewSummaryDialog,
-      pasteDialog,
-      reviewChoice,
+      createPreview(),
+      createNotInterestedDialog(),
+      createReviewSummary(),
+      createPasteDialog(),
+      createReviewChoice(),
       createCompareDialog(),
       createNotesDialog(),
       createNoteEditor(),
@@ -4192,6 +4214,7 @@ ${text}`;
   }
   Object.assign(hooks, {
     applyFilter,
+    openPreview,
     updatePreview,
     updateReviewButtons,
     updateSubscribeAllButton,

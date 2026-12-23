@@ -6,6 +6,7 @@ const nothing = () => {};
 // into one cycle. Unset, as in tests, a hook does nothing.
 export const hooks = {
 	applyFilter: nothing,
+	openPreview: nothing,
 	updatePreview: nothing,
 	updateReviewButtons: nothing,
 	updateSubscribeAllButton: nothing,

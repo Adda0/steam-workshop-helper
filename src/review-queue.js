@@ -1,0 +1,53 @@
+import { hooks, scheduleApplyFilter } from './hooks.js';
+import { listedItems } from './listing.js';
+import { syncNotInterested } from './not-interested.js';
+import { IS_DETAILS_PAGE } from './page.js';
+
+// Items to go through one at a time: { items: [{ id, title }], position }, or
+// null. Stored, so the preview, the full-page tab and later visits share it.
+const REVIEW_KEY = 'reviewQueue';
+export let review = GM_getValue(REVIEW_KEY, null);
+
+export function saveReview(value) {
+	review = value;
+	GM_setValue(REVIEW_KEY, review);
+	refreshReview();
+}
+
+// Another tab may have moved on, finished or replaced the review.
+export function syncReview() {
+	review = GM_getValue(REVIEW_KEY, null);
+	syncNotInterested();
+	refreshReview();
+}
+
+export function toReviewItems(items) {
+	return items.map(({ id, title }) => ({ id, title }));
+}
+
+// Items the review already went past count as queued: they are decided.
+export function unqueuedItems() {
+	const queued = new Set(review?.items.map((item) => item.id));
+	return listedItems.filter((item) => !queued.has(item.id));
+}
+
+// The page itself says where the review is, so the browser's Back button
+// works: "next" always means the item after the one shown.
+export function reviewIndex() {
+	if (!review || !IS_DETAILS_PAGE) return -1;
+	const id = new URLSearchParams(location.search).get('id');
+	return review.items.findIndex((item) => item.id === id);
+}
+
+// The queue after the item at index: done with it, or postponed to the end.
+export function queueAfter(index, postpone) {
+	const items = [...review.items];
+	if (postpone) items.push(...items.splice(index, 1));
+	return { items, position: postpone ? index : index + 1 };
+}
+
+function refreshReview() {
+	hooks.updateReviewButtons();
+	scheduleApplyFilter();
+	hooks.updatePreview();
+}

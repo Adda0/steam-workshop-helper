@@ -1,0 +1,410 @@
+import { bbLink, renderBBCode } from './bbcode.js';
+import { DETAILS_BATCH, fetchDetails, itemDetails } from './details.js';
+import { makeDialog, makeDialogButton, setControlDisabled, setText, setTitle } from './dom.js';
+import { addHideRule } from './hide-rules.js';
+import { hooks } from './hooks.js';
+import { parseItemPage } from './item-page.js';
+import { isKnownSubscribed, markItemSubscribed } from './listing.js';
+import { notInterested, setNotInterested } from './not-interested.js';
+import { review, saveReview, syncReview } from './review-queue.js';
+import { leaveItem, toggleNotInterested } from './review.js';
+import { requestSubscribe, steamSessionId } from './steam-requests.js';
+import { ITEM_URL_PREFIX } from './steam.js';
+
+const REVIEW_TAB = 'steam-workshop-helper-review';
+// Asks Steam's image server for a scaled-down copy; originals can be megabytes.
+const PREVIEW_IMAGE_QUERY = '?imw=640&imh=360&ima=fit&impolicy=Letterbox&letterbox=false';
+// The strip's thumbnails: a long row of them has to stay cheap.
+const PREVIEW_SHOT_QUERY = '?imw=150&imh=150&ima=fit&impolicy=Letterbox&letterbox=false';
+let preview = null;
+let previewParts = null;
+let previewLoading = false;
+let previewFailed = false;
+// A card previewed on its own, without a review queue: same dialog, but
+// nothing is stored and moving on just closes it.
+let singlePreview = null;
+function previewQueue() {
+	return singlePreview ?? review;
+}
+// Never shown: loads the next item's image ahead, into the browser's cache.
+const previewPreload = document.createElement('img');
+// Item ID -> 'busy' or 'failed', for subscribing from the preview.
+const previewSubscribes = new Map();
+// Item IDs the preview fetched the page of: -> the parsed page, or null when
+// it did not load, so a broken page is not retried on every render.
+const itemPages = new Map();
+
+// Moves on from the previewed item of the review.
+function leavePreviewed(postpone = false) {
+	previewFailed = false;
+	leaveItem(review.position, postpone);
+}
+
+// The preview shows Web API details instead of loading item pages: one
+// request covers DETAILS_BATCH items, against ~100 requests per item page.
+export function openPreview() {
+	singlePreview = null;
+	previewFailed = false;
+	if (!preview.open) preview.showModal();
+	updatePreview();
+	previewParts.next.focus();
+}
+
+export function openCardPreview(item) {
+	singlePreview = { items: [{ id: item.id, title: item.title }], position: 0 };
+	previewFailed = false;
+	if (!preview.open) preview.showModal();
+	updatePreview();
+	previewParts.subscribe.focus();
+}
+
+function previousPreview() {
+	previewFailed = false;
+	saveReview({ ...review, position: review.position - 1 });
+}
+
+async function loadPreviewDetails() {
+	previewLoading = true;
+	const queue = previewQueue();
+	const start = queue.position - (queue.position % DETAILS_BATCH);
+	try {
+		await fetchDetails(queue.items.slice(start, start + DETAILS_BATCH), () => {});
+	} catch (error) {
+		console.error('[HideSubscribed] fetching preview details failed:', error);
+		previewFailed = true;
+	}
+	previewLoading = false;
+	updatePreview();
+}
+
+// Required items are on no list and in no API answer: they are only in the
+// item's own page. Fetching its HTML costs one request, as fetch loads
+// neither images nor scripts.
+async function loadItemPage(id) {
+	itemPages.set(id, false);
+	try {
+		const response = await fetch(ITEM_URL_PREFIX + id, { credentials: 'same-origin' });
+		if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
+		itemPages.set(id, parseItemPage(await response.text()));
+	} catch (error) {
+		console.error(`[HideSubscribed] fetching the page of ${id} failed:`, error);
+		// Without this the item would stay "loading" forever and the box
+		// would never say that its required items are unknown.
+		itemPages.set(id, null);
+	}
+	updatePreview();
+}
+
+// An unknown page yields none, so nothing is claimed about an item whose
+// page is still on its way or did not load.
+function missingRequired(id) {
+	const page = itemPages.get(id);
+	return page ? page.required.filter((item) => !item.subscribed) : [];
+}
+
+async function subscribeFromPreview(includeRequired = false) {
+	const queue = previewQueue();
+	const item = queue.items[queue.position];
+	const { id } = item;
+	previewSubscribes.set(id, 'busy');
+	updatePreview();
+	// The button is disabled now, which would drop the keyboard focus.
+	previewParts.next.focus();
+	try {
+		// Steam's own "Subscribe to All": it follows the whole chain itself.
+		await requestSubscribe({ id, appid: itemDetails.get(id).consumer_app_id }, steamSessionId(), includeRequired);
+		markItemSubscribed({ id });
+		if (includeRequired) {
+			for (const required of itemPages.get(id)?.required ?? []) markItemSubscribed({ id: required.id });
+			// Drop what was read from the page: its required items are
+			// subscribed now, and only Steam knows the chain it added.
+			itemPages.delete(id);
+		}
+		previewSubscribes.delete(id);
+		if (notInterested.has(id)) setNotInterested(item, false);
+		else hooks.applyFilter();
+		// The user may have moved on while Steam answered.
+		syncReview();
+		if (!singlePreview && review?.items[review.position].id === id) leavePreviewed();
+	} catch (error) {
+		console.error(`[HideSubscribed] subscribing to ${id} failed:`, error);
+		previewSubscribes.set(id, 'failed');
+	}
+	updatePreview();
+}
+
+function previewMeta(details) {
+	return [
+		`Updated ${new Date(details.time_updated * 1000).toLocaleDateString()}`,
+		`${(Number(details.file_size) / 1e6).toFixed(1)} MB`,
+		`${details.subscriptions.toLocaleString()} subscribers`,
+		...details.tags.map(({ tag }) => tag),
+	].join(' · ');
+}
+
+export function updatePreview() {
+	if (!preview?.open) return;
+	const queue = previewQueue();
+	if (!queue) {
+		preview.close();
+		return;
+	}
+	const single = Boolean(singlePreview);
+	const { items, position } = queue;
+	const item = items[position];
+	if (!item) {
+		// Endless mode is loading the next page past the old queue's end.
+		previewParts.title.textContent = 'Loading the next page…';
+		previewParts.meta.textContent = '';
+		previewParts.description.textContent = '';
+		previewParts.image.removeAttribute('src');
+		previewParts.next.disabled = true;
+		previewParts.later.disabled = true;
+		previewParts.reject.disabled = true;
+		previewParts.subscribe.disabled = true;
+		return;
+	}
+	const details = itemDetails.get(item.id);
+	if (details === undefined && !previewLoading && !previewFailed) loadPreviewDetails();
+
+	const {
+		title,
+		body,
+		image,
+		shotsBox,
+		shotsToggle,
+		meta,
+		description,
+		required: requiredBox,
+		previous,
+		subscribe,
+		subscribeRequired,
+		reject,
+		later,
+		next,
+	} = previewParts;
+	if (!itemPages.has(item.id)) loadItemPage(item.id);
+	const page = itemPages.get(item.id);
+	const missing = missingRequired(item.id);
+	// Everything re-renders once the page arrives: an empty box while it is
+	// still on its way would otherwise read as "no required items".
+	const pageState = page === undefined ? 'new' : page === false ? 'busy' : page === null ? 'failed' : 'ready';
+	const shown = `${item.id}:${details !== undefined || previewFailed}:${pageState}`;
+	if (preview.dataset.shown !== shown) {
+		preview.dataset.shown = shown;
+		title.textContent = details?.title || item.title || item.id;
+		const shots = page?.shots ?? [];
+		setText(shotsToggle, shots.length > 1 ? `Screenshots (${shots.length})` : '');
+		shotsToggle.hidden = shots.length < 2;
+		shotsBox.hidden = true;
+		shotsBox.replaceChildren();
+		if (page === null || missing.length > 0) {
+			requiredBox.hidden = false;
+			requiredBox.replaceChildren(
+				document.createTextNode(
+					page === null
+						? "Steam's page for this item did not load, so its required items are unknown."
+						: `This item requires ${missing.length === 1 ? '1 other item' : `${missing.length} other items`} you are not subscribed to: `,
+				),
+			);
+			for (const [index, required] of missing.entries()) {
+				if (index > 0) requiredBox.append(document.createTextNode(', '));
+				const link = bbLink(ITEM_URL_PREFIX + required.id);
+				link.textContent = required.title;
+				requiredBox.append(link);
+			}
+		} else {
+			requiredBox.hidden = true;
+			requiredBox.replaceChildren();
+		}
+		// Dropping src first keeps the previous item's image from lingering.
+		image.removeAttribute('src');
+		image.style.display = details?.preview_url ? '' : 'none';
+		if (details?.preview_url) image.src = details.preview_url + PREVIEW_IMAGE_QUERY;
+		if (details) {
+			meta.textContent = previewMeta(details);
+			description.replaceChildren(renderBBCode(details.description));
+		} else {
+			meta.textContent =
+				details === undefined && !previewFailed
+					? 'Loading…'
+					: 'Steam provided no details; use Full Page instead.';
+			description.replaceChildren();
+		}
+		body.scrollTop = 0;
+		const upcoming = itemDetails.get(items[position + 1]?.id)?.preview_url;
+		if (upcoming) previewPreload.src = upcoming + PREVIEW_IMAGE_QUERY;
+	}
+
+	const subscribed = isKnownSubscribed(item.id);
+	const state = previewSubscribes.get(item.id);
+	setControlDisabled(subscribeRequired, missing.length === 0 || state === 'busy' || !details);
+	setTitle(
+		subscribe,
+		missing.length === 0
+			? 'Subscribe to this item, without its required items, and move on (S)'
+			: `Subscribe to this item alone; its ${missing.length === 1 ? 'required item stays' : `${missing.length} required items stay`} unsubscribed, and move on (S)`,
+	);
+	subscribe.textContent = subscribed
+		? '✓ Subscribed'
+		: { busy: 'Subscribing…', failed: 'Subscribe Failed, Retry' }[state] || 'Subscribe';
+	subscribe.disabled = subscribed || state === 'busy' || !details;
+	const rejected = notInterested.has(item.id);
+	reject.textContent = rejected ? 'Undo Not Interested' : 'Not Interested';
+	reject.disabled = subscribed && !rejected;
+	// A lone card preview has no queue to move through. Disabled buttons
+	// also swallow the keyboard shortcuts, which click them.
+	for (const control of [previous, later, next]) {
+		control.hidden = single;
+		control.disabled = single;
+	}
+	later.disabled ||= position + 1 === items.length;
+	previous.disabled ||= position === 0;
+	next.textContent = `${position + 1 < items.length ? 'Next Item' : 'Finish Review'} (${position + 1}/${items.length})`;
+	previewParts.hideAuthor.hidden = !details?.creator;
+}
+// The strip is built on the first click, so an item's screenshots cost
+// nothing unless they are asked for.
+function toggleShots() {
+	const queue = previewQueue();
+	const { id } = queue.items[queue.position];
+	const shots = itemPages.get(id)?.shots ?? [];
+	const { image, shotsBox, shotsToggle } = previewParts;
+	if (!shotsBox.hidden) {
+		shotsBox.hidden = true;
+		setText(shotsToggle, `Screenshots (${shots.length})`);
+		const previewUrl = itemDetails.get(id)?.preview_url;
+		if (previewUrl) image.src = previewUrl + PREVIEW_IMAGE_QUERY;
+		return;
+	}
+	if (shotsBox.childElementCount === 0) {
+		for (const [index, shot] of shots.entries()) {
+			const thumb = document.createElement('img');
+			thumb.src = shot + PREVIEW_SHOT_QUERY;
+			thumb.alt = `Screenshot ${index + 1} of ${shots.length}`;
+			thumb.loading = 'lazy';
+			thumb.addEventListener('click', () => {
+				image.style.display = '';
+				image.src = shot + PREVIEW_IMAGE_QUERY;
+				[...shotsBox.children].forEach((other, otherIndex) =>
+					other.classList.toggle('swh-shot-active', otherIndex === index),
+				);
+			});
+			shotsBox.append(thumb);
+		}
+	}
+	shotsBox.hidden = false;
+	setText(shotsToggle, `Hide Screenshots (${shots.length})`);
+}
+
+const PREVIEW_KEYS = {
+	arrowleft: 'previous',
+	arrowright: 'next',
+	s: 'subscribe',
+	a: 'subscribeRequired',
+	x: 'reject',
+	l: 'later',
+	o: 'page',
+};
+const PREVIEW_SCROLL_KEYS = { arrowup: -80, arrowdown: 80 };
+
+function handlePreviewKey(event) {
+	if (!preview.open || event.ctrlKey || event.altKey || event.metaKey) return;
+	const key = event.key.toLowerCase();
+	if (Object.hasOwn(PREVIEW_SCROLL_KEYS, key)) previewParts.body.scrollBy(0, PREVIEW_SCROLL_KEYS[key]);
+	else if (Object.hasOwn(PREVIEW_KEYS, key)) {
+		// A held key must not decide on item after item.
+		if (!event.repeat) previewParts[PREVIEW_KEYS[key]].click();
+	} else return;
+	event.preventDefault();
+}
+
+export function createPreview() {
+	const makePart = (tag, name) => {
+		const part = document.createElement(tag);
+		part.id = `hide-subscribed-preview-${name}`;
+		return part;
+	};
+	const { dialog, title } = makeDialog('preview', '', 'Close the preview; Resume Review continues from this item');
+	preview = dialog;
+	previewParts = {
+		title,
+		body: makePart('div', 'body'),
+		image: makePart('img', 'image'),
+		shotsBox: makePart('div', 'shots'),
+		shotsToggle: makeDialogButton('preview-screenshots', '', toggleShots),
+		meta: makePart('div', 'meta'),
+		description: makePart('div', 'description'),
+		required: makePart('div', 'required'),
+		previous: makeDialogButton('preview-previous', 'Previous', previousPreview),
+		subscribe: makeDialogButton('preview-subscribe', 'Subscribe', () => subscribeFromPreview()),
+		subscribeRequired: makeDialogButton('preview-subscribe-required', 'Subscribe with Required', () =>
+			subscribeFromPreview(true),
+		),
+		reject: makeDialogButton('preview-reject', '', () => {
+			if (singlePreview) {
+				const item = singlePreview.items[0];
+				setNotInterested(item, !notInterested.has(item.id));
+			} else if (toggleNotInterested(review.position)) leavePreviewed();
+		}),
+		later: makeDialogButton('preview-later', 'Later', () => leavePreviewed(true)),
+		page: makeDialogButton('preview-page', 'Full Page', () => {
+			const queue = previewQueue();
+			window.open(ITEM_URL_PREFIX + queue.items[queue.position].id, singlePreview ? '_blank' : REVIEW_TAB);
+		}),
+		next: makeDialogButton('preview-next', '', () => leavePreviewed()),
+		hideAuthor: makeDialogButton('preview-hide-author', 'Hide Author', () => {
+			const queue = previewQueue();
+			const shown = queue.items[queue.position];
+			const d = itemDetails.get(shown.id);
+			if (!d?.creator) return;
+			addHideRule({
+				type: 'author',
+				value: String(d.creator),
+				label: `Author ${d.creator} (via ${d.title})`,
+			});
+		}),
+	};
+	const {
+		body,
+		image,
+		shotsBox,
+		shotsToggle,
+		meta,
+		description,
+		required: requiredBox,
+		previous,
+		subscribe,
+		subscribeRequired,
+		reject,
+		later,
+		page,
+		next,
+	} = previewParts;
+	body.className = 'swh-dialog-body';
+	previous.title = 'Go back to the item before (←)';
+	subscribeRequired.title = 'Subscribe to this item and to everything it requires, however deep, and move on (A)';
+	shotsToggle.className = 'swh-shots-toggle';
+	shotsToggle.hidden = true;
+	shotsToggle.title = 'Show every screenshot of this item, and click one to enlarge it';
+	shotsBox.hidden = true;
+	requiredBox.hidden = true;
+	reject.title = 'Hide this item from every list until you restore it, and move on (X)';
+	later.title = 'Move this item to the end of the review (L)';
+	page.title = 'Open the item’s Steam page in the review tab, where the review can continue too (O)';
+	next.title = 'Move on without deciding (→)';
+	image.alt = '';
+	body.append(image, shotsToggle, shotsBox, meta, requiredBox, description);
+	const actions = document.createElement('div');
+	actions.className = 'swh-dialog-row';
+	actions.append(previous, subscribe, subscribeRequired, reject, later, page, next, previewParts.hideAuthor);
+	previewParts.hideAuthor.title = 'Hide every item by this author, until you remove the rule';
+	preview.append(body, actions);
+	preview.addEventListener('close', () => {
+		singlePreview = null;
+	});
+	// On the document: a click into the text or a disabled button takes the
+	// focus, and with it key events, out of the dialog.
+	document.addEventListener('keydown', handlePreviewKey);
+	return preview;
+}

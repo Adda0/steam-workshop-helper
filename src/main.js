@@ -1,4 +1,3 @@
-import { bbLink, renderBBCode } from './bbcode.js';
 import {
 	abandonBulkSubscribe,
 	subscribeNotice,
@@ -6,6 +5,7 @@ import {
 	subscribeToListedItems,
 	subscribing,
 } from './bulk-subscribe.js';
+import { updateCardActions } from './card-actions.js';
 import { updateNote } from './card-info.js';
 import { findCards, sortCards } from './cards.js';
 import {
@@ -15,40 +15,31 @@ import {
 	collectPages,
 	collectProgress,
 	forgetCollected,
-	lastLoadedPage,
-	loadPageItems,
-	markPageLoaded,
 	resetCollected,
 } from './collect.js';
 import { createCollectionDialog, openCollection } from './collection-tools.js';
-import { COMPARE_MAX, compareSelection, createCompareDialog, openCompare, toggleCompare } from './compare.js';
+import { compareSelection, createCompareDialog, openCompare } from './compare.js';
 import { COPY_FORMATS } from './copy-formats.js';
-import { DETAILS_BATCH, fetchDetails, itemDetails } from './details.js';
-import { makeDialog, makeDialogButton, setControlDisabled, setControlLabel, setText, setTitle } from './dom.js';
-import { addHideRule, createHideRulesDialog, hideRules, matchesHideRule, openHideRules } from './hide-rules.js';
+import { fetchDetails, itemDetails } from './details.js';
+import { setControlDisabled, setControlLabel, setText } from './dom.js';
+import { createHideRulesDialog, hideRules, matchesHideRule, openHideRules } from './hide-rules.js';
 import { hooks, scheduleApplyFilter } from './hooks.js';
 import { icon } from './icons.js';
-import { createNoteEditor, createNotesDialog, itemNotes, openNoteEditor, openNotes } from './item-notes.js';
-import { parseItemPage } from './item-page.js';
+import { createNoteEditor, createNotesDialog, itemNotes, openNotes } from './item-notes.js';
 import { itemView, needsDetails } from './item-view.js';
-import {
-	cardItem,
-	collected,
-	isKnownSubscribed,
-	knownItems,
-	listedItems,
-	markItemSubscribed,
-	setKnownItems,
-	setListedItems,
-} from './listing.js';
+import { cardItem, collected, knownItems, listedItems, setKnownItems, setListedItems } from './listing.js';
 import { log } from './log.js';
-import { isRejected, notInterested, setNotInterested, syncNotInterested } from './not-interested.js';
+import { createNotInterestedDialog, openNotInterested } from './not-interested-dialog.js';
+import { isRejected, notInterested } from './not-interested.js';
 import { IS_DETAILS_PAGE, IS_PAGED_LIST, ITEM_SUBSCRIBE_SELECTOR, listingKey, pageAppId } from './page.js';
 import { makeMovable } from './panel-position.js';
+import { createPasteDialog, openPasteList } from './paste-list.js';
+import { createPreview, openPreview, updatePreview } from './preview.js';
+import { review, reviewIndex, saveReview, syncReview } from './review-queue.js';
+import { createReviewChoice, createReviewSummary, leavePage, rejectPage, resumeReview, startReview } from './review.js';
 import { changeSeenMode, clearSeen, seenIds, startSeenTracking, watchSeen } from './seen.js';
 import { AGE_FILTERS, FILTER_MODES, saveSetting, SEEN_MODES, settings, VERSION_MODES } from './settings.js';
 import { sortComparator, SORTS } from './sorts.js';
-import { fetchCollectionIds, requestSubscribe, steamSessionId } from './steam-requests.js';
 import { ITEM_URL_PREFIX } from './steam.js';
 import { mySubs } from './subscription-store.js';
 import { createSubscriptionsDialog, openSubscriptions } from './subscriptions.js';
@@ -80,15 +71,6 @@ let hasList = true;
 let status = null;
 let collectButton = null;
 let forgetButton = null;
-// Items to go through one at a time: { items: [{ id, title }], position }, or
-// null. Stored, so the preview, the full-page tab and later visits share it.
-const REVIEW_KEY = 'reviewQueue';
-const REVIEW_TAB = 'steam-workshop-helper-review';
-// Asks Steam's image server for a scaled-down copy; originals can be megabytes.
-const PREVIEW_IMAGE_QUERY = '?imw=640&imh=360&ima=fit&impolicy=Letterbox&letterbox=false';
-// The strip's thumbnails: a long row of them has to stay cheap.
-const PREVIEW_SHOT_QUERY = '?imw=150&imh=150&ima=fit&impolicy=Letterbox&letterbox=false';
-let review = GM_getValue(REVIEW_KEY, null);
 let reviewButton = null;
 let pasteButton = null;
 let resumeButton = null;
@@ -98,45 +80,13 @@ let reviewStopButton = null;
 let reviewRejectButton = null;
 let reviewLaterButton = null;
 let notInterestedButton = null;
-let notInterestedDialog = null;
-let notInterestedList = null;
-let preview = null;
-let previewParts = null;
-let previewLoading = false;
-let previewFailed = false;
-// A card previewed on its own, without a review queue: same dialog, but
-// nothing is stored and moving on just closes it.
-let singlePreview = null;
-function previewQueue() {
-	return singlePreview ?? review;
-}
-// Never shown: loads the next item's image ahead, into the browser's cache.
-const previewPreload = document.createElement('img');
-// Asks what to do with an unfinished review before starting another.
-let reviewChoice = null;
-let reviewChoiceText = null;
-let reviewResumeChoice = null;
-let reviewAddChoice = null;
-// Item ID -> 'busy' or 'failed', for subscribing from the preview.
-const previewSubscribes = new Map();
 let compareButton = null;
 let notesButton = null;
 let hideRulesButton = null;
 let seenSelect = null;
 let seenClearButton = null;
 let collectionButton = null;
-let reviewSummaryDialog = null;
-let reviewSummaryBody = null;
-let lastFinishedReview = null;
-let pasteDialog = null;
-let pasteText = null;
-let pasteCollection = null;
-let pasteStatus = null;
-let endlessCheckbox = null;
 let subsButton = null;
-// Item IDs the preview fetched the page of: -> the parsed page, or null when
-// it did not load, so a broken page is not retried on every render.
-const itemPages = new Map();
 let collectKey = null;
 let versionSelect = null;
 let versionModeSelect = null;
@@ -159,60 +109,6 @@ let railForgetButton = null;
 let railFilterCount = null;
 let collectCountInput = null;
 const railButtons = {};
-
-// Small buttons in the card's corner, revealed on hover or keyboard focus.
-// The click must not reach the card's own link.
-function cardAction(name, iconName, title, onClick) {
-	const control = document.createElement('button');
-	control.type = 'button';
-	control.className = 'swh-card-action';
-	control.dataset.action = name;
-	control.append(icon(iconName));
-	setControlLabel(control, title);
-	control.addEventListener('click', (event) => {
-		event.preventDefault();
-		event.stopPropagation();
-		onClick();
-	});
-	return control;
-}
-
-function updateCardActions(card, item) {
-	if (!item.id) return;
-	let actions = card.querySelector(':scope > .swh-card-actions');
-	if (!actions) {
-		// Cards of collected pages live in a frame: use that frame's styles.
-		if (card.ownerDocument.defaultView.getComputedStyle(card).position === 'static')
-			card.style.position = 'relative';
-		actions = document.createElement('div');
-		actions.className = 'swh-card-actions';
-		actions.append(
-			cardAction('note', 'note', 'Add a private note or tags to this item', () => openNoteEditor(actions.item)),
-			cardAction('compare', 'compare', 'Compare this item with up to two others', () =>
-				toggleCompare(actions.item),
-			),
-			cardAction('preview', 'eye', 'Preview this item here, without starting a review', () =>
-				openCardPreview(actions.item),
-			),
-			cardAction('reject', 'reject', 'Not interested: hide this item everywhere until you restore it', () =>
-				setNotInterested(actions.item, !notInterested.has(actions.item.id)),
-			),
-		);
-		card.append(actions);
-	}
-	// Current item without a DOM write: React can reuse a card for another item.
-	actions.item = item;
-	setControlDisabled(actions.querySelector('[data-action="reject"]'), item.subscribed);
-	const compare = actions.querySelector('[data-action="compare"]');
-	const selected = compareSelection.has(item.id);
-	compare.classList.toggle('swh-active', selected);
-	setControlLabel(
-		compare,
-		selected ? 'Remove this item from the comparison' : 'Compare this item with up to two others',
-	);
-	setControlDisabled(compare, !selected && compareSelection.size >= COMPARE_MAX);
-	actions.querySelector('[data-action="note"]').classList.toggle('swh-active', itemNotes.has(item.id));
-}
 
 function updateVersionSelects() {
 	const entries = [['', 'Any Game Version'], ...knownVersions.map((v) => [v, `For ${v}`])];
@@ -306,666 +202,6 @@ function openListedItems() {
 	// Synchronous loop inside the click handler, so the browser's popup
 	// blocker sees every window.open as part of the same user gesture.
 	for (const { id } of listedItems) window.open(ITEM_URL_PREFIX + id, '_blank');
-}
-
-function saveReview(value) {
-	review = value;
-	GM_setValue(REVIEW_KEY, review);
-	refreshReview();
-}
-
-// Another tab may have moved on, finished or replaced the review.
-function syncReview() {
-	review = GM_getValue(REVIEW_KEY, null);
-	syncNotInterested();
-	refreshReview();
-}
-
-function startReview() {
-	if (listedItems.length === 0) return;
-	syncReview();
-	if (!review) {
-		replaceReview();
-		return;
-	}
-	const left = review.items.length - review.position;
-	reviewChoiceText.textContent = `${left} of ${review.items.length} items are left in your last review.`;
-	const added = unqueuedItems().length;
-	reviewAddChoice.textContent = `Add ${added} New`;
-	reviewAddChoice.disabled = added === 0;
-	reviewChoice.showModal();
-	reviewResumeChoice.focus();
-}
-
-function toReviewItems(items) {
-	return items.map(({ id, title }) => ({ id, title }));
-}
-
-// Items the review already went past count as queued: they are decided.
-function unqueuedItems() {
-	const queued = new Set(review?.items.map((item) => item.id));
-	return listedItems.filter((item) => !queued.has(item.id));
-}
-
-function replaceReview() {
-	saveReview({ items: toReviewItems(listedItems), position: 0 });
-	openPreview();
-}
-
-function extendReview() {
-	syncReview();
-	const items = [...(review?.items ?? []), ...toReviewItems(unqueuedItems())];
-	saveReview({ items, position: review?.position ?? 0 });
-	openPreview();
-}
-
-function resumeReview() {
-	syncReview();
-	if (review) openPreview();
-}
-
-// The page itself says where the review is, so the browser's Back button
-// works: "next" always means the item after the one shown.
-function reviewIndex() {
-	if (!review || !IS_DETAILS_PAGE) return -1;
-	const id = new URLSearchParams(location.search).get('id');
-	return review.items.findIndex((item) => item.id === id);
-}
-
-// Moves on from the item at index: done with it, or postponed to the end.
-function leaveItem(index, postpone = false) {
-	const items = [...review.items];
-	if (postpone) items.push(...items.splice(index, 1));
-	const position = postpone ? index : index + 1;
-	previewFailed = false;
-	if (position < items.length) {
-		saveReview({ items, position });
-		return;
-	}
-	if (settings.endlessReview && !singlePreview) {
-		// The queue is exhausted; the preview shows a loading note until
-		// extendReviewEndless appends the next page or gives up.
-		saveReview({ items, position });
-		void extendReviewEndless(items);
-		return;
-	}
-	saveReview(null);
-	showReviewSummary(items);
-}
-
-// Endless mode: keep appending freshly loaded pages to the finished queue.
-// A few empty or fully known pages in a row mean there is nothing left.
-async function extendReviewEndless(items) {
-	const appid = pageAppId();
-	let page = lastLoadedPage();
-	const queued = new Set(items.map((item) => item.id));
-	for (let tries = 0; tries < 5; tries++) {
-		page++;
-		let loaded;
-		try {
-			loaded = await loadPageItems(page, appid);
-		} catch (error) {
-			console.error('[HideSubscribed] endless review failed to load a page:', error);
-			break;
-		}
-		if (loaded === null || loaded.length === 0) break;
-		markPageLoaded(page);
-		const fresh = loaded.filter((item) => !queued.has(item.id) && !notInterested.has(item.id));
-		if (fresh.length === 0) continue;
-		saveReview({ items: [...items, ...toReviewItems(fresh)], position: items.length });
-		return;
-	}
-	saveReview(null);
-	showReviewSummary(items);
-}
-
-function openPasteList() {
-	setText(pasteStatus, '');
-	pasteDialog.showModal();
-	pasteText.focus();
-}
-
-async function startPastedReview() {
-	const raw = pasteText.value.trim();
-	if (!raw) return;
-	let ids;
-	if (pasteCollection.checked) {
-		const match = raw.match(/\d{5,}/);
-		if (!match) {
-			setText(pasteStatus, 'No collection ID found.');
-			return;
-		}
-		setText(pasteStatus, 'Loading the collection…');
-		try {
-			ids = await fetchCollectionIds(match[0]);
-		} catch (error) {
-			console.error('[HideSubscribed] loading a pasted collection failed:', error);
-			setText(pasteStatus, 'Loading the collection failed; try again.');
-			return;
-		}
-	} else {
-		ids = [...new Set([...raw.matchAll(/\d{5,}/g)].map((match) => match[0]))];
-	}
-	if (ids.length === 0) {
-		setText(pasteStatus, 'No item IDs found.');
-		return;
-	}
-	saveReview({ items: ids.map((id) => ({ id, title: '' })), position: 0 });
-	pasteDialog.close();
-	openPreview();
-}
-
-function showReviewSummary(items) {
-	lastFinishedReview = items;
-	const rejected = items.filter((item) => notInterested.has(item.id));
-	const kept = items.filter((item) => !notInterested.has(item.id));
-	reviewSummaryBody.replaceChildren();
-	const text = document.createElement('div');
-	text.textContent = `Reviewed ${items.length} items: ${kept.length} kept, ${rejected.length} marked not interested.`;
-	const copy = makeDialogButton('review-summary-copy', 'Copy Kept List', async () => {
-		try {
-			await navigator.clipboard.writeText(kept.map((item) => `${item.id} ${item.title}`).join('\n'));
-			copy.textContent = 'Copied';
-		} catch (error) {
-			console.error('[HideSubscribed] copying the kept list failed:', error);
-			copy.textContent = 'Copy failed';
-		}
-	});
-	const undo = makeDialogButton('review-summary-undo', 'Undo Last Step', () => {
-		reviewSummaryDialog.close();
-		saveReview({ items: lastFinishedReview, position: lastFinishedReview.length - 1 });
-		openPreview();
-	});
-	const keepGoing = makeDialogButton('review-summary-endless', 'Keep Going: Load Next Pages', () => {
-		saveSetting('endlessReview', true);
-		if (endlessCheckbox) endlessCheckbox.checked = true;
-		reviewSummaryDialog.close();
-		saveReview({ items: lastFinishedReview, position: lastFinishedReview.length });
-		void extendReviewEndless(lastFinishedReview);
-		openPreview();
-	});
-	reviewSummaryBody.append(text, copy, undo, keepGoing);
-	reviewSummaryDialog.showModal();
-}
-
-function leavePage(postpone = false) {
-	syncReview();
-	const index = reviewIndex();
-	if (index < 0) return;
-	leaveItem(index, postpone);
-	if (review) location.assign(ITEM_URL_PREFIX + review.items[review.position].id);
-}
-
-// Returns whether the item is rejected now, i.e. whether to move on.
-function toggleNotInterested(index) {
-	const item = review.items[index];
-	const rejected = !notInterested.has(item.id);
-	setNotInterested(item, rejected);
-	return rejected;
-}
-
-function rejectPage() {
-	syncReview();
-	const index = reviewIndex();
-	if (index >= 0 && toggleNotInterested(index)) leavePage();
-}
-
-// Restored items stay in the open list, so a wrong click can be taken back.
-function openNotInterested() {
-	syncReview();
-	const rows = [...notInterested].reverse().map(([id, title]) => {
-		const row = document.createElement('div');
-		row.className = 'swh-list-row';
-		const link = bbLink(ITEM_URL_PREFIX + id);
-		link.textContent = title || id;
-		const toggle = makeDialogButton('', 'Restore', () => {
-			const rejected = !notInterested.has(id);
-			setNotInterested({ id, title }, rejected);
-			toggle.textContent = rejected ? 'Restore' : 'Hide Again';
-		});
-		row.append(link, toggle);
-		return row;
-	});
-	notInterestedList.replaceChildren(...rows);
-	notInterestedDialog.showModal();
-}
-
-// The preview shows Web API details instead of loading item pages: one
-// request covers DETAILS_BATCH items, against ~100 requests per item page.
-function openPreview() {
-	singlePreview = null;
-	previewFailed = false;
-	if (!preview.open) preview.showModal();
-	updatePreview();
-	previewParts.next.focus();
-}
-
-function openCardPreview(item) {
-	singlePreview = { items: [{ id: item.id, title: item.title }], position: 0 };
-	previewFailed = false;
-	if (!preview.open) preview.showModal();
-	updatePreview();
-	previewParts.subscribe.focus();
-}
-
-function previousPreview() {
-	previewFailed = false;
-	saveReview({ ...review, position: review.position - 1 });
-}
-
-async function loadPreviewDetails() {
-	previewLoading = true;
-	const queue = previewQueue();
-	const start = queue.position - (queue.position % DETAILS_BATCH);
-	try {
-		await fetchDetails(queue.items.slice(start, start + DETAILS_BATCH), () => {});
-	} catch (error) {
-		console.error('[HideSubscribed] fetching preview details failed:', error);
-		previewFailed = true;
-	}
-	previewLoading = false;
-	updatePreview();
-}
-
-// Required items are on no list and in no API answer: they are only in the
-// item's own page. Fetching its HTML costs one request, as fetch loads
-// neither images nor scripts.
-async function loadItemPage(id) {
-	itemPages.set(id, false);
-	try {
-		const response = await fetch(ITEM_URL_PREFIX + id, { credentials: 'same-origin' });
-		if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
-		itemPages.set(id, parseItemPage(await response.text()));
-	} catch (error) {
-		console.error(`[HideSubscribed] fetching the page of ${id} failed:`, error);
-		// Without this the item would stay "loading" forever and the box
-		// would never say that its required items are unknown.
-		itemPages.set(id, null);
-	}
-	updatePreview();
-}
-
-// An unknown page yields none, so nothing is claimed about an item whose
-// page is still on its way or did not load.
-function missingRequired(id) {
-	const page = itemPages.get(id);
-	return page ? page.required.filter((item) => !item.subscribed) : [];
-}
-
-async function subscribeFromPreview(includeRequired = false) {
-	const queue = previewQueue();
-	const item = queue.items[queue.position];
-	const { id } = item;
-	previewSubscribes.set(id, 'busy');
-	updatePreview();
-	// The button is disabled now, which would drop the keyboard focus.
-	previewParts.next.focus();
-	try {
-		// Steam's own "Subscribe to All": it follows the whole chain itself.
-		await requestSubscribe({ id, appid: itemDetails.get(id).consumer_app_id }, steamSessionId(), includeRequired);
-		markItemSubscribed({ id });
-		if (includeRequired) {
-			for (const required of itemPages.get(id)?.required ?? []) markItemSubscribed({ id: required.id });
-			// Drop what was read from the page: its required items are
-			// subscribed now, and only Steam knows the chain it added.
-			itemPages.delete(id);
-		}
-		previewSubscribes.delete(id);
-		if (notInterested.has(id)) setNotInterested(item, false);
-		else applyFilter();
-		// The user may have moved on while Steam answered.
-		syncReview();
-		if (!singlePreview && review?.items[review.position].id === id) leaveItem(review.position);
-	} catch (error) {
-		console.error(`[HideSubscribed] subscribing to ${id} failed:`, error);
-		previewSubscribes.set(id, 'failed');
-	}
-	updatePreview();
-}
-
-function previewMeta(details) {
-	return [
-		`Updated ${new Date(details.time_updated * 1000).toLocaleDateString()}`,
-		`${(Number(details.file_size) / 1e6).toFixed(1)} MB`,
-		`${details.subscriptions.toLocaleString()} subscribers`,
-		...details.tags.map(({ tag }) => tag),
-	].join(' · ');
-}
-
-function updatePreview() {
-	if (!preview?.open) return;
-	const queue = previewQueue();
-	if (!queue) {
-		preview.close();
-		return;
-	}
-	const single = Boolean(singlePreview);
-	const { items, position } = queue;
-	const item = items[position];
-	if (!item) {
-		// Endless mode is loading the next page past the old queue's end.
-		previewParts.title.textContent = 'Loading the next page…';
-		previewParts.meta.textContent = '';
-		previewParts.description.textContent = '';
-		previewParts.image.removeAttribute('src');
-		previewParts.next.disabled = true;
-		previewParts.later.disabled = true;
-		previewParts.reject.disabled = true;
-		previewParts.subscribe.disabled = true;
-		return;
-	}
-	const details = itemDetails.get(item.id);
-	if (details === undefined && !previewLoading && !previewFailed) loadPreviewDetails();
-
-	const {
-		title,
-		body,
-		image,
-		shotsBox,
-		shotsToggle,
-		meta,
-		description,
-		required: requiredBox,
-		previous,
-		subscribe,
-		subscribeRequired,
-		reject,
-		later,
-		next,
-	} = previewParts;
-	if (!itemPages.has(item.id)) loadItemPage(item.id);
-	const page = itemPages.get(item.id);
-	const missing = missingRequired(item.id);
-	// Everything re-renders once the page arrives: an empty box while it is
-	// still on its way would otherwise read as "no required items".
-	const pageState = page === undefined ? 'new' : page === false ? 'busy' : page === null ? 'failed' : 'ready';
-	const shown = `${item.id}:${details !== undefined || previewFailed}:${pageState}`;
-	if (preview.dataset.shown !== shown) {
-		preview.dataset.shown = shown;
-		title.textContent = details?.title || item.title || item.id;
-		const shots = page?.shots ?? [];
-		setText(shotsToggle, shots.length > 1 ? `Screenshots (${shots.length})` : '');
-		shotsToggle.hidden = shots.length < 2;
-		shotsBox.hidden = true;
-		shotsBox.replaceChildren();
-		if (page === null || missing.length > 0) {
-			requiredBox.hidden = false;
-			requiredBox.replaceChildren(
-				document.createTextNode(
-					page === null
-						? "Steam's page for this item did not load, so its required items are unknown."
-						: `This item requires ${missing.length === 1 ? '1 other item' : `${missing.length} other items`} you are not subscribed to: `,
-				),
-			);
-			for (const [index, required] of missing.entries()) {
-				if (index > 0) requiredBox.append(document.createTextNode(', '));
-				const link = bbLink(ITEM_URL_PREFIX + required.id);
-				link.textContent = required.title;
-				requiredBox.append(link);
-			}
-		} else {
-			requiredBox.hidden = true;
-			requiredBox.replaceChildren();
-		}
-		// Dropping src first keeps the previous item's image from lingering.
-		image.removeAttribute('src');
-		image.style.display = details?.preview_url ? '' : 'none';
-		if (details?.preview_url) image.src = details.preview_url + PREVIEW_IMAGE_QUERY;
-		if (details) {
-			meta.textContent = previewMeta(details);
-			description.replaceChildren(renderBBCode(details.description));
-		} else {
-			meta.textContent =
-				details === undefined && !previewFailed
-					? 'Loading…'
-					: 'Steam provided no details; use Full Page instead.';
-			description.replaceChildren();
-		}
-		body.scrollTop = 0;
-		const upcoming = itemDetails.get(items[position + 1]?.id)?.preview_url;
-		if (upcoming) previewPreload.src = upcoming + PREVIEW_IMAGE_QUERY;
-	}
-
-	const subscribed = isKnownSubscribed(item.id);
-	const state = previewSubscribes.get(item.id);
-	setControlDisabled(subscribeRequired, missing.length === 0 || state === 'busy' || !details);
-	setTitle(
-		subscribe,
-		missing.length === 0
-			? 'Subscribe to this item, without its required items, and move on (S)'
-			: `Subscribe to this item alone; its ${missing.length === 1 ? 'required item stays' : `${missing.length} required items stay`} unsubscribed, and move on (S)`,
-	);
-	subscribe.textContent = subscribed
-		? '✓ Subscribed'
-		: { busy: 'Subscribing…', failed: 'Subscribe Failed, Retry' }[state] || 'Subscribe';
-	subscribe.disabled = subscribed || state === 'busy' || !details;
-	const rejected = notInterested.has(item.id);
-	reject.textContent = rejected ? 'Undo Not Interested' : 'Not Interested';
-	reject.disabled = subscribed && !rejected;
-	// A lone card preview has no queue to move through. Disabled buttons
-	// also swallow the keyboard shortcuts, which click them.
-	for (const control of [previous, later, next]) {
-		control.hidden = single;
-		control.disabled = single;
-	}
-	later.disabled ||= position + 1 === items.length;
-	previous.disabled ||= position === 0;
-	next.textContent = `${position + 1 < items.length ? 'Next Item' : 'Finish Review'} (${position + 1}/${items.length})`;
-	previewParts.hideAuthor.hidden = !details?.creator;
-}
-// The strip is built on the first click, so an item's screenshots cost
-// nothing unless they are asked for.
-function toggleShots() {
-	const queue = previewQueue();
-	const { id } = queue.items[queue.position];
-	const shots = itemPages.get(id)?.shots ?? [];
-	const { image, shotsBox, shotsToggle } = previewParts;
-	if (!shotsBox.hidden) {
-		shotsBox.hidden = true;
-		setText(shotsToggle, `Screenshots (${shots.length})`);
-		const previewUrl = itemDetails.get(id)?.preview_url;
-		if (previewUrl) image.src = previewUrl + PREVIEW_IMAGE_QUERY;
-		return;
-	}
-	if (shotsBox.childElementCount === 0) {
-		for (const [index, shot] of shots.entries()) {
-			const thumb = document.createElement('img');
-			thumb.src = shot + PREVIEW_SHOT_QUERY;
-			thumb.alt = `Screenshot ${index + 1} of ${shots.length}`;
-			thumb.loading = 'lazy';
-			thumb.addEventListener('click', () => {
-				image.style.display = '';
-				image.src = shot + PREVIEW_IMAGE_QUERY;
-				[...shotsBox.children].forEach((other, otherIndex) =>
-					other.classList.toggle('swh-shot-active', otherIndex === index),
-				);
-			});
-			shotsBox.append(thumb);
-		}
-	}
-	shotsBox.hidden = false;
-	setText(shotsToggle, `Hide Screenshots (${shots.length})`);
-}
-
-const PREVIEW_KEYS = {
-	arrowleft: 'previous',
-	arrowright: 'next',
-	s: 'subscribe',
-	a: 'subscribeRequired',
-	x: 'reject',
-	l: 'later',
-	o: 'page',
-};
-const PREVIEW_SCROLL_KEYS = { arrowup: -80, arrowdown: 80 };
-
-function handlePreviewKey(event) {
-	if (!preview.open || event.ctrlKey || event.altKey || event.metaKey) return;
-	const key = event.key.toLowerCase();
-	if (Object.hasOwn(PREVIEW_SCROLL_KEYS, key)) previewParts.body.scrollBy(0, PREVIEW_SCROLL_KEYS[key]);
-	else if (Object.hasOwn(PREVIEW_KEYS, key)) {
-		// A held key must not decide on item after item.
-		if (!event.repeat) previewParts[PREVIEW_KEYS[key]].click();
-	} else return;
-	event.preventDefault();
-}
-
-function createPreview() {
-	const makePart = (tag, name) => {
-		const part = document.createElement(tag);
-		part.id = `hide-subscribed-preview-${name}`;
-		return part;
-	};
-	const { dialog, title } = makeDialog('preview', '', 'Close the preview; Resume Review continues from this item');
-	preview = dialog;
-	previewParts = {
-		title,
-		body: makePart('div', 'body'),
-		image: makePart('img', 'image'),
-		shotsBox: makePart('div', 'shots'),
-		shotsToggle: makeDialogButton('preview-screenshots', '', toggleShots),
-		meta: makePart('div', 'meta'),
-		description: makePart('div', 'description'),
-		required: makePart('div', 'required'),
-		previous: makeDialogButton('preview-previous', 'Previous', previousPreview),
-		subscribe: makeDialogButton('preview-subscribe', 'Subscribe', () => subscribeFromPreview()),
-		subscribeRequired: makeDialogButton('preview-subscribe-required', 'Subscribe with Required', () =>
-			subscribeFromPreview(true),
-		),
-		reject: makeDialogButton('preview-reject', '', () => {
-			if (singlePreview) {
-				const item = singlePreview.items[0];
-				setNotInterested(item, !notInterested.has(item.id));
-			} else if (toggleNotInterested(review.position)) leaveItem(review.position);
-		}),
-		later: makeDialogButton('preview-later', 'Later', () => leaveItem(review.position, true)),
-		page: makeDialogButton('preview-page', 'Full Page', () => {
-			const queue = previewQueue();
-			window.open(ITEM_URL_PREFIX + queue.items[queue.position].id, singlePreview ? '_blank' : REVIEW_TAB);
-		}),
-		next: makeDialogButton('preview-next', '', () => leaveItem(review.position)),
-		hideAuthor: makeDialogButton('preview-hide-author', 'Hide Author', () => {
-			const queue = previewQueue();
-			const shown = queue.items[queue.position];
-			const d = itemDetails.get(shown.id);
-			if (!d?.creator) return;
-			addHideRule({
-				type: 'author',
-				value: String(d.creator),
-				label: `Author ${d.creator} (via ${d.title})`,
-			});
-		}),
-	};
-	const {
-		body,
-		image,
-		shotsBox,
-		shotsToggle,
-		meta,
-		description,
-		required: requiredBox,
-		previous,
-		subscribe,
-		subscribeRequired,
-		reject,
-		later,
-		page,
-		next,
-	} = previewParts;
-	body.className = 'swh-dialog-body';
-	previous.title = 'Go back to the item before (←)';
-	subscribeRequired.title = 'Subscribe to this item and to everything it requires, however deep, and move on (A)';
-	shotsToggle.className = 'swh-shots-toggle';
-	shotsToggle.hidden = true;
-	shotsToggle.title = 'Show every screenshot of this item, and click one to enlarge it';
-	shotsBox.hidden = true;
-	requiredBox.hidden = true;
-	reject.title = 'Hide this item from every list until you restore it, and move on (X)';
-	later.title = 'Move this item to the end of the review (L)';
-	page.title = 'Open the item’s Steam page in the review tab, where the review can continue too (O)';
-	next.title = 'Move on without deciding (→)';
-	image.alt = '';
-	body.append(image, shotsToggle, shotsBox, meta, requiredBox, description);
-	const actions = document.createElement('div');
-	actions.className = 'swh-dialog-row';
-	actions.append(previous, subscribe, subscribeRequired, reject, later, page, next, previewParts.hideAuthor);
-	previewParts.hideAuthor.title = 'Hide every item by this author, until you remove the rule';
-	preview.append(body, actions);
-	preview.addEventListener('close', () => {
-		singlePreview = null;
-	});
-	// On the document: a click into the text or a disabled button takes the
-	// focus, and with it key events, out of the dialog.
-	document.addEventListener('keydown', handlePreviewKey);
-}
-
-function createReviewSummary() {
-	reviewSummaryDialog = makeDialog('review-summary', 'Review Finished', 'Close the summary').dialog;
-	reviewSummaryBody = document.createElement('div');
-	reviewSummaryBody.className = 'swh-dialog-body';
-	reviewSummaryDialog.append(reviewSummaryBody);
-}
-
-function createPasteDialog() {
-	pasteDialog = makeDialog('paste-list', 'Review a List', 'Cancel').dialog;
-	const body = document.createElement('div');
-	body.className = 'swh-dialog-body';
-	pasteText = document.createElement('textarea');
-	pasteText.rows = 8;
-	pasteText.placeholder = 'Workshop item IDs or URLs, one per line or mixed with other text';
-	pasteText.style.width = '100%';
-	const collectionLabel = document.createElement('label');
-	pasteCollection = document.createElement('input');
-	pasteCollection.type = 'checkbox';
-	collectionLabel.append(pasteCollection, ' The input is a collection: review its items');
-	pasteStatus = document.createElement('div');
-	const start = makeDialogButton('paste-start', 'Start Review', startPastedReview);
-	body.append(pasteText, collectionLabel, start, pasteStatus);
-	pasteDialog.append(body);
-}
-
-function createNotInterestedDialog() {
-	notInterestedDialog = makeDialog('not-interested-list', 'Not Interested', 'Close the list').dialog;
-	notInterestedList = document.createElement('div');
-	notInterestedList.className = 'swh-dialog-body';
-	notInterestedDialog.append(notInterestedList);
-}
-
-function createReviewChoice() {
-	reviewChoice = makeDialog('review-choice', 'Unfinished Review', 'Cancel').dialog;
-	reviewChoiceText = document.createElement('div');
-	const makeChoice = (name, text, title, onClick) => {
-		const choice = makeDialogButton(`review-choice-${name}`, text, () => {
-			reviewChoice.close();
-			onClick();
-		});
-		choice.title = title;
-		return choice;
-	};
-	reviewResumeChoice = makeChoice('resume', 'Resume', 'Continue where you left it', resumeReview);
-	reviewAddChoice = makeChoice(
-		'add',
-		'',
-		'Add the listed items it does not have yet to its end, and continue where you left it',
-		extendReview,
-	);
-	const replace = makeChoice(
-		'replace',
-		'Start Over',
-		'Forget it and review the items listed now; decisions already made stay',
-		replaceReview,
-	);
-	const actions = document.createElement('div');
-	actions.className = 'swh-dialog-row';
-	actions.append(reviewResumeChoice, reviewAddChoice, replace);
-	const endlessLabel = document.createElement('label');
-	endlessCheckbox = document.createElement('input');
-	endlessCheckbox.type = 'checkbox';
-	endlessCheckbox.checked = settings.endlessReview;
-	endlessCheckbox.addEventListener('change', () => {
-		saveSetting('endlessReview', endlessCheckbox.checked);
-	});
-	endlessLabel.append(endlessCheckbox, ' Endless: load the next pages when the queue runs out');
-	reviewChoice.append(reviewChoiceText, actions, endlessLabel);
 }
 
 async function copyListedItems() {
@@ -1357,12 +593,6 @@ function updateReviewRow() {
 		setControlDisabled(reviewLaterButton, !next);
 	}
 	return true;
-}
-
-function refreshReview() {
-	updateReviewButtons();
-	scheduleApplyFilter();
-	updatePreview();
 }
 
 function updateSubscribeAllButton() {
@@ -1880,11 +1110,6 @@ function createFloatingPanel() {
 	setControlLabel(reviewLaterButton, 'Later: move this item to the end of the review');
 	reviewLaterButton.addEventListener('click', () => leavePage(true));
 	reviewRow.append(reviewNextButton, reviewStopButton, reviewRejectButton, reviewLaterButton);
-	createPreview();
-	createNotInterestedDialog();
-	createReviewSummary();
-	createPasteDialog();
-	createReviewChoice();
 	createRailPanel();
 	const style = document.createElement('style');
 	style.textContent = `
@@ -2357,11 +1582,11 @@ function createFloatingPanel() {
 		reviewRow,
 		content,
 		rail,
-		preview,
-		notInterestedDialog,
-		reviewSummaryDialog,
-		pasteDialog,
-		reviewChoice,
+		createPreview(),
+		createNotInterestedDialog(),
+		createReviewSummary(),
+		createPasteDialog(),
+		createReviewChoice(),
 		createCompareDialog(),
 		createNotesDialog(),
 		createNoteEditor(),
@@ -2403,6 +1628,7 @@ function init() {
 
 Object.assign(hooks, {
 	applyFilter,
+	openPreview,
 	updatePreview,
 	updateReviewButtons,
 	updateSubscribeAllButton,
