@@ -287,6 +287,8 @@
 	let previewParts = null;
 	let previewLoading = false;
 	let previewFailed = false;
+	// Never shown: loads the next item's image ahead, into the browser's cache.
+	const previewPreload = document.createElement('img');
 	// Item ID -> 'busy' or 'failed', for subscribing from the preview.
 	const previewSubscribes = new Map();
 	// Items of other pages of the same listing, by ID, for open and copy.
@@ -1079,6 +1081,8 @@
 				description.replaceChildren();
 			}
 			body.scrollTop = 0;
+			const upcoming = itemDetails.get(items[position + 1]?.id)?.preview_url;
+			if (upcoming) previewPreload.src = upcoming + PREVIEW_IMAGE_QUERY;
 		}
 
 		const subscribed = isKnownSubscribed(item.id);

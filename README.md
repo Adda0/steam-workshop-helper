@@ -44,7 +44,8 @@ A small panel in the bottom-left corner offers these actions:
   Keys: **S** subscribe, **X** not interested (**←** then **X** to undo), **L** later, **→** next, **←** previous,
   **O** full page, **↑**/**↓** scroll, **Escape** close.
 
-  Previews come from the Steam Web API, 100 items per request, so no item page loads unless you ask for it.
+  Previews come from the Steam Web API, 100 items per request, so no item page loads unless you ask for it. Only the
+  next item's image is loaded ahead.
 
   Closing the preview (**✕** or **Escape**) keeps your place: **Resume Review (N Left)** continues from there on any
   list, even after a browser restart. There is one review at a time: starting another replaces it.
