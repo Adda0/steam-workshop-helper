@@ -443,6 +443,11 @@
   var ENDLESS_KEY = "reviewEndless";
   var endlessReview = GM_getValue(ENDLESS_KEY, false);
   var endlessCheckbox = null;
+  var subsButton = null;
+  var subsDialog = null;
+  var subsBody = null;
+  var SUBS_KEY = "mySubscriptions";
+  var mySubs = GM_getValue(SUBS_KEY, null);
   var itemPages = /* @__PURE__ */ new Map();
   var collected = /* @__PURE__ */ new Map();
   var collectedPages = 0;
@@ -1466,6 +1471,82 @@
     saveReview(null);
     showReviewSummary(items);
   }
+  async function loadMySubscriptions(report) {
+    const items = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (let page = 1; page <= 100; page++) {
+      report(`Loading subscribed items, page ${page}…`);
+      const response = await fetch(
+        `https://steamcommunity.com/my/myworkshopfiles/?browsefilter=mysubscriptions&p=${page}`,
+        {
+          credentials: "same-origin"
+        }
+      );
+      if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
+      if (response.url && new URL(response.url).pathname.startsWith("/login"))
+        throw new Error("Log into Steam in this browser first.");
+      const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+      const cards = doc.querySelectorAll(".workshopItem, .workshopItemSubscription");
+      let added = 0;
+      for (const card of cards) {
+        const link = card.querySelector("a.ugc[data-publishedfileid]");
+        const id = link?.dataset.publishedfileid;
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        items.push({
+          id,
+          title: card.querySelector(".workshopItemTitle")?.textContent.trim() || id,
+          appid: link.dataset.appid || ""
+        });
+        added++;
+      }
+      if (added === 0) break;
+    }
+    return items;
+  }
+  function saveMySubscriptions(items) {
+    mySubs = { fetchedAt: Date.now(), items };
+    GM_setValue(SUBS_KEY, mySubs);
+    updateReviewButtons();
+  }
+  function renderSubscriptions(status2 = "") {
+    subsBody.replaceChildren();
+    const summary = document.createElement("div");
+    summary.textContent = mySubs ? `${mySubs.items.length} subscribed items, loaded ${new Date(mySubs.fetchedAt).toLocaleString()}.` : "Your subscribed items have not been loaded yet.";
+    const refresh = makeDialogButton("subs-refresh", mySubs ? "Reload From Steam" : "Load From Steam", async () => {
+      refresh.disabled = true;
+      try {
+        const items = await loadMySubscriptions((text) => setText(statusText, text));
+        saveMySubscriptions(items);
+        renderSubscriptions();
+      } catch (error) {
+        console.error("[HideSubscribed] loading subscriptions failed:", error);
+        setText(
+          statusText,
+          error.message.includes("Log into") ? error.message : `Loading failed: ${error.message}`
+        );
+        refresh.disabled = false;
+      }
+    });
+    const statusText = document.createElement("div");
+    setText(statusText, status2);
+    subsBody.append(summary, refresh, statusText);
+    if (mySubs) {
+      const list = document.createElement("div");
+      for (const item of mySubs.items) {
+        const link = document.createElement("a");
+        link.href = ITEM_URL_PREFIX + item.id;
+        link.target = "_blank";
+        link.textContent = item.title;
+        list.append(link, document.createElement("br"));
+      }
+      subsBody.append(list);
+    }
+  }
+  function openSubscriptions() {
+    renderSubscriptions();
+    subsDialog.showModal();
+  }
   function openPasteList() {
     setText(pasteStatus, "");
     pasteDialog.showModal();
@@ -2374,6 +2455,7 @@
     setControlLabel(railButtons.notes, notesButton.textContent);
     setControlLabel(railButtons.hideRules, hideRulesButton.textContent);
     setControlLabel(railButtons.collection, "Collection tools");
+    setControlLabel(railButtons.subscriptions, subsButton.textContent);
     setControlLabel(railButtons.paste, "Review a pasted list");
     railButtons.collection.style.display = IS_DETAILS_PAGE && knownItems.length > 0 ? "" : "none";
     setControlLabel(railButtons.subscribe, subscribeAllButton.textContent);
@@ -2407,6 +2489,7 @@
       makeRailButton("notes", "note", openNotes),
       makeRailButton("hideRules", "hide", openHideRules),
       makeRailButton("collection", "pages", openCollection),
+      makeRailButton("subscriptions", "subscribe", openSubscriptions),
       makeRailButton("subscribe", "subscribe", subscribeToListedItems),
       makeRailButton("copy", "copy", copyListedItems),
       makeRailButton("copyConfig", "settings", (event) => openConfig(event.currentTarget, "copy")),
@@ -2458,6 +2541,7 @@
     setControlDisabled(compareButton, compareSelection.size < 2);
     setText(notesButton, `Notes & Tags (${itemNotes.size})`);
     setText(hideRulesButton, `Hide Rules (${hideRules.length})`);
+    setText(subsButton, `Subscriptions (${mySubs?.items.length ?? 0})`);
     collectionButton.style.display = IS_DETAILS_PAGE && knownItems.length > 0 ? "" : "none";
     updateRailButtons();
   }
@@ -2715,6 +2799,11 @@
     pasteButton.title = "Review a pasted list of item IDs or URLs, or every item of a collection";
     pasteButton.style.cssText = listButtonStyle;
     pasteButton.addEventListener("click", openPasteList);
+    subsButton = document.createElement("button");
+    subsButton.id = "hide-subscribed-subscriptions";
+    subsButton.title = "Your subscribed items: load them from Steam and manage them";
+    subsButton.style.cssText = listButtonStyle;
+    subsButton.addEventListener("click", openSubscriptions);
     const reviewStartRow = document.createElement("div");
     reviewStartRow.style.cssText = `
             display: flex;
@@ -2921,6 +3010,7 @@
       compareButton,
       notesButton,
       hideRulesButton,
+      subsButton,
       collectionButton,
       subscribeAllButton,
       copyRow,
@@ -3048,6 +3138,10 @@
     collectionBody = document.createElement("div");
     collectionBody.className = "swh-dialog-body";
     collectionDialog.append(collectionBody);
+    subsDialog = makeDialog("subscriptions", "My Subscriptions", "Close subscriptions").dialog;
+    subsBody = document.createElement("div");
+    subsBody.className = "swh-dialog-body";
+    subsDialog.append(subsBody);
     createRailPanel();
     const style = document.createElement("style");
     style.textContent = `
@@ -3522,6 +3616,7 @@
       noteEditor,
       hideRulesDialog,
       collectionDialog,
+      subsDialog,
       style
     );
     document.body.appendChild(panel);
