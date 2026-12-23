@@ -11,7 +11,8 @@ A small panel in the bottom-left corner offers these actions:
   the unsubscribed ones. Your browser may need you to allow multiple pop-ups for the site.
 - **Copy Listed … (N)** copies the same `N` items to the clipboard instead of opening them. The drop-down next to it
   picks the format, remembered across pages:
-  - **IDs** / **URLs**: one workshop ID or item URL per line.
+  - **IDs** / **URLs**: one workshop ID or item URL per line. Tick **Titles** to add each item's title after a tab, so
+    a paste into a spreadsheet gives two columns.
   - **IDs, comma** / **IDs, semicolon**: all IDs on one line, e.g. for game server configs.
   - **steamcmd**: one `workshop_download_item <appid> <id>` line per item.
 

@@ -64,18 +64,33 @@
 	const ITEM_ID_RE = /\/sharedfiles\/filedetails\/\?id=(\d+)/;
 	const MULTI = Symbol('multiple items');
 	const COPY_FORMAT_KEY = 'copyFormat';
+	const COPY_TITLES_KEY = 'copyTitles';
 	const lines = (strings) => strings.map((s) => s + '\n').join('');
-	// `noun` names what the copy button copies. steamcmd lines need the item's
-	// app ID; items whose app is unknown are left out (copyListedItems says so).
+	// Tab-separated, so a paste into a spreadsheet splits into columns.
+	const titled = (value, item, withTitles) => (withTitles && item.title ? `${value}\t${item.title}` : value);
+	// `noun` names what the copy button copies; `titles` marks the one-per-line
+	// formats that can carry a title. steamcmd lines need the item's app ID;
+	// items whose app is unknown are left out (copyListedItems says so).
 	const COPY_FORMATS = {
-		ids: { label: 'IDs', noun: 'IDs', text: (items) => lines(items.map((item) => item.id)) },
+		ids: {
+			label: 'IDs',
+			noun: 'IDs',
+			titles: true,
+			text: (items, withTitles) => lines(items.map((item) => titled(item.id, item, withTitles))),
+		},
 		idsComma: { label: 'IDs, comma', noun: 'IDs', text: (items) => items.map((item) => item.id).join(',') },
 		idsSemicolon: {
 			label: 'IDs, semicolon',
 			noun: 'IDs',
 			text: (items) => items.map((item) => item.id).join(';'),
 		},
-		urls: { label: 'URLs', noun: 'URLs', text: (items) => lines(items.map((item) => ITEM_URL_PREFIX + item.id)) },
+		urls: {
+			label: 'URLs',
+			noun: 'URLs',
+			titles: true,
+			text: (items, withTitles) =>
+				lines(items.map((item) => titled(ITEM_URL_PREFIX + item.id, item, withTitles))),
+		},
 		steamcmd: {
 			label: 'steamcmd',
 			noun: 'Commands',
@@ -90,6 +105,7 @@
 	let hideEnabled = GM_getValue(STORAGE_KEY, false);
 	let copyFormat = GM_getValue(COPY_FORMAT_KEY, 'ids');
 	if (!Object.hasOwn(COPY_FORMATS, copyFormat)) copyFormat = 'ids';
+	let copyTitles = GM_getValue(COPY_TITLES_KEY, false);
 	let debugMode = false;
 	let applyScheduled = false;
 	let panel = null;
@@ -97,6 +113,7 @@
 	let openButton = null;
 	let copyRow = null;
 	let copyButton = null;
+	let titlesToggle = null;
 	let status = null;
 	let listedItems = [];
 
@@ -107,6 +124,16 @@
 	function itemId(anchor) {
 		const match = ITEM_ID_RE.exec(anchor.getAttribute('href') || '');
 		return match ? match[1] : null;
+	}
+
+	// React cards have a title link and an image link whose alt is the title;
+	// legacy cards put the title inside the item link.
+	function cardTitle(card) {
+		for (const link of card.querySelectorAll(ITEM_LINK_SELECTOR)) {
+			const text = link.textContent.trim() || link.querySelector('img[alt]')?.alt.trim();
+			if (text) return text.replace(/\s+/g, ' ');
+		}
+		return '';
 	}
 
 	// A card is the largest ancestor of an item link that still covers exactly
@@ -207,7 +234,13 @@
 				const link = card.querySelector(ITEM_LINK_SELECTOR);
 				const id = link && itemId(link);
 				// User workshop lists can mix apps; their cards carry their own.
-				if (id) items.push({ id, appid: card.querySelector('[data-appid]')?.dataset.appid ?? appid });
+				if (id) {
+					items.push({
+						id,
+						appid: card.querySelector('[data-appid]')?.dataset.appid ?? appid,
+						title: cardTitle(card),
+					});
+				}
 			}
 		}
 
@@ -232,7 +265,7 @@
 		const skipped = format.skips ? listedItems.filter(format.skips).length : 0;
 		const count = listedItems.length - skipped;
 		try {
-			await navigator.clipboard.writeText(format.text(listedItems));
+			await navigator.clipboard.writeText(format.text(listedItems, copyTitles));
 			// Skipped: steamcmd lines for items whose app ID the page did not show.
 			copyButton.textContent = `Copied ${count} ${format.noun}` + (skipped ? `, ${skipped} Skipped` : '');
 		} catch (error) {
@@ -259,7 +292,9 @@
 
 	function updateCopyButton() {
 		if (!copyButton) return;
-		copyButton.textContent = `Copy Listed ${COPY_FORMATS[copyFormat].noun} (${listedItems.length})`;
+		const format = COPY_FORMATS[copyFormat];
+		copyButton.textContent = `Copy Listed ${format.noun} (${listedItems.length})`;
+		titlesToggle.disabled = !format.titles;
 		copyRow.style.display = listedItems.length === 0 ? 'none' : 'flex';
 	}
 
@@ -381,8 +416,28 @@
 			updateCopyButton();
 		});
 
+		titlesToggle = document.createElement('input');
+		titlesToggle.type = 'checkbox';
+		titlesToggle.id = 'hide-subscribed-copy-titles';
+		titlesToggle.checked = copyTitles;
+		titlesToggle.addEventListener('change', () => {
+			copyTitles = titlesToggle.checked;
+			GM_setValue(COPY_TITLES_KEY, copyTitles);
+		});
+		const titlesLabel = document.createElement('label');
+		titlesLabel.title = 'Add each item’s title after a tab (IDs and URLs formats)';
+		titlesLabel.style.cssText = `
+            display: flex;
+            align-items: center;
+            color: #c6d4df;
+            font-size: 12px;
+            cursor: pointer;
+        `;
+		titlesLabel.append(titlesToggle, 'Titles');
+
 		copyRow.appendChild(copyButton);
 		copyRow.appendChild(formatSelect);
+		copyRow.appendChild(titlesLabel);
 		updateCopyButton();
 
 		panel.appendChild(button);
