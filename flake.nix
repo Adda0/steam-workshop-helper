@@ -17,7 +17,8 @@
       perSystem =
         { pkgs, ... }:
         {
-          formatter = pkgs.nixfmt;
+          # Bare nixfmt reads stdin; the treefmt wrapper formats the whole tree.
+          formatter = pkgs.nixfmt-tree;
 
           devShells.default = pkgs.mkShell {
             packages = with pkgs; [
