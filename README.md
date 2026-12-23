@@ -3,10 +3,16 @@
 A userscript that hides Steam Workshop items you are already subscribed to, so
 browsing shows only what is new to you.
 
-A small panel in the bottom-left corner toggles hiding on and off and shows how
-many of the items on the page you are subscribed to (`3/30 subscribed`). The
-setting is remembered across pages. Items you subscribe to while hiding is on
-disappear right away.
+A small panel in the bottom-left corner offers two actions:
+
+- **Hide / Show Subscribed Items** toggles hiding items you are subscribed to.
+  The setting is remembered across pages, and items you subscribe to while
+  hiding is on disappear right away. The panel shows how many items on the page
+  you are subscribed to (`3/30 subscribed`).
+- **Open Listed Items (N)** opens the `N` items currently shown on the page in
+  new tabs - or, while hiding is on, only the unsubscribed ones. Pages listing
+  20 or more items ask for confirmation first, since browsers may also need you
+  to allow multiple pop-ups for the site.
 
 ## Supported pages
 

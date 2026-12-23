@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.3.0
-// @description  Adds a toggle button to hide items you're already subscribed to on Steam Workshop browse pages, user workshop lists and collections
+// @version      2.4.0
+// @description  Adds a toggle to hide items you're already subscribed to on Steam Workshop browse pages, user workshop lists and collections, plus a button to open all listed items
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
 // @homepageURL  https://github.com/Adda0/steam-workshop-helper
@@ -57,18 +57,23 @@
     // whose description mentions another item would otherwise cover two items
     // and never be recognised as a card.
     const ITEM_LINK_SELECTOR = 'a[href*="/sharedfiles/filedetails/"]:not(.bb_link)';
+    const ITEM_URL_PREFIX = 'https://steamcommunity.com/sharedfiles/filedetails/?id=';
     const CHECK_ICON_SELECTOR = 'svg.SVGIcon_Check';
     const LEGACY_SUBSCRIBED_SELECTOR = '.user_action_history_icon.subscribed';
     const COLLECTION_SUBSCRIBED_SELECTOR = '.general_btn.subscribe.toggled';
     const ITEM_ID_RE = /\/sharedfiles\/filedetails\/\?id=(\d+)/;
     const MULTI = Symbol('multiple items');
+    // A collection can hold hundreds of items; ask before opening that many tabs.
+    const OPEN_CONFIRM_FROM = 20;
 
     let hideEnabled = GM_getValue(STORAGE_KEY, false);
     let debugMode = false;
     let applyScheduled = false;
     let panel = null;
     let button = null;
+    let openButton = null;
     let status = null;
+    let visibleItemUrls = [];
 
     function log(...args) {
         if (debugMode) console.log('[HideSubscribed]', ...args);
@@ -149,6 +154,7 @@
     function applyFilter() {
         const cards = findCards();
         let subscribedCount = 0;
+        const urls = [];
 
         for (const card of cards) {
             const subscribed = isSubscribed(card);
@@ -158,11 +164,31 @@
             const currentlyHidden = card.style.display === 'none';
             if (shouldHide && !currentlyHidden) card.style.display = 'none';
             else if (!shouldHide && currentlyHidden) card.style.display = '';
+
+            // "Listed" means shown on the page right now: with hiding on,
+            // subscribed items are already display:none and are skipped.
+            if (card.style.display !== 'none') {
+                const link = card.querySelector(ITEM_LINK_SELECTOR);
+                const id = link && itemId(link);
+                if (id) urls.push(ITEM_URL_PREFIX + id);
+            }
         }
 
+        visibleItemUrls = urls;
+        updateOpenButton();
         updateStatus(cards.length, subscribedCount);
         log(`processed ${cards.length} items, ${subscribedCount} subscribed`);
         return { cards: cards.length, subscribed: subscribedCount };
+    }
+
+    function openListedItems() {
+        if (visibleItemUrls.length === 0) return;
+        // Collections reach hundreds of items; confirm so a stray click cannot
+        // flood the browser with tabs (and so the gesture keeps window.open
+        // allowed when the user confirms).
+        if (visibleItemUrls.length >= OPEN_CONFIRM_FROM &&
+            !confirm(`Open ${visibleItemUrls.length} workshop item tabs?`)) return;
+        for (const url of visibleItemUrls) window.open(url, '_blank');
     }
 
     function scheduleApplyFilter() {
@@ -172,6 +198,12 @@
             applyScheduled = false;
             applyFilter();
         });
+    }
+
+    function updateOpenButton() {
+        if (!openButton) return;
+        openButton.textContent = `Open Listed Items (${visibleItemUrls.length})`;
+        openButton.style.display = visibleItemUrls.length === 0 ? 'none' : '';
     }
 
     // /filedetails/ serves both collections and single items. Hide the panel on
@@ -245,7 +277,24 @@
             text-align: center;
         `;
 
+        openButton = document.createElement('button');
+        openButton.id = 'hide-subscribed-open-all';
+        openButton.style.cssText = `
+            color: #ffffff;
+            border: none;
+            padding: 6px 14px;
+            border-radius: 2px;
+            cursor: pointer;
+            font-size: 13px;
+            font-weight: bold;
+            white-space: nowrap;
+            background: #2a475e;
+        `;
+        openButton.addEventListener('click', openListedItems);
+        updateOpenButton();
+
         panel.appendChild(button);
+        panel.appendChild(openButton);
         panel.appendChild(status);
         document.body.appendChild(panel);
     }
