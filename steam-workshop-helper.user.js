@@ -476,6 +476,92 @@
   var IS_DETAILS_PAGE = /\/filedetails\/?$/.test(location.pathname);
   var ITEM_SUBSCRIBE_SELECTOR = "#SubscribeItemBtn";
 
+  // src/sorts.js
+  var RATIO_MIN_SUBSCRIBERS = 100;
+  var SORTS = {
+    page: { label: "Page Order" },
+    updated: { label: "Recently Updated", key: (d) => d ? d.time_updated : null },
+    updatedAsc: { label: "Least Recently Updated", key: (d) => d ? d.time_updated : null, asc: true },
+    subscriptions: { label: "Most Subscribed", key: (d) => d ? d.subscriptions : null },
+    subscriptionsAsc: { label: "Least Subscribed", key: (d) => d ? d.subscriptions : null, asc: true },
+    kept: {
+      label: "Share Kept",
+      key: (d) => d && d.lifetime_subscriptions > 0 && d.subscriptions >= RATIO_MIN_SUBSCRIBERS ? d.subscriptions / d.lifetime_subscriptions : null
+    },
+    favPerSub: {
+      label: "Favourites per Subscriber",
+      key: (d) => d && d.subscriptions >= RATIO_MIN_SUBSCRIBERS ? d.favorited / d.subscriptions : null
+    },
+    // Surfaces new mods that "most subscribed" buries.
+    subsPerDay: {
+      label: "Subscribers per Day",
+      key: (d) => d && d.time_created ? d.subscriptions / Math.max(1, (Date.now() / 1e3 - d.time_created) / 86400) : null
+    },
+    size: { label: "Largest Files", key: (d) => d ? Number(d.file_size) : null },
+    sizeAsc: { label: "Smallest Files", key: (d) => d ? Number(d.file_size) : null, asc: true },
+    title: { label: "Title A–Z", text: true }
+  };
+  function sortComparator(sortOrder) {
+    const { text, key, asc } = SORTS[sortOrder];
+    if (text) return (a, b) => (a.title || "").localeCompare(b.title || "");
+    if (!key) return () => 0;
+    return (a, b) => {
+      const av = key(itemDetails.get(a.id));
+      const bv = key(itemDetails.get(b.id));
+      if (av === null || bv === null) return av === bv ? 0 : av === null ? 1 : -1;
+      return asc ? av - bv : bv - av;
+    };
+  }
+
+  // src/settings.js
+  var FILTER_MODES = {
+    hide: { label: "Hide", button: "Hide Subscribed Items" },
+    dim: { label: "Dim", button: "Dim Subscribed Items" },
+    only: { label: "Only subscribed", button: "Show Only Subscribed" }
+  };
+  var AGE_FILTERS = {
+    any: { label: "Any Update Date", days: 0 },
+    days30: { label: "Updated ≤30 Days", days: 30 },
+    months6: { label: "Updated ≤6 Months", days: 183 },
+    year: { label: "Updated ≤1 Year", days: 365 }
+  };
+  var VERSION_MODES = {
+    hide: { label: "Hide Others" },
+    dim: { label: "Dim Others" },
+    badge: { label: "Badge Others" }
+  };
+  var SEEN_MODES = { off: { label: "Ignore Seen" }, fade: { label: "Fade Seen" }, new: { label: "Only New" } };
+  var SETTINGS = {
+    // The key predates the dim and only modes.
+    filterEnabled: { key: "hideSubscribedItems", fallback: false },
+    filterMode: { key: "filterMode", fallback: "hide", options: Object.keys(FILTER_MODES) },
+    panelMode: { key: "panelMode", fallback: "wide", options: ["wide", "collapsed", "rail"] },
+    copyFormat: { key: "copyFormat", fallback: "ids", options: Object.keys(COPY_FORMATS) },
+    copyTitles: { key: "copyTitles", fallback: false },
+    collectCount: { key: "collectPageCount", fallback: 5 },
+    sortOrder: { key: "sortOrder", fallback: "page", options: Object.keys(SORTS) },
+    ageFilter: { key: "ageFilter", fallback: "any", options: Object.keys(AGE_FILTERS) },
+    versionMode: { key: "versionMode", fallback: "hide", options: Object.keys(VERSION_MODES) },
+    cardInfo: { key: "cardInfo", fallback: false },
+    seenMode: { key: "seenMode", fallback: "off", options: Object.keys(SEEN_MODES) },
+    endlessReview: { key: "reviewEndless", fallback: false }
+  };
+  function readSettings() {
+    const values = {};
+    for (const [name, { key, fallback, options }] of Object.entries(SETTINGS)) {
+      const value = GM_getValue(key, fallback);
+      values[name] = !options || options.includes(value) ? value : fallback;
+    }
+    if (GM_getValue(SETTINGS.panelMode.key, null) === null && GM_getValue("panelCollapsed", false))
+      values.panelMode = "collapsed";
+    return values;
+  }
+  var settings = readSettings();
+  function saveSetting(name, value) {
+    settings[name] = value;
+    GM_setValue(SETTINGS[name].key, value);
+  }
+
   // src/steam-requests.js
   var COLLECTION_API_URL = "https://api.steampowered.com/ISteamRemoteStorage/GetCollectionDetails/v1/";
   async function fetchCollectionIds(id, depth = 0) {
@@ -576,63 +662,12 @@ ${text}`;
   }
 
   // src/main.js
-  var STORAGE_KEY = "hideSubscribedItems";
-  var FILTER_MODE_KEY = "filterMode";
-  var FILTER_MODES = {
-    hide: { label: "Hide", button: "Hide Subscribed Items" },
-    dim: { label: "Dim", button: "Dim Subscribed Items" },
-    only: { label: "Only subscribed", button: "Show Only Subscribed" }
-  };
   var DIM_OPACITY = "0.3";
-  var COLLAPSED_KEY = "panelCollapsed";
-  var COLLECT_COUNT_KEY = "collectPageCount";
   var EMPTY_PAGE_GRACE_MS = 4e3;
   var PAGE_LOAD_TIMEOUT_MS = 3e4;
-  var COPY_FORMAT_KEY = "copyFormat";
-  var COPY_TITLES_KEY = "copyTitles";
-  var SORT_KEY = "sortOrder";
-  var AGE_FILTER_KEY = "ageFilter";
-  var RATIO_MIN_SUBSCRIBERS = 100;
-  var SORTS = {
-    page: { label: "Page Order" },
-    updated: { label: "Recently Updated", key: (d) => d ? d.time_updated : null },
-    updatedAsc: { label: "Least Recently Updated", key: (d) => d ? d.time_updated : null, asc: true },
-    subscriptions: { label: "Most Subscribed", key: (d) => d ? d.subscriptions : null },
-    subscriptionsAsc: { label: "Least Subscribed", key: (d) => d ? d.subscriptions : null, asc: true },
-    // Ratios of items with almost no subscribers are noise, so they sort last.
-    kept: {
-      label: "Share Kept",
-      key: (d) => d && d.lifetime_subscriptions > 0 && d.subscriptions >= RATIO_MIN_SUBSCRIBERS ? d.subscriptions / d.lifetime_subscriptions : null
-    },
-    favPerSub: {
-      label: "Favourites per Subscriber",
-      key: (d) => d && d.subscriptions >= RATIO_MIN_SUBSCRIBERS ? d.favorited / d.subscriptions : null
-    },
-    // Surfaces new mods that "most subscribed" buries.
-    subsPerDay: {
-      label: "Subscribers per Day",
-      key: (d) => d && d.time_created ? d.subscriptions / Math.max(1, (Date.now() / 1e3 - d.time_created) / 86400) : null
-    },
-    size: { label: "Largest Files", key: (d) => d ? Number(d.file_size) : null },
-    sizeAsc: { label: "Smallest Files", key: (d) => d ? Number(d.file_size) : null, asc: true },
-    title: { label: "Title A–Z", text: true }
-  };
-  var AGE_FILTERS = {
-    any: { label: "Any Update Date", days: 0 },
-    days30: { label: "Updated ≤30 Days", days: 30 },
-    months6: { label: "Updated ≤6 Months", days: 183 },
-    year: { label: "Updated ≤1 Year", days: 365 }
-  };
   var VERSION_TAG_RE = /^(?:(?:build|version|v)\s*\d+(?:\.\d+)*|\d+(?:\.\d+)+)$/i;
   var VERSIONS_KEY = "gameVersions";
-  var VERSION_MODE_KEY = "versionMode";
-  var VERSION_MODES = {
-    hide: { label: "Hide Others" },
-    dim: { label: "Dim Others" },
-    badge: { label: "Badge Others" }
-  };
   var FIND_VERSIONS = "find";
-  var CARD_INFO_KEY = "cardInfo";
   var COMPACT_NUMBER = new Intl.NumberFormat("en", { notation: "compact" });
   var FULL_NUMBER = new Intl.NumberFormat("en");
   var RELATIVE_TIME = new Intl.RelativeTimeFormat("en");
@@ -642,15 +677,6 @@ ${text}`;
     ["week", 7],
     ["day", 1]
   ];
-  var filterEnabled = GM_getValue(STORAGE_KEY, false);
-  var filterMode = GM_getValue(FILTER_MODE_KEY, "hide");
-  if (!Object.hasOwn(FILTER_MODES, filterMode)) filterMode = "hide";
-  var PANEL_MODE_KEY = "panelMode";
-  var panelMode = GM_getValue(PANEL_MODE_KEY, GM_getValue(COLLAPSED_KEY, false) ? "collapsed" : "wide");
-  if (!["wide", "collapsed", "rail"].includes(panelMode)) panelMode = "wide";
-  var copyFormat = GM_getValue(COPY_FORMAT_KEY, "ids");
-  if (!Object.hasOwn(COPY_FORMATS, copyFormat)) copyFormat = "ids";
-  var copyTitles = GM_getValue(COPY_TITLES_KEY, false);
   var applyScheduled = false;
   var panel = null;
   var button = null;
@@ -667,7 +693,6 @@ ${text}`;
   var status = null;
   var collectButton = null;
   var forgetButton = null;
-  var collectCount = GM_getValue(COLLECT_COUNT_KEY, 5);
   var REVIEW_KEY = "reviewQueue";
   var REVIEW_TAB = "steam-workshop-helper-review";
   var PREVIEW_IMAGE_QUERY = "?imw=640&imh=360&ima=fit&impolicy=Letterbox&letterbox=false";
@@ -721,10 +746,6 @@ ${text}`;
   var hideRulesButton = null;
   var hideRulesDialog = null;
   var hideRulesList = null;
-  var SEEN_MODE_KEY = "seenMode";
-  var SEEN_MODES = { off: { label: "Ignore Seen" }, fade: { label: "Fade Seen" }, new: { label: "Only New" } };
-  var seenMode = GM_getValue(SEEN_MODE_KEY, "off");
-  if (!Object.hasOwn(SEEN_MODES, seenMode)) seenMode = "off";
   var SEEN_KEY = "seenItems";
   var SEEN_CAP = 5e3;
   var seenIds = new Set(GM_getValue(SEEN_KEY, []));
@@ -746,8 +767,6 @@ ${text}`;
   var pasteText = null;
   var pasteCollection = null;
   var pasteStatus = null;
-  var ENDLESS_KEY = "reviewEndless";
-  var endlessReview = GM_getValue(ENDLESS_KEY, false);
   var endlessCheckbox = null;
   var subsButton = null;
   var subsDialog = null;
@@ -769,19 +788,12 @@ ${text}`;
   var collectRun = 0;
   var collectNotice = "";
   var listedItems = [];
-  var sortOrder = GM_getValue(SORT_KEY, "page");
-  if (!Object.hasOwn(SORTS, sortOrder)) sortOrder = "page";
-  var ageFilter = GM_getValue(AGE_FILTER_KEY, "any");
-  if (!Object.hasOwn(AGE_FILTERS, ageFilter)) ageFilter = "any";
-  var versionMode = GM_getValue(VERSION_MODE_KEY, "hide");
-  if (!Object.hasOwn(VERSION_MODES, versionMode)) versionMode = "hide";
   var listingApp = null;
   var version = "";
   var knownVersions = [];
   var versionSelect = null;
   var versionModeSelect = null;
   var railVersionSelect = null;
-  var cardInfo = GM_getValue(CARD_INFO_KEY, false);
   var cardInfoToggle = null;
   var sortSelect = null;
   var ageSelect = null;
@@ -810,13 +822,13 @@ ${text}`;
   var collectCountInput = null;
   var railButtons = {};
   function keeps(subscribed) {
-    return !filterEnabled || filterMode === "only" === subscribed;
+    return !settings.filterEnabled || settings.filterMode === "only" === subscribed;
   }
   function needsDetails() {
-    return AGE_FILTERS[ageFilter].days > 0 || Boolean(SORTS[sortOrder].key) || version !== "" || cardInfo || hideRules.some((rule) => rule.type !== "keyword");
+    return AGE_FILTERS[settings.ageFilter].days > 0 || Boolean(SORTS[settings.sortOrder].key) || version !== "" || settings.cardInfo || hideRules.some((rule) => rule.type !== "keyword");
   }
   function ageKeep(item) {
-    const days = AGE_FILTERS[ageFilter].days;
+    const days = AGE_FILTERS[settings.ageFilter].days;
     if (!days) return true;
     const d = itemDetails.get(item.id);
     return Boolean(d) && d.time_updated * 1e3 >= Date.now() - days * 864e5;
@@ -846,12 +858,11 @@ ${text}`;
   function watchSeen(card, item) {
     if (!item.id) return;
     card.seenItemId = item.id;
-    if (seenMode === "off" || seenIds.has(item.id)) return;
+    if (settings.seenMode === "off" || seenIds.has(item.id)) return;
     seenObserver?.observe(card);
   }
   function changeSeenMode(value) {
-    seenMode = value;
-    GM_setValue(SEEN_MODE_KEY, seenMode);
+    saveSetting("seenMode", value);
     applyFilter();
   }
   function clearSeen() {
@@ -1043,10 +1054,10 @@ ${text}`;
   }
   function itemView(item) {
     if (isRejected(item) || !ageKeep(item) || matchesHideRule(item)) return "hide";
-    if (seenMode === "new" && seenIds.has(item.id)) return "hide";
+    if (settings.seenMode === "new" && seenIds.has(item.id)) return "hide";
     const views = [];
-    if (!keeps(item.subscribed)) views.push(filterMode === "dim" ? "dim" : "hide");
-    if (versionMode !== "badge" && !matchesVersion(item)) views.push(versionMode);
+    if (!keeps(item.subscribed)) views.push(settings.filterMode === "dim" ? "dim" : "hide");
+    if (settings.versionMode !== "badge" && !matchesVersion(item)) views.push(settings.versionMode);
     return views.includes("hide") ? "hide" : views[0] ?? "show";
   }
   function ago(seconds) {
@@ -1082,7 +1093,7 @@ ${text}`;
   function noteLines(item) {
     const d = itemDetails.get(item.id);
     const lines2 = [];
-    if (versionMode === "badge" && d !== void 0 && !matchesVersion(item)) {
+    if (settings.versionMode === "badge" && d !== void 0 && !matchesVersion(item)) {
       const versions = d ? itemVersions(d) : [];
       lines2.push({
         className: "swh-note-badge",
@@ -1090,7 +1101,7 @@ ${text}`;
         title: versions.length > 0 ? `Tagged for ${versions.join(", ")}` : "No game version tags"
       });
     }
-    if (cardInfo && d) lines2.push(infoLine(d));
+    if (settings.cardInfo && d) lines2.push(infoLine(d));
     const conflict = d && conflictHint(d.description);
     if (conflict) lines2.push({ className: "swh-note-badge", text: "Conflict Hint", title: conflict });
     const collections = trackedTitles(item.id);
@@ -1307,15 +1318,6 @@ ${text}`;
     renderNotes();
     notesDialog.showModal();
   }
-  function compareItems(a, b) {
-    const sort = SORTS[sortOrder];
-    if (sort.text) return (a.title || "").localeCompare(b.title || "");
-    if (!sort.key) return 0;
-    const av = sort.key(itemDetails.get(a.id));
-    const bv = sort.key(itemDetails.get(b.id));
-    if (av === null || bv === null) return av === bv ? 0 : av === null ? 1 : -1;
-    return sort.asc ? av - bv : bv - av;
-  }
   async function loadViewDetails() {
     detailsBusy = true;
     try {
@@ -1353,13 +1355,11 @@ ${text}`;
     viewDetailsChanged();
   }
   function changeVersionMode(value) {
-    versionMode = value;
-    GM_setValue(VERSION_MODE_KEY, versionMode);
+    saveSetting("versionMode", value);
     viewDetailsChanged();
   }
   function changeCardInfo(enabled) {
-    cardInfo = enabled;
-    GM_setValue(CARD_INFO_KEY, cardInfo);
+    saveSetting("cardInfo", enabled);
     viewDetailsChanged();
   }
   function updateVersionSelects() {
@@ -1405,7 +1405,7 @@ ${text}`;
       }
       const view = itemView(item);
       const display = view === "hide" ? "none" : "";
-      const faded = seenMode === "fade" && seenIds.has(item.id);
+      const faded = settings.seenMode === "fade" && seenIds.has(item.id);
       const opacity = view === "dim" || faded ? DIM_OPACITY : "";
       if (card.style.display !== display) card.style.display = display;
       if (card.style.opacity !== opacity) card.style.opacity = opacity;
@@ -1421,8 +1421,8 @@ ${text}`;
       (v, index, all) => v !== all[index - 1]
     );
     updateVersionSelects();
-    if (sortOrder !== "page") {
-      items.sort(compareItems);
+    if (settings.sortOrder !== "page") {
+      items.sort(sortComparator(settings.sortOrder));
       sortCards(items, cardsById);
     }
     const subscribedCount = items.filter((item) => item.subscribed).length;
@@ -1503,11 +1503,10 @@ ${text}`;
   function changeCollectCount(value) {
     const count = Math.round(Number(value));
     if (count >= 1 && count <= 50) {
-      collectCount = count;
-      GM_setValue(COLLECT_COUNT_KEY, collectCount);
+      saveSetting("collectCount", count);
     }
-    if (collectCountInput) collectCountInput.value = collectCount;
-    if (railCollectInput) railCollectInput.value = collectCount;
+    if (collectCountInput) collectCountInput.value = settings.collectCount;
+    if (railCollectInput) railCollectInput.value = settings.collectCount;
     updateCollectButtons();
   }
   async function collectPages() {
@@ -1522,9 +1521,9 @@ ${text}`;
     const currentPage = Number(new URLSearchParams(location.search).get("p")) || 1;
     let page = Math.max(currentPage, lastCollectedPage);
     let outcome = "";
-    for (let done = 0; done < collectCount; done++) {
+    for (let done = 0; done < settings.collectCount; done++) {
       page++;
-      collectButton.textContent = `Stop (${done + 1}/${collectCount})`;
+      collectButton.textContent = `Stop (${done + 1}/${settings.collectCount})`;
       updateRailButtons();
       const items = await loadPageItems(page, appid);
       if (run !== collectRun) return;
@@ -1628,7 +1627,7 @@ ${text}`;
       saveReview({ items, position });
       return;
     }
-    if (endlessReview && !singlePreview) {
+    if (settings.endlessReview && !singlePreview) {
       saveReview({ items, position });
       void extendReviewEndless(items);
       return;
@@ -2023,8 +2022,7 @@ ${text}`;
       openPreview();
     });
     const keepGoing = makeDialogButton("review-summary-endless", "Keep Going: Load Next Pages", () => {
-      endlessReview = true;
-      GM_setValue(ENDLESS_KEY, true);
+      saveSetting("endlessReview", true);
       if (endlessCheckbox) endlessCheckbox.checked = true;
       reviewSummaryDialog.close();
       saveReview({ items: lastFinishedReview, position: lastFinishedReview.length });
@@ -2464,10 +2462,9 @@ ${text}`;
     const endlessLabel = document.createElement("label");
     endlessCheckbox = document.createElement("input");
     endlessCheckbox.type = "checkbox";
-    endlessCheckbox.checked = endlessReview;
+    endlessCheckbox.checked = settings.endlessReview;
     endlessCheckbox.addEventListener("change", () => {
-      endlessReview = endlessCheckbox.checked;
-      GM_setValue(ENDLESS_KEY, endlessReview);
+      saveSetting("endlessReview", endlessCheckbox.checked);
     });
     endlessLabel.append(endlessCheckbox, " Endless: load the next pages when the queue runs out");
     reviewChoice.append(reviewChoiceText, actions, endlessLabel);
@@ -2534,7 +2531,7 @@ ${text}`;
   }
   async function copyListedItems() {
     if (listedItems.length === 0) return;
-    const format = COPY_FORMATS[copyFormat];
+    const format = COPY_FORMATS[settings.copyFormat];
     const skipped = format.skips ? listedItems.filter(format.skips).length : 0;
     const count = listedItems.length - skipped;
     try {
@@ -2547,7 +2544,7 @@ ${text}`;
           updateRailButtons();
         });
       }
-      await navigator.clipboard.writeText(format.text(listedItems, copyTitles));
+      await navigator.clipboard.writeText(format.text(listedItems, settings.copyTitles));
       copyButton.textContent = `Copied ${count} ${format.noun}` + (skipped ? `, ${skipped} Skipped` : "");
       updateRailButtons();
     } catch (error) {
@@ -2634,33 +2631,30 @@ ${text}`;
       configPopover.append(
         configRow(
           "Subscribed items",
-          configSelect(FILTER_MODES, filterMode, (value) => {
-            filterMode = value;
-            GM_setValue(FILTER_MODE_KEY, filterMode);
+          configSelect(FILTER_MODES, settings.filterMode, (value) => {
+            saveSetting("filterMode", value);
             updateButton();
             applyFilter();
           })
         ),
-        configRow("Seen items", configSelect(SEEN_MODES, seenMode, changeSeenMode))
+        configRow("Seen items", configSelect(SEEN_MODES, settings.seenMode, changeSeenMode))
       );
     } else if (kind === "copy") {
       title.textContent = "Copy options";
       const titles = document.createElement("input");
       titles.type = "checkbox";
-      titles.checked = copyTitles;
-      titles.disabled = !COPY_FORMATS[copyFormat].titles;
+      titles.checked = settings.copyTitles;
+      titles.disabled = !COPY_FORMATS[settings.copyFormat].titles;
       titles.addEventListener("change", () => {
-        copyTitles = titles.checked;
-        GM_setValue(COPY_TITLES_KEY, copyTitles);
+        saveSetting("copyTitles", titles.checked);
         updateRailButtons();
       });
       configPopover.append(
         configRow(
           "Format",
-          configSelect(COPY_FORMATS, copyFormat, (value) => {
-            copyFormat = value;
-            GM_setValue(COPY_FORMAT_KEY, copyFormat);
-            titles.disabled = !COPY_FORMATS[copyFormat].titles;
+          configSelect(COPY_FORMATS, settings.copyFormat, (value) => {
+            saveSetting("copyFormat", value);
+            titles.disabled = !COPY_FORMATS[settings.copyFormat].titles;
             updateCopyButton();
           })
         ),
@@ -2672,7 +2666,7 @@ ${text}`;
       updateVersionSelects();
       const railCardInfo = document.createElement("input");
       railCardInfo.type = "checkbox";
-      railCardInfo.checked = cardInfo;
+      railCardInfo.checked = settings.cardInfo;
       railCardInfo.addEventListener("change", () => changeCardInfo(railCardInfo.checked));
       railDetailsStatus = document.createElement("div");
       railDetailsStatus.className = "swh-config-status";
@@ -2680,22 +2674,20 @@ ${text}`;
       configPopover.append(
         configRow(
           "Sort order",
-          configSelect(SORTS, sortOrder, (value) => {
-            sortOrder = value;
-            GM_setValue(SORT_KEY, sortOrder);
+          configSelect(SORTS, settings.sortOrder, (value) => {
+            saveSetting("sortOrder", value);
             viewDetailsChanged();
           })
         ),
         configRow(
           "Updated",
-          configSelect(AGE_FILTERS, ageFilter, (value) => {
-            ageFilter = value;
-            GM_setValue(AGE_FILTER_KEY, ageFilter);
+          configSelect(AGE_FILTERS, settings.ageFilter, (value) => {
+            saveSetting("ageFilter", value);
             viewDetailsChanged();
           })
         ),
         configRow("Game version", railVersionSelect),
-        configRow("Other versions", configSelect(VERSION_MODES, versionMode, changeVersionMode)),
+        configRow("Other versions", configSelect(VERSION_MODES, settings.versionMode, changeVersionMode)),
         configRow("Info on cards", railCardInfo),
         railDetailsStatus
       );
@@ -2705,7 +2697,7 @@ ${text}`;
       railCollectInput.type = "number";
       railCollectInput.min = "1";
       railCollectInput.max = "50";
-      railCollectInput.value = collectCount;
+      railCollectInput.value = settings.collectCount;
       railCollectInput.addEventListener("change", () => changeCollectCount(railCollectInput.value));
       railCollectButton = document.createElement("button");
       railCollectButton.type = "button";
@@ -2733,21 +2725,20 @@ ${text}`;
     updateRailButtons();
   }
   function setPanelMode(mode) {
-    panelMode = mode;
-    GM_setValue(PANEL_MODE_KEY, panelMode);
+    saveSetting("panelMode", mode);
     closeConfig();
     updatePanelLayout();
   }
   function updatePanelLayout() {
-    panel.dataset.panelMode = panelMode;
-    panel.style.padding = panelMode === "rail" ? "6px" : "10px 14px";
-    status.style.display = panelMode === "rail" ? "none" : "";
-    rail.style.display = panelMode === "rail" && (hasList || itemSubscribeButton.style.display !== "none") ? "grid" : "none";
-    collapseButton.replaceChildren(icon(panelMode === "collapsed" ? "expand" : "collapse"));
-    setControlLabel(collapseButton, panelMode === "collapsed" ? "Use wide panel" : "Collapse panel");
-    layoutButton.replaceChildren(icon(panelMode === "rail" ? "wide" : "rail"));
-    setControlLabel(layoutButton, panelMode === "rail" ? "Use wide panel" : "Use icon side panel");
-    itemSubscribeButton.classList.toggle("swh-rail-button", panelMode === "rail");
+    panel.dataset.panelMode = settings.panelMode;
+    panel.style.padding = settings.panelMode === "rail" ? "6px" : "10px 14px";
+    status.style.display = settings.panelMode === "rail" ? "none" : "";
+    rail.style.display = settings.panelMode === "rail" && (hasList || itemSubscribeButton.style.display !== "none") ? "grid" : "none";
+    collapseButton.replaceChildren(icon(settings.panelMode === "collapsed" ? "expand" : "collapse"));
+    setControlLabel(collapseButton, settings.panelMode === "collapsed" ? "Use wide panel" : "Collapse panel");
+    layoutButton.replaceChildren(icon(settings.panelMode === "rail" ? "wide" : "rail"));
+    setControlLabel(layoutButton, settings.panelMode === "rail" ? "Use wide panel" : "Use icon side panel");
+    itemSubscribeButton.classList.toggle("swh-rail-button", settings.panelMode === "rail");
     updateContent();
     updateItemSubscribeButton();
     updateReviewRow();
@@ -2755,18 +2746,18 @@ ${text}`;
   }
   function updateRailButtons() {
     if (!rail || !openButton || !copyButton) return;
-    sortSelect.value = sortOrder;
-    ageSelect.value = ageFilter;
-    versionModeSelect.value = versionMode;
-    cardInfoToggle.checked = cardInfo;
-    rail.style.display = panelMode === "rail" && (hasList || itemSubscribeButton.style.display !== "none") ? "grid" : "none";
+    sortSelect.value = settings.sortOrder;
+    ageSelect.value = settings.ageFilter;
+    versionModeSelect.value = settings.versionMode;
+    cardInfoToggle.checked = settings.cardInfo;
+    rail.style.display = settings.panelMode === "rail" && (hasList || itemSubscribeButton.style.display !== "none") ? "grid" : "none";
     for (const control of Object.values(railButtons)) {
       const shown = hasList && (IS_PAGED_LIST || control !== railButtons.collectConfig);
       control.style.display = shown ? "" : "none";
     }
     setControlLabel(railButtons.filter, `${button.textContent} (${status.textContent})`);
     railButtons.filter.style.background = button.style.background;
-    setControlLabel(railButtons.filterConfig, `Filter options: ${FILTER_MODES[filterMode].label}`);
+    setControlLabel(railButtons.filterConfig, `Filter options: ${FILTER_MODES[settings.filterMode].label}`);
     setControlLabel(railButtons.open, openButton.textContent);
     setControlDisabled(railButtons.open, listedItems.length === 0);
     setControlLabel(railButtons.review, reviewButton.textContent);
@@ -2789,10 +2780,10 @@ ${text}`;
     setControlDisabled(railButtons.copy, copyButton.disabled || listedItems.length === 0);
     setControlLabel(
       railButtons.copyConfig,
-      `Copy options: ${COPY_FORMATS[copyFormat].label}${copyTitles ? ", with titles" : ""}`
+      `Copy options: ${COPY_FORMATS[settings.copyFormat].label}${settings.copyTitles ? ", with titles" : ""}`
     );
-    const viewLabels = [SORTS[sortOrder].label, AGE_FILTERS[ageFilter].label];
-    if (version) viewLabels.push(`For ${version} (${VERSION_MODES[versionMode].label})`);
+    const viewLabels = [SORTS[settings.sortOrder].label, AGE_FILTERS[settings.ageFilter].label];
+    if (version) viewLabels.push(`For ${version} (${VERSION_MODES[settings.versionMode].label})`);
     if (detailsStatus.textContent) viewLabels.push(detailsStatus.textContent);
     setControlLabel(railButtons.viewConfig, `Sort and filter by details: ${viewLabels.join(", ")}`);
     setControlLabel(railButtons.collectConfig, `Page collection: ${collectButton.textContent}`);
@@ -2880,10 +2871,10 @@ ${text}`;
     const rejected = notInterested.has(item.id);
     const subscribed = Boolean(document.querySelector(ITEM_SUBSCRIBE_SELECTOR)?.classList.contains("toggled"));
     const progress = `${index + 1}/${review.items.length}`;
-    const state = [panelMode, progress, next?.id, rejected, subscribed].join(":");
+    const state = [settings.panelMode, progress, next?.id, rejected, subscribed].join(":");
     if (reviewRow.dataset.state !== state) {
       reviewRow.dataset.state = state;
-      const isRail = panelMode === "rail";
+      const isRail = settings.panelMode === "rail";
       for (const control of reviewRow.children) {
         control.classList.toggle("swh-rail-button", isRail);
         control.classList.toggle("swh-review-button", !isRail);
@@ -2928,10 +2919,10 @@ ${text}`;
   }
   function updateCopyButton() {
     if (!copyButton) return;
-    const format = COPY_FORMATS[copyFormat];
+    const format = COPY_FORMATS[settings.copyFormat];
     setText(copyButton, `Copy Listed ${format.noun} (${listedItems.length})`);
-    formatSelect.value = copyFormat;
-    titlesToggle.checked = copyTitles;
+    formatSelect.value = settings.copyFormat;
+    titlesToggle.checked = settings.copyTitles;
     setControlDisabled(titlesToggle, !format.titles);
     copyRow.style.display = listedItems.length === 0 ? "none" : "flex";
     updateRailButtons();
@@ -2943,7 +2934,7 @@ ${text}`;
     hasList = !(IS_DETAILS_PAGE && cardCount === 0);
     const display = hasList || hasItemButton || inReview ? "flex" : "none";
     if (panel.style.display !== display) panel.style.display = display;
-    const headerDisplay = hasList || panelMode === "rail" ? "flex" : "none";
+    const headerDisplay = hasList || settings.panelMode === "rail" ? "flex" : "none";
     if (header.style.display !== headerDisplay) header.style.display = headerDisplay;
     updateContent();
     let text = itemCount === 0 ? "no items found" : `${subscribedCount}/${itemCount} subscribed`;
@@ -2958,7 +2949,7 @@ ${text}`;
     updateRailButtons();
   }
   function updateContent() {
-    const display = panelMode !== "wide" || !hasList ? "none" : "flex";
+    const display = settings.panelMode !== "wide" || !hasList ? "none" : "flex";
     if (content.style.display !== display) content.style.display = display;
   }
   function updateItemSubscribeButton() {
@@ -2968,10 +2959,11 @@ ${text}`;
     if (!steamButton) return false;
     const subscribed = steamButton.classList.contains("toggled");
     const text = subscribed ? "Click to unsubscribe" : "Click to subscribe";
-    const state = `${panelMode}:${subscribed}`;
+    const state = `${settings.panelMode}:${subscribed}`;
     if (itemSubscribeButton.dataset.state !== state) {
       itemSubscribeButton.dataset.state = state;
-      if (panelMode === "rail") itemSubscribeButton.replaceChildren(icon(subscribed ? "subscribed" : "subscribe"));
+      if (settings.panelMode === "rail")
+        itemSubscribeButton.replaceChildren(icon(subscribed ? "subscribed" : "subscribe"));
       else itemSubscribeButton.textContent = subscribed ? "✓ Subscribed" : "Subscribe";
       itemSubscribeButton.style.background = subscribed ? "#5c7e10" : "#67c1f5";
       setControlLabel(itemSubscribeButton, text);
@@ -2981,7 +2973,10 @@ ${text}`;
   function updateCollectButtons() {
     if (!collectButton) return;
     if (!collecting) {
-      setText(collectButton, collectNotice || `Add Next ${collectCount} ${collectCount === 1 ? "Page" : "Pages"}`);
+      setText(
+        collectButton,
+        collectNotice || `Add Next ${settings.collectCount} ${settings.collectCount === 1 ? "Page" : "Pages"}`
+      );
       forgetButton.style.display = collectedPages > 0 ? "" : "none";
     }
     if (railCollectButton) setText(railCollectButton, collectButton.textContent);
@@ -2989,10 +2984,10 @@ ${text}`;
     updateRailButtons();
   }
   function updateButton() {
-    setText(button, filterEnabled ? "Show All Items" : FILTER_MODES[filterMode].button);
-    button.style.background = filterEnabled ? "#5c7e10" : "#67c1f5";
-    if (modeSelect) modeSelect.value = filterMode;
-    if (seenSelect) seenSelect.value = seenMode;
+    setText(button, settings.filterEnabled ? "Show All Items" : FILTER_MODES[settings.filterMode].button);
+    button.style.background = settings.filterEnabled ? "#5c7e10" : "#67c1f5";
+    if (modeSelect) modeSelect.value = settings.filterMode;
+    if (seenSelect) seenSelect.value = settings.seenMode;
     if (seenClearButton) {
       setText(seenClearButton, `Clear Seen (${seenIds.size})`);
       setControlDisabled(seenClearButton, seenIds.size === 0);
@@ -3033,8 +3028,7 @@ ${text}`;
         `;
     updateButton();
     button.addEventListener("click", () => {
-      filterEnabled = !filterEnabled;
-      GM_setValue(STORAGE_KEY, filterEnabled);
+      saveSetting("filterEnabled", !settings.filterEnabled);
       updateButton();
       applyFilter();
     });
@@ -3051,11 +3045,10 @@ ${text}`;
     modeSelect.title = "What the filter does with subscribed items";
     modeSelect.style.cssText = selectStyle;
     for (const [value, { label }] of Object.entries(FILTER_MODES)) {
-      modeSelect.add(new Option(label, value, false, value === filterMode));
+      modeSelect.add(new Option(label, value, false, value === settings.filterMode));
     }
     modeSelect.addEventListener("change", () => {
-      filterMode = modeSelect.value;
-      GM_setValue(FILTER_MODE_KEY, filterMode);
+      saveSetting("filterMode", modeSelect.value);
       updateButton();
       applyFilter();
     });
@@ -3076,12 +3069,15 @@ ${text}`;
     collapseButton.id = "hide-subscribed-collapse";
     collapseButton.type = "button";
     collapseButton.className = "swh-header-button";
-    collapseButton.addEventListener("click", () => setPanelMode(panelMode === "collapsed" ? "wide" : "collapsed"));
+    collapseButton.addEventListener(
+      "click",
+      () => setPanelMode(settings.panelMode === "collapsed" ? "wide" : "collapsed")
+    );
     layoutButton = document.createElement("button");
     layoutButton.id = "hide-subscribed-layout";
     layoutButton.type = "button";
     layoutButton.className = "swh-header-button";
-    layoutButton.addEventListener("click", () => setPanelMode(panelMode === "rail" ? "wide" : "rail"));
+    layoutButton.addEventListener("click", () => setPanelMode(settings.panelMode === "rail" ? "wide" : "rail"));
     header = document.createElement("div");
     header.id = "hide-subscribed-header";
     header.style.cssText = `
@@ -3178,20 +3174,18 @@ ${text}`;
     formatSelect.title = "What to copy for each listed item";
     formatSelect.style.cssText = selectStyle;
     for (const [value, { label }] of Object.entries(COPY_FORMATS)) {
-      formatSelect.add(new Option(label, value, false, value === copyFormat));
+      formatSelect.add(new Option(label, value, false, value === settings.copyFormat));
     }
     formatSelect.addEventListener("change", () => {
-      copyFormat = formatSelect.value;
-      GM_setValue(COPY_FORMAT_KEY, copyFormat);
+      saveSetting("copyFormat", formatSelect.value);
       updateCopyButton();
     });
     titlesToggle = document.createElement("input");
     titlesToggle.type = "checkbox";
     titlesToggle.id = "hide-subscribed-copy-titles";
-    titlesToggle.checked = copyTitles;
+    titlesToggle.checked = settings.copyTitles;
     titlesToggle.addEventListener("change", () => {
-      copyTitles = titlesToggle.checked;
-      GM_setValue(COPY_TITLES_KEY, copyTitles);
+      saveSetting("copyTitles", titlesToggle.checked);
     });
     const titlesLabel = document.createElement("label");
     titlesLabel.title = "Add each item’s title after a tab (IDs and URLs formats)";
@@ -3222,7 +3216,7 @@ ${text}`;
     collectCountInput.type = "number";
     collectCountInput.min = "1";
     collectCountInput.max = "50";
-    collectCountInput.value = collectCount;
+    collectCountInput.value = settings.collectCount;
     collectCountInput.title = "How many pages to add per click";
     collectCountInput.style.cssText = selectStyle + "width: 3.5em; text-align: center;";
     collectCountInput.addEventListener("change", () => changeCollectCount(collectCountInput.value));
@@ -3245,11 +3239,10 @@ ${text}`;
     sortSelect.title = "Order the listed items; details sorts fetch Steam Web API data on demand";
     sortSelect.style.cssText = selectStyle;
     for (const [value, { label }] of Object.entries(SORTS)) {
-      sortSelect.add(new Option(label, value, false, value === sortOrder));
+      sortSelect.add(new Option(label, value, false, value === settings.sortOrder));
     }
     sortSelect.addEventListener("change", () => {
-      sortOrder = sortSelect.value;
-      GM_setValue(SORT_KEY, sortOrder);
+      saveSetting("sortOrder", sortSelect.value);
       viewDetailsChanged();
     });
     ageSelect = document.createElement("select");
@@ -3257,11 +3250,10 @@ ${text}`;
     ageSelect.title = "Show only items updated within this period (Steam Web API data, fetched on demand)";
     ageSelect.style.cssText = selectStyle;
     for (const [value, { label }] of Object.entries(AGE_FILTERS)) {
-      ageSelect.add(new Option(label, value, false, value === ageFilter));
+      ageSelect.add(new Option(label, value, false, value === settings.ageFilter));
     }
     ageSelect.addEventListener("change", () => {
-      ageFilter = ageSelect.value;
-      GM_setValue(AGE_FILTER_KEY, ageFilter);
+      saveSetting("ageFilter", ageSelect.value);
       viewDetailsChanged();
     });
     detailsStatus = document.createElement("span");
@@ -3288,7 +3280,7 @@ ${text}`;
     versionModeSelect.title = "What to do with items not tagged for the chosen game version";
     versionModeSelect.style.cssText = selectStyle;
     for (const [value, { label }] of Object.entries(VERSION_MODES)) {
-      versionModeSelect.add(new Option(label, value, false, value === versionMode));
+      versionModeSelect.add(new Option(label, value, false, value === settings.versionMode));
     }
     versionModeSelect.addEventListener("change", () => changeVersionMode(versionModeSelect.value));
     cardInfoToggle = document.createElement("input");
@@ -3305,7 +3297,7 @@ ${text}`;
     seenSelect.title = "Fade items you already saw, or show only what is new; seen = a second on screen or opened";
     seenSelect.style.cssText = selectStyle;
     for (const [value, { label }] of Object.entries(SEEN_MODES)) {
-      seenSelect.add(new Option(label, value, false, value === seenMode));
+      seenSelect.add(new Option(label, value, false, value === settings.seenMode));
     }
     seenSelect.addEventListener("change", () => changeSeenMode(seenSelect.value));
     seenClearButton = document.createElement("button");
@@ -3953,7 +3945,7 @@ ${text}`;
           const card = entry.target;
           clearTimeout(seenTimers.get(card));
           seenTimers.delete(card);
-          if (!entry.isIntersecting || seenMode === "off") continue;
+          if (!entry.isIntersecting || settings.seenMode === "off") continue;
           seenTimers.set(
             card,
             setTimeout(() => {

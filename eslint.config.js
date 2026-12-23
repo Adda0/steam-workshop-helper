@@ -53,6 +53,7 @@ export default [
 		languageOptions: {
 			ecmaVersion: 'latest',
 			sourceType: 'module',
+			globals: { URL: 'readonly', structuredClone: 'readonly' },
 		},
 		rules,
 	},
