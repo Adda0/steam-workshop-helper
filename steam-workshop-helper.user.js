@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.5.0
+// @version      2.6.0
 // @description  Adds a toggle to hide items you're already subscribed to on Steam Workshop browse pages, user workshop lists and collections, plus buttons to open or copy all listed items
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -64,10 +64,27 @@
 	const ITEM_ID_RE = /\/sharedfiles\/filedetails\/\?id=(\d+)/;
 	const MULTI = Symbol('multiple items');
 	const COPY_FORMAT_KEY = 'copyFormat';
-	// One line per listed item.
+	const lines = (strings) => strings.map((s) => s + '\n').join('');
+	// `noun` names what the copy button copies. steamcmd lines need the item's
+	// app ID; items whose app is unknown are left out (copyListedItems says so).
 	const COPY_FORMATS = {
-		ids: { label: 'IDs', line: (id) => id },
-		urls: { label: 'URLs', line: (id) => ITEM_URL_PREFIX + id },
+		ids: { label: 'IDs', noun: 'IDs', text: (items) => lines(items.map((item) => item.id)) },
+		idsComma: { label: 'IDs, comma', noun: 'IDs', text: (items) => items.map((item) => item.id).join(',') },
+		idsSemicolon: {
+			label: 'IDs, semicolon',
+			noun: 'IDs',
+			text: (items) => items.map((item) => item.id).join(';'),
+		},
+		urls: { label: 'URLs', noun: 'URLs', text: (items) => lines(items.map((item) => ITEM_URL_PREFIX + item.id)) },
+		steamcmd: {
+			label: 'steamcmd',
+			noun: 'Commands',
+			skips: (item) => !item.appid,
+			text: (items) =>
+				lines(
+					items.filter((item) => item.appid).map((item) => `workshop_download_item ${item.appid} ${item.id}`),
+				),
+		},
 	};
 
 	let hideEnabled = GM_getValue(STORAGE_KEY, false);
@@ -81,7 +98,7 @@
 	let copyRow = null;
 	let copyButton = null;
 	let status = null;
-	let visibleItemIds = [];
+	let listedItems = [];
 
 	function log(...args) {
 		if (debugMode) console.log('[HideSubscribed]', ...args);
@@ -159,10 +176,21 @@
 		return card.querySelector(COLLECTION_SUBSCRIBED_SELECTOR) !== null;
 	}
 
+	// The app a page belongs to: browse pages carry ?appid=, app workshop pages
+	// /app/<appid>/, collections the app hub's store button (data-appid).
+	function pageAppId() {
+		const fromQuery = new URLSearchParams(location.search).get('appid');
+		if (fromQuery && fromQuery !== '0') return fromQuery;
+		const fromPath = /^\/app\/(\d+)\//.exec(location.pathname);
+		if (fromPath) return fromPath[1];
+		return document.querySelector('[data-appid]')?.dataset.appid ?? null;
+	}
+
 	function applyFilter() {
 		const cards = findCards();
+		const appid = pageAppId();
 		let subscribedCount = 0;
-		const ids = [];
+		const items = [];
 
 		for (const card of cards) {
 			const subscribed = isSubscribed(card);
@@ -178,11 +206,12 @@
 			if (card.style.display !== 'none') {
 				const link = card.querySelector(ITEM_LINK_SELECTOR);
 				const id = link && itemId(link);
-				if (id) ids.push(id);
+				// User workshop lists can mix apps; their cards carry their own.
+				if (id) items.push({ id, appid: card.querySelector('[data-appid]')?.dataset.appid ?? appid });
 			}
 		}
 
-		visibleItemIds = ids;
+		listedItems = items;
 		updateOpenButton();
 		updateCopyButton();
 		updateStatus(cards.length, subscribedCount);
@@ -191,24 +220,26 @@
 	}
 
 	function openListedItems() {
-		if (visibleItemIds.length === 0) return;
+		if (listedItems.length === 0) return;
 		// Synchronous loop inside the click handler, so the browser's popup
 		// blocker sees every window.open as part of the same user gesture.
-		for (const id of visibleItemIds) window.open(ITEM_URL_PREFIX + id, '_blank');
+		for (const { id } of listedItems) window.open(ITEM_URL_PREFIX + id, '_blank');
 	}
 
 	async function copyListedItems() {
-		if (visibleItemIds.length === 0) return;
+		if (listedItems.length === 0) return;
 		const format = COPY_FORMATS[copyFormat];
-		const count = visibleItemIds.length;
+		const skipped = format.skips ? listedItems.filter(format.skips).length : 0;
+		const count = listedItems.length - skipped;
 		try {
-			await navigator.clipboard.writeText(visibleItemIds.map(format.line).join('\n') + '\n');
-			copyButton.textContent = `Copied ${count} ${format.label}`;
+			await navigator.clipboard.writeText(format.text(listedItems));
+			// Skipped: steamcmd lines for items whose app ID the page did not show.
+			copyButton.textContent = `Copied ${count} ${format.noun}` + (skipped ? `, ${skipped} Skipped` : '');
 		} catch (error) {
 			console.error('[HideSubscribed] copying to the clipboard failed:', error);
 			copyButton.textContent = 'Copy Failed';
 		}
-		setTimeout(updateCopyButton, 1500);
+		setTimeout(updateCopyButton, skipped ? 4000 : 1500);
 	}
 
 	function scheduleApplyFilter() {
@@ -222,14 +253,14 @@
 
 	function updateOpenButton() {
 		if (!openButton) return;
-		openButton.textContent = `Open Listed Items (${visibleItemIds.length})`;
-		openButton.style.display = visibleItemIds.length === 0 ? 'none' : '';
+		openButton.textContent = `Open Listed Items (${listedItems.length})`;
+		openButton.style.display = listedItems.length === 0 ? 'none' : '';
 	}
 
 	function updateCopyButton() {
 		if (!copyButton) return;
-		copyButton.textContent = `Copy Listed ${COPY_FORMATS[copyFormat].label} (${visibleItemIds.length})`;
-		copyRow.style.display = visibleItemIds.length === 0 ? 'none' : 'flex';
+		copyButton.textContent = `Copy Listed ${COPY_FORMATS[copyFormat].noun} (${listedItems.length})`;
+		copyRow.style.display = listedItems.length === 0 ? 'none' : 'flex';
 	}
 
 	// /filedetails/ serves both collections and single items. Hide the panel on

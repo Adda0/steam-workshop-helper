@@ -9,8 +9,11 @@ A small panel in the bottom-left corner offers these actions:
   subscribed to (`3/30 subscribed`).
 - **Open Listed Items (N)** opens the `N` items currently shown on the page in new tabs - or, while hiding is on, only
   the unsubscribed ones. Your browser may need you to allow multiple pop-ups for the site.
-- **Copy Listed IDs / URLs (N)** copies the same `N` items to the clipboard instead of opening them, one per line. The
-  drop-down next to it picks what to copy: workshop IDs or item URLs. The choice is remembered across pages.
+- **Copy Listed … (N)** copies the same `N` items to the clipboard instead of opening them. The drop-down next to it
+  picks the format, remembered across pages:
+  - **IDs** / **URLs**: one workshop ID or item URL per line.
+  - **IDs, comma** / **IDs, semicolon**: all IDs on one line, e.g. for game server configs.
+  - **steamcmd**: one `workshop_download_item <appid> <id>` line per item.
 
 ## Supported pages
 
