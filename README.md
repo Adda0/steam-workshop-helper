@@ -15,9 +15,10 @@ The header offers three layouts, remembered across pages:
   popover. Unavailable actions stay in place but are disabled, and the rail scrolls when the viewport is too short for
   every icon.
 
-The panel starts in the bottom-left corner. Drag it by its header, or by the move button there, to put it anywhere;
-clicking the move button sends it to the other side of the window. Its place is remembered across pages and layouts,
-as the distance from the nearest edges, so it stays at its side when the window or the panel changes size.
+The panel starts in the bottom-left corner on lists, and in the bottom-right one on collections and single items. Drag it
+by its header, or by the move button there, to put it anywhere; clicking the move button sends it to the bottom corner
+of the other side. Lists remember their own place, and collections and single items share another. A place is kept as
+the distance from the nearest edges, so the panel stays at its side when the window or the panel changes size.
 
 ## List actions
 

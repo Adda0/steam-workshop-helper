@@ -410,7 +410,7 @@ export function createFloatingPanel() {
 	moveButton.type = 'button';
 	moveButton.className = 'swh-header-button';
 	moveButton.append(icon('move'));
-	setControlLabel(moveButton, 'Drag to move the panel, click to send it to the other side');
+	setControlLabel(moveButton, 'Drag to move the panel, click to send it to the other bottom corner');
 	const style = document.createElement('style');
 	style.textContent = PANEL_CSS;
 	ui.panel.append(

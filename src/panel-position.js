@@ -1,7 +1,9 @@
-import { saveSetting, settings } from './settings.js';
+import { IS_DETAILS_PAGE } from './page.js';
+import { bottomCorner, saveSetting, settings } from './settings.js';
 
 // Shorter pointer moves are clicks.
 const DRAG_THRESHOLD = 4;
+const POSITION_SETTING = IS_DETAILS_PAGE ? 'detailsPanelPosition' : 'panelPosition';
 
 function viewport() {
 	const { clientWidth: width, clientHeight: height } = document.documentElement;
@@ -37,9 +39,9 @@ function placePanel(panel, { side, x, edge, y }) {
 }
 
 // Dragging `handle` moves the panel; clicking `moveButton`, which is inside the
-// handle, sends it to the other side.
+// handle, sends it to the bottom corner of the other side.
 export function makeMovable(panel, handle, moveButton, onDragStart) {
-	let position = settings.panelPosition;
+	let position = settings[POSITION_SETTING];
 	let start = null;
 	let dragged = false;
 
@@ -72,7 +74,7 @@ export function makeMovable(panel, handle, moveButton, onDragStart) {
 	const finish = (event) => {
 		if (!start || !event.isPrimary) return;
 		start = null;
-		if (dragged) saveSetting('panelPosition', position);
+		if (dragged) saveSetting(POSITION_SETTING, position);
 	};
 	document.addEventListener('pointerup', finish);
 	document.addEventListener('pointercancel', finish);
@@ -80,8 +82,8 @@ export function makeMovable(panel, handle, moveButton, onDragStart) {
 	moveButton.addEventListener('click', (event) => {
 		// The click that ends a drag; keyboard clicks have no detail.
 		if (dragged && event.detail > 0) return;
-		position = { ...position, side: position.side === 'left' ? 'right' : 'left' };
-		saveSetting('panelPosition', position);
+		position = bottomCorner(position.side === 'left' ? 'right' : 'left');
+		saveSetting(POSITION_SETTING, position);
 		placePanel(panel, position);
 	});
 

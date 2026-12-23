@@ -21,6 +21,9 @@ export const VERSION_MODES = {
 };
 export const SEEN_MODES = { off: { label: 'Ignore Seen' }, fade: { label: 'Fade Seen' }, new: { label: 'Only New' } };
 
+// Positions are distances from the edges the panel is closest to.
+export const bottomCorner = (side) => ({ side, x: 20, edge: 'bottom', y: 20 });
+
 // The user's remembered choices. A stored value that is not one of `options`
 // (from another version of the script) falls back to the default.
 const SETTINGS = {
@@ -28,8 +31,9 @@ const SETTINGS = {
 	filterEnabled: { key: 'hideSubscribedItems', fallback: false },
 	filterMode: { key: 'filterMode', fallback: 'hide', options: Object.keys(FILTER_MODES) },
 	panelMode: { key: 'panelMode', fallback: 'wide', options: ['wide', 'collapsed', 'rail'] },
-	// Distances from the edges the panel was dropped closest to.
-	panelPosition: { key: 'panelPosition', fallback: { side: 'left', x: 20, edge: 'bottom', y: 20 } },
+	panelPosition: { key: 'panelPosition', fallback: bottomCorner('left') },
+	// For collections and single items, whose main column is on the left.
+	detailsPanelPosition: { key: 'detailsPanelPosition', fallback: bottomCorner('right') },
 	copyFormat: { key: 'copyFormat', fallback: 'ids', options: Object.keys(COPY_FORMATS) },
 	copyTitles: { key: 'copyTitles', fallback: false },
 	collectCount: { key: 'collectPageCount', fallback: 5 },

@@ -1085,13 +1085,15 @@ ${text}`;
     badge: { label: "Badge Others" }
   };
   var SEEN_MODES = { off: { label: "Ignore Seen" }, fade: { label: "Fade Seen" }, new: { label: "Only New" } };
+  var bottomCorner = (side) => ({ side, x: 20, edge: "bottom", y: 20 });
   var SETTINGS = {
     // The key predates the dim and only modes.
     filterEnabled: { key: "hideSubscribedItems", fallback: false },
     filterMode: { key: "filterMode", fallback: "hide", options: Object.keys(FILTER_MODES) },
     panelMode: { key: "panelMode", fallback: "wide", options: ["wide", "collapsed", "rail"] },
-    // Distances from the edges the panel was dropped closest to.
-    panelPosition: { key: "panelPosition", fallback: { side: "left", x: 20, edge: "bottom", y: 20 } },
+    panelPosition: { key: "panelPosition", fallback: bottomCorner("left") },
+    // For collections and single items, whose main column is on the left.
+    detailsPanelPosition: { key: "detailsPanelPosition", fallback: bottomCorner("right") },
     copyFormat: { key: "copyFormat", fallback: "ids", options: Object.keys(COPY_FORMATS) },
     copyTitles: { key: "copyTitles", fallback: false },
     collectCount: { key: "collectPageCount", fallback: 5 },
@@ -2681,6 +2683,7 @@ ${text}`;
 
   // src/panel-position.js
   var DRAG_THRESHOLD = 4;
+  var POSITION_SETTING = IS_DETAILS_PAGE ? "detailsPanelPosition" : "panelPosition";
   function viewport() {
     const { clientWidth: width, clientHeight: height } = document.documentElement;
     return { width, height };
@@ -2708,7 +2711,7 @@ ${text}`;
     panel.style.bottom = edge === "bottom" ? distanceY : "auto";
   }
   function makeMovable(panel, handle, moveButton, onDragStart) {
-    let position = settings.panelPosition;
+    let position = settings[POSITION_SETTING];
     let start = null;
     let dragged = false;
     handle.style.touchAction = "none";
@@ -2737,14 +2740,14 @@ ${text}`;
     const finish = (event) => {
       if (!start || !event.isPrimary) return;
       start = null;
-      if (dragged) saveSetting("panelPosition", position);
+      if (dragged) saveSetting(POSITION_SETTING, position);
     };
     document.addEventListener("pointerup", finish);
     document.addEventListener("pointercancel", finish);
     moveButton.addEventListener("click", (event) => {
       if (dragged && event.detail > 0) return;
-      position = { ...position, side: position.side === "left" ? "right" : "left" };
-      saveSetting("panelPosition", position);
+      position = bottomCorner(position.side === "left" ? "right" : "left");
+      saveSetting(POSITION_SETTING, position);
       placePanel(panel, position);
     });
     const place = () => placePanel(panel, position);
@@ -4117,7 +4120,7 @@ ${text}`;
     moveButton.type = "button";
     moveButton.className = "swh-header-button";
     moveButton.append(icon("move"));
-    setControlLabel(moveButton, "Drag to move the panel, click to send it to the other side");
+    setControlLabel(moveButton, "Drag to move the panel, click to send it to the other bottom corner");
     const style = document.createElement("style");
     style.textContent = PANEL_CSS;
     ui.panel.append(
