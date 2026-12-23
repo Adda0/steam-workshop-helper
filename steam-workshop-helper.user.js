@@ -199,12 +199,33 @@
 	// Keys return null for items without details, which always sort last.
 	const SORT_KEY = 'sortOrder';
 	const AGE_FILTER_KEY = 'ageFilter';
+	const RATIO_MIN_SUBSCRIBERS = 100;
 	const SORTS = {
 		page: { label: 'Page Order' },
 		updated: { label: 'Recently Updated', key: (d) => (d ? d.time_updated : null) },
 		updatedAsc: { label: 'Least Recently Updated', key: (d) => (d ? d.time_updated : null), asc: true },
 		subscriptions: { label: 'Most Subscribed', key: (d) => (d ? d.subscriptions : null) },
 		subscriptionsAsc: { label: 'Least Subscribed', key: (d) => (d ? d.subscriptions : null), asc: true },
+		// Ratios of items with almost no subscribers are noise, so they sort last.
+		kept: {
+			label: 'Share Kept',
+			key: (d) =>
+				d && d.lifetime_subscriptions > 0 && d.subscriptions >= RATIO_MIN_SUBSCRIBERS
+					? d.subscriptions / d.lifetime_subscriptions
+					: null,
+		},
+		favPerSub: {
+			label: 'Favourites per Subscriber',
+			key: (d) => (d && d.subscriptions >= RATIO_MIN_SUBSCRIBERS ? d.favorited / d.subscriptions : null),
+		},
+		// Surfaces new mods that "most subscribed" buries.
+		subsPerDay: {
+			label: 'Subscribers per Day',
+			key: (d) =>
+				d && d.time_created
+					? d.subscriptions / Math.max(1, (Date.now() / 1000 - d.time_created) / 86400)
+					: null,
+		},
 		size: { label: 'Largest Files', key: (d) => (d ? Number(d.file_size) : null) },
 		sizeAsc: { label: 'Smallest Files', key: (d) => (d ? Number(d.file_size) : null), asc: true },
 		title: { label: 'Title A–Z', text: true },
