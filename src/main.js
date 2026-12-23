@@ -312,6 +312,9 @@ let mySubs = GM_getValue(SUBS_KEY, null);
 const BULK_UNDO_KEY = 'lastBulkSubscribe';
 // Items the last Subscribe to Listed run actually subscribed, for undo.
 let lastBulk = GM_getValue(BULK_UNDO_KEY, null);
+const UPDATES_KEY = 'subscriptionUpdateTimes';
+// Last seen time_updated per subscribed item, for the What Changed check.
+let updateTimes = GM_getValue(UPDATES_KEY, {});
 // Item IDs the preview fetched the page of: -> the parsed page, or null when
 // it did not load, so a broken page is not retried on every render.
 const itemPages = new Map();
@@ -1544,6 +1547,18 @@ function saveMySubscriptions(items) {
 	updateReviewButtons();
 }
 
+// The public changelog page works without a login; entries are newest first.
+async function fetchChangelog(id) {
+	const response = await fetch(`https://steamcommunity.com/sharedfiles/filedetails/changelog/${id}`);
+	if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
+	const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+	return [...doc.querySelectorAll('.changeLogCtn')].slice(0, 3).map((entry) => {
+		const date = entry.querySelector('.headline')?.textContent.trim() || '';
+		const text = entry.querySelector('p')?.textContent.trim() || entry.textContent.trim();
+		return `${date}\n${text}`;
+	});
+}
+
 function renderSubscriptions(status = '') {
 	subsBody.replaceChildren();
 	const summary = document.createElement('div');
@@ -1608,6 +1623,70 @@ function renderSubscriptions(status = '') {
 		undoRow.append(undoLabel, undoButton);
 		subsBody.append(undoRow);
 	}
+	const updatesBox = document.createElement('div');
+	const checkUpdates = makeDialogButton('subs-check-updates', 'What Changed?', async () => {
+		if (!mySubs) {
+			setText(statusText, 'Load your subscriptions from Steam first.');
+			return;
+		}
+		checkUpdates.disabled = true;
+		updatesBox.replaceChildren();
+		try {
+			await fetchDetails(mySubs.items, (text) => setText(statusText, text));
+			const known = mySubs.items.filter((item) => itemDetails.get(item.id));
+			const hasBaseline = known.some((item) => updateTimes[item.id] !== undefined);
+			if (!hasBaseline) {
+				for (const item of known) updateTimes[item.id] = itemDetails.get(item.id).time_updated;
+				GM_setValue(UPDATES_KEY, updateTimes);
+				setText(statusText, `Baseline saved for ${known.length} items; check again after mods update.`);
+				return;
+			}
+			const changed = known.filter((item) => {
+				const seen = updateTimes[item.id];
+				return seen !== undefined && itemDetails.get(item.id).time_updated > seen;
+			});
+			if (changed.length === 0) {
+				setText(statusText, 'No updates since the last check.');
+				return;
+			}
+			setText(statusText, `${changed.length} items updated since the last check.`);
+			for (const item of changed) {
+				const details = itemDetails.get(item.id);
+				const row = document.createElement('div');
+				row.className = 'swh-list-row';
+				const link = document.createElement('a');
+				link.href = ITEM_URL_PREFIX + item.id;
+				link.target = '_blank';
+				link.textContent = `${details.title || item.title} — updated ${new Date(details.time_updated * 1000).toLocaleDateString()}`;
+				const logBox = document.createElement('div');
+				const logButton = makeDialogButton(null, 'Changelog', async () => {
+					logButton.disabled = true;
+					try {
+						const entries = await fetchChangelog(item.id);
+						logBox.textContent = entries.length > 0 ? entries.join('\n\n') : 'No changelog entries.';
+					} catch (error) {
+						console.error(`[HideSubscribed] loading the changelog of ${item.id} failed:`, error);
+						logBox.textContent = 'Changelog failed to load.';
+					}
+				});
+				row.append(link, logButton, logBox);
+				updatesBox.append(row);
+			}
+			const markSeen = makeDialogButton('subs-mark-seen', 'Mark All Seen', () => {
+				for (const item of known) updateTimes[item.id] = itemDetails.get(item.id).time_updated;
+				GM_setValue(UPDATES_KEY, updateTimes);
+				updatesBox.replaceChildren();
+				setText(statusText, 'All current versions marked as seen.');
+			});
+			updatesBox.append(markSeen);
+		} catch (error) {
+			console.error('[HideSubscribed] checking for updates failed:', error);
+			setText(statusText, 'Checking for updates failed; try again.');
+		} finally {
+			checkUpdates.disabled = false;
+		}
+	});
+	subsBody.append(checkUpdates, updatesBox);
 	if (mySubs) {
 		const filter = document.createElement('input');
 		filter.id = 'hide-subscribed-subs-filter';
