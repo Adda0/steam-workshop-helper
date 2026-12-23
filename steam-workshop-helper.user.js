@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.13.0
-// @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, copy or subscribe to listed items across pages; copy Web API details, show them on cards and sort/filter by them, game version included; subscribe on item pages
+// @version      2.14.0
+// @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, review one by one, copy or subscribe to listed items across pages; copy Web API details, show them on cards and sort/filter by them, game version included; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
 // @homepageURL  https://github.com/Adda0/steam-workshop-helper
@@ -263,6 +263,16 @@
 	let collectButton = null;
 	let forgetButton = null;
 	let collectCount = GM_getValue(COLLECT_COUNT_KEY, 5);
+	// Items to go through one at a time in a single tab: { items: [{ id, title }],
+	// position }, or null. Stored, so the review tab and later visits see it.
+	const REVIEW_KEY = 'reviewQueue';
+	const REVIEW_TAB = 'steam-workshop-helper-review';
+	let review = GM_getValue(REVIEW_KEY, null);
+	let reviewButton = null;
+	let resumeButton = null;
+	let reviewRow = null;
+	let reviewNextButton = null;
+	let reviewStopButton = null;
 	// Items of other pages of the same listing, by ID, for open and copy.
 	const collected = new Map();
 	let collectedPages = 0;
@@ -674,6 +684,7 @@
 		const subscribedCount = items.filter((item) => item.subscribed).length;
 		listedItems = items.filter((item) => itemView(item) === 'show');
 		updateOpenButton();
+		updateReviewButtons();
 		updateSubscribeAllButton();
 		updateCopyButton();
 		updateCollectButtons();
@@ -858,6 +869,51 @@
 		// blocker sees every window.open as part of the same user gesture.
 		for (const { id } of listedItems) window.open(ITEM_URL_PREFIX + id, '_blank');
 	}
+
+	function saveReview(value) {
+		review = value;
+		GM_setValue(REVIEW_KEY, review);
+		refreshReview();
+	}
+
+	// Another tab may have moved on, finished or replaced the review.
+	function syncReview() {
+		review = GM_getValue(REVIEW_KEY, null);
+		refreshReview();
+	}
+
+	function startReview() {
+		if (listedItems.length === 0) return;
+		saveReview({ items: listedItems.map(({ id, title }) => ({ id, title })), position: 0 });
+		window.open(ITEM_URL_PREFIX + review.items[0].id, REVIEW_TAB);
+	}
+
+	function resumeReview() {
+		syncReview();
+		if (review) window.open(ITEM_URL_PREFIX + review.items[review.position].id, REVIEW_TAB);
+	}
+
+	// The page itself says where the review is, so the browser's Back button
+	// works: "next" always means the item after the one shown.
+	function reviewIndex() {
+		if (!review || !IS_DETAILS_PAGE) return -1;
+		const id = new URLSearchParams(location.search).get('id');
+		return review.items.findIndex((item) => item.id === id);
+	}
+
+	function reviewNext() {
+		syncReview();
+		const index = reviewIndex();
+		if (index < 0) return;
+		const next = review.items[index + 1];
+		if (!next) {
+			saveReview(null);
+			return;
+		}
+		saveReview({ ...review, position: index + 1 });
+		location.assign(ITEM_URL_PREFIX + next.id);
+	}
+
 	function steamSessionId() {
 		for (const script of document.scripts) {
 			const match = /\bg_sessionID\s*=\s*"([0-9a-f]+)"/.exec(script.textContent);
@@ -985,6 +1041,11 @@
 		settings:
 			'<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/>',
 		open: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/>',
+		review: '<rect x="3" y="5" width="12" height="14" rx="1"/><path d="M18 7v10M21 9v6"/>',
+		resume: '<path d="m7 4 12 8-12 8z"/>',
+		next: '<path d="m5 5 9 7-9 7zM19 5v14"/>',
+		finish: '<path d="m5 12 5 5 9-10"/>',
+		stop: '<path d="m6 6 12 12M18 6 6 18"/>',
 		subscribe: '<path d="M6 3h12v18l-6-4-6 4z"/><path d="M9 8h6M12 5v6"/>',
 		subscribed: '<path d="M6 3h12v18l-6-4-6 4z"/><path d="m9 9 2 2 4-4"/>',
 		copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
@@ -1212,6 +1273,7 @@
 		itemSubscribeButton.classList.toggle('swh-rail-button', panelMode === 'rail');
 		updateContent();
 		updateItemSubscribeButton();
+		updateReviewRow();
 		updateRailButtons();
 	}
 
@@ -1232,6 +1294,10 @@
 		setControlLabel(railButtons.filterConfig, `Filter options: ${FILTER_MODES[filterMode].label}`);
 		setControlLabel(railButtons.open, openButton.textContent);
 		setControlDisabled(railButtons.open, listedItems.length === 0);
+		setControlLabel(railButtons.review, reviewButton.textContent);
+		setControlDisabled(railButtons.review, listedItems.length === 0);
+		setControlLabel(railButtons.resume, review ? resumeButton.textContent : 'No Review to Resume');
+		setControlDisabled(railButtons.resume, !review);
 		setControlLabel(railButtons.subscribe, subscribeAllButton.textContent);
 		setControlDisabled(railButtons.subscribe, subscribeAllButton.disabled);
 		setControlLabel(railButtons.copy, copyButton.textContent);
@@ -1256,6 +1322,8 @@
 			makeRailButton('filter', 'filter', () => button.click()),
 			makeRailButton('filterConfig', 'settings', (event) => openConfig(event.currentTarget, 'filter')),
 			makeRailButton('open', 'open', openListedItems),
+			makeRailButton('review', 'review', startReview),
+			makeRailButton('resume', 'resume', resumeReview),
 			makeRailButton('subscribe', 'subscribe', subscribeToListedItems),
 			makeRailButton('copy', 'copy', copyListedItems),
 			makeRailButton('copyConfig', 'settings', (event) => openConfig(event.currentTarget, 'copy')),
@@ -1266,6 +1334,8 @@
 		railFilterCount.className = 'swh-rail-count';
 		railButtons.filter.classList.add('swh-filter-action', 'swh-rail-paired');
 		railButtons.filter.append(railFilterCount);
+		railButtons.review.classList.add('swh-rail-paired');
+		railButtons.resume.classList.add('swh-rail-gear');
 		railButtons.copy.classList.add('swh-rail-paired');
 		railButtons.filterConfig.classList.add('swh-rail-gear');
 		railButtons.copyConfig.classList.add('swh-rail-gear');
@@ -1292,6 +1362,51 @@
 		setText(openButton, `Open Listed Items (${listedItems.length})`);
 		openButton.style.display = listedItems.length === 0 ? 'none' : '';
 		updateRailButtons();
+	}
+
+	function updateReviewButtons() {
+		if (!reviewButton) return;
+		reviewButton.textContent = `Review One by One (${listedItems.length})`;
+		reviewButton.style.display = listedItems.length === 0 ? 'none' : '';
+		if (review) resumeButton.textContent = `Resume Review (${review.items.length - review.position} Left)`;
+		resumeButton.style.display = review ? '' : 'none';
+		updateRailButtons();
+	}
+
+	// Shows the review controls on the items under review; returns whether this
+	// page is one.
+	function updateReviewRow() {
+		const index = reviewIndex();
+		const display = index < 0 ? 'none' : '';
+		if (reviewRow.style.display !== display) reviewRow.style.display = display;
+		if (index < 0) return false;
+		const next = review.items[index + 1];
+		const progress = `${index + 1}/${review.items.length}`;
+		const state = `${panelMode}:${progress}:${next?.id}`;
+		if (reviewRow.dataset.state !== state) {
+			reviewRow.dataset.state = state;
+			const isRail = panelMode === 'rail';
+			for (const control of [reviewNextButton, reviewStopButton]) {
+				control.classList.toggle('swh-rail-button', isRail);
+				control.classList.toggle('swh-review-button', !isRail);
+			}
+			if (isRail) {
+				const count = document.createElement('span');
+				count.className = 'swh-rail-count';
+				count.textContent = progress;
+				reviewNextButton.replaceChildren(icon(next ? 'next' : 'finish'), count);
+			} else reviewNextButton.textContent = `${next ? 'Next Item' : 'Finish Review'} (${progress})`;
+			setControlLabel(
+				reviewNextButton,
+				next ? `Done here (${progress}); next: ${next.title || next.id}` : `Finish the review (${progress})`,
+			);
+		}
+		return true;
+	}
+
+	function refreshReview() {
+		updateReviewButtons();
+		scheduleApplyFilter();
 	}
 
 	function updateSubscribeAllButton() {
@@ -1328,8 +1443,9 @@
 	function updateStatus(cardCount, subscribedCount, itemCount) {
 		if (!status) return;
 		const hasItemButton = updateItemSubscribeButton();
+		const inReview = updateReviewRow();
 		hasList = !(IS_DETAILS_PAGE && cardCount === 0);
-		const display = hasList || hasItemButton ? 'flex' : 'none';
+		const display = hasList || hasItemButton || inReview ? 'flex' : 'none';
 		if (panel.style.display !== display) panel.style.display = display;
 		const headerDisplay = hasList || panelMode === 'rail' ? 'flex' : 'none';
 		if (header.style.display !== headerDisplay) header.style.display = headerDisplay;
@@ -1509,6 +1625,24 @@
 		openButton.style.cssText = listButtonStyle;
 		openButton.addEventListener('click', openListedItems);
 		updateOpenButton();
+		reviewButton = document.createElement('button');
+		reviewButton.id = 'hide-subscribed-review-start';
+		reviewButton.title =
+			'Go through the listed items in one tab, loading each only when you ask for it; replaces an unfinished review';
+		reviewButton.style.cssText = listButtonStyle + 'flex: 1;';
+		reviewButton.addEventListener('click', startReview);
+		resumeButton = document.createElement('button');
+		resumeButton.id = 'hide-subscribed-review-resume';
+		resumeButton.title = 'Continue the unfinished review where you left it';
+		resumeButton.style.cssText = listButtonStyle;
+		resumeButton.addEventListener('click', resumeReview);
+		const reviewStartRow = document.createElement('div');
+		reviewStartRow.style.cssText = `
+            display: flex;
+            gap: 4px;
+        `;
+		reviewStartRow.append(reviewButton, resumeButton);
+		updateReviewButtons();
 		subscribeAllButton = document.createElement('button');
 		subscribeAllButton.id = 'hide-subscribed-subscribe-all';
 		subscribeAllButton.title = 'Subscribe to every unsubscribed listed item, without their required items';
@@ -1681,7 +1815,16 @@
             flex-direction: column;
             gap: 4px;
         `;
-		content.append(filterRow, openButton, subscribeAllButton, copyRow, detailsRow, versionRow, collectRow);
+		content.append(
+			filterRow,
+			openButton,
+			reviewStartRow,
+			subscribeAllButton,
+			copyRow,
+			detailsRow,
+			versionRow,
+			collectRow,
+		);
 
 		// Outside the collapsible content: it is the point of the panel on a
 		// single item page, and stays visible while the panel is collapsed.
@@ -1692,6 +1835,21 @@
 		// Steam's inline onclick (SubscribeItem) does the work, including its
 		// required-items dialog and the login prompt when logged out.
 		itemSubscribeButton.addEventListener('click', () => document.querySelector(ITEM_SUBSCRIBE_SELECTOR)?.click());
+
+		// Outside the collapsible content for the same reason.
+		reviewRow = document.createElement('div');
+		reviewRow.id = 'hide-subscribed-review';
+		reviewNextButton = document.createElement('button');
+		reviewNextButton.id = 'hide-subscribed-review-next';
+		reviewNextButton.type = 'button';
+		reviewNextButton.addEventListener('click', reviewNext);
+		reviewStopButton = document.createElement('button');
+		reviewStopButton.id = 'hide-subscribed-review-stop';
+		reviewStopButton.type = 'button';
+		reviewStopButton.append(icon('stop'));
+		setControlLabel(reviewStopButton, 'Stop the review and forget its remaining items');
+		reviewStopButton.addEventListener('click', () => saveReview(null));
+		reviewRow.append(reviewNextButton, reviewStopButton);
 
 		createRailPanel();
 		const style = document.createElement('style');
@@ -1770,6 +1928,35 @@
 			#hide-subscribed-rail > .swh-rail-gear .swh-icon {
 				width: 16px;
 				height: 16px;
+			}
+			#hide-subscribed-review {
+				display: flex;
+				gap: 4px;
+			}
+			#hide-subscribed-container[data-panel-mode="rail"] #hide-subscribed-review {
+				display: grid;
+				grid-template-columns: 42px 24px;
+			}
+			#hide-subscribed-review .swh-icon {
+				width: 16px;
+				height: 16px;
+			}
+			#hide-subscribed-review > .swh-rail-button {
+				padding: 4px 0;
+			}
+			#hide-subscribed-review > .swh-review-button {
+				padding: 6px 10px;
+				color: #fff;
+				background: #2a475e;
+				border: none;
+				border-radius: 2px;
+				font-size: 13px;
+				font-weight: bold;
+				white-space: nowrap;
+				cursor: pointer;
+			}
+			#hide-subscribed-review-next {
+				flex: 1;
 			}
 			#hide-subscribed-container .swh-rail-button:disabled {
 				opacity: 0.4;
@@ -1870,7 +2057,7 @@
 			}
 		`;
 
-		panel.append(header, itemSubscribeButton, content, rail, style);
+		panel.append(header, itemSubscribeButton, reviewRow, content, rail, style);
 		document.body.appendChild(panel);
 		updatePanelLayout();
 	}
@@ -1878,6 +2065,9 @@
 	function init() {
 		createFloatingPanel();
 		applyFilter();
+		document.addEventListener('visibilitychange', () => {
+			if (!document.hidden) syncReview();
+		});
 
 		const observer = new MutationObserver((mutations) => {
 			// Ignore our own panel updates, otherwise the status text feeds the
