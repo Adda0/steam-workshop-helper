@@ -448,6 +448,8 @@
   var subsBody = null;
   var SUBS_KEY = "mySubscriptions";
   var mySubs = GM_getValue(SUBS_KEY, null);
+  var BULK_UNDO_KEY = "lastBulkSubscribe";
+  var lastBulk = GM_getValue(BULK_UNDO_KEY, null);
   var itemPages = /* @__PURE__ */ new Map();
   var collected = /* @__PURE__ */ new Map();
   var collectedPages = 0;
@@ -1531,6 +1533,45 @@
     const statusText = document.createElement("div");
     setText(statusText, status2);
     subsBody.append(summary, refresh, statusText);
+    if (lastBulk?.items.length > 0) {
+      const undoRow = document.createElement("div");
+      const undoLabel = document.createElement("span");
+      undoLabel.textContent = `Last bulk subscribe: ${lastBulk.items.length} items at ${new Date(lastBulk.at).toLocaleString()}. `;
+      const undoButton = makeDialogButton("subs-undo-bulk", "Undo Bulk Subscribe", async () => {
+        undoButton.disabled = true;
+        const sessionid = steamSessionId();
+        if (!sessionid) {
+          setText(statusText, "Steam session not found; reload the page.");
+          undoButton.disabled = false;
+          return;
+        }
+        const remaining = [];
+        let undone = 0;
+        for (let index = 0; index < lastBulk.items.length; index++) {
+          const item = lastBulk.items[index];
+          setText(statusText, `Unsubscribing ${index + 1}/${lastBulk.items.length}…`);
+          try {
+            await requestUnsubscribe(item, sessionid);
+            undone++;
+            if (mySubs) {
+              mySubs = { ...mySubs, items: mySubs.items.filter((other) => other.id !== item.id) };
+              GM_setValue(SUBS_KEY, mySubs);
+            }
+          } catch (error) {
+            console.error(`[HideSubscribed] undoing the subscription to ${item.id} failed:`, error);
+            remaining.push(item);
+          }
+        }
+        lastBulk = remaining.length > 0 ? { ...lastBulk, items: remaining } : null;
+        GM_setValue(BULK_UNDO_KEY, lastBulk);
+        updateReviewButtons();
+        renderSubscriptions(
+          `Undone ${undone}` + (remaining.length > 0 ? `, ${remaining.length} failed; undo again to retry.` : ".")
+        );
+      });
+      undoRow.append(undoLabel, undoButton);
+      subsBody.append(undoRow);
+    }
     if (mySubs) {
       const filter = document.createElement("input");
       filter.id = "hide-subscribed-subs-filter";
@@ -2179,6 +2220,7 @@
     const run = ++subscribeRun;
     let subscribed = 0;
     let failed = 0;
+    const doneItems = [];
     for (let index = 0; index < items.length; index++) {
       const item = items[index];
       subscribeProgress = `Subscribing ${index + 1}/${items.length}`;
@@ -2187,6 +2229,7 @@
         await requestSubscribe(item, sessionid);
         if (run !== subscribeRun) return;
         markItemSubscribed(item);
+        doneItems.push(item);
         subscribed++;
       } catch (error) {
         if (run !== subscribeRun) return;
@@ -2197,6 +2240,10 @@
     }
     if (run !== subscribeRun) return;
     subscribing = false;
+    if (doneItems.length > 0) {
+      lastBulk = { at: Date.now(), items: doneItems.map(({ id, title, appid }) => ({ id, title, appid })) };
+      GM_setValue(BULK_UNDO_KEY, lastBulk);
+    }
     applyFilter();
     showSubscribeNotice(`Subscribed ${subscribed}` + (failed ? `, ${failed} Failed` : ""));
   }
