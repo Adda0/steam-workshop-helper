@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.4.0
+// @version      2.4.1
 // @description  Adds a toggle to hide items you're already subscribed to on Steam Workshop browse pages, user workshop lists and collections, plus a button to open all listed items
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -63,8 +63,6 @@
     const COLLECTION_SUBSCRIBED_SELECTOR = '.general_btn.subscribe.toggled';
     const ITEM_ID_RE = /\/sharedfiles\/filedetails\/\?id=(\d+)/;
     const MULTI = Symbol('multiple items');
-    // A collection can hold hundreds of items; ask before opening that many tabs.
-    const OPEN_CONFIRM_FROM = 20;
 
     let hideEnabled = GM_getValue(STORAGE_KEY, false);
     let debugMode = false;
@@ -183,11 +181,8 @@
 
     function openListedItems() {
         if (visibleItemUrls.length === 0) return;
-        // Collections reach hundreds of items; confirm so a stray click cannot
-        // flood the browser with tabs (and so the gesture keeps window.open
-        // allowed when the user confirms).
-        if (visibleItemUrls.length >= OPEN_CONFIRM_FROM &&
-            !confirm(`Open ${visibleItemUrls.length} workshop item tabs?`)) return;
+        // Synchronous loop inside the click handler, so the browser's popup
+        // blocker sees every window.open as part of the same user gesture.
         for (const url of visibleItemUrls) window.open(url, '_blank');
     }
 

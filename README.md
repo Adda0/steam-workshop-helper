@@ -10,9 +10,8 @@ A small panel in the bottom-left corner offers two actions:
   hiding is on disappear right away. The panel shows how many items on the page
   you are subscribed to (`3/30 subscribed`).
 - **Open Listed Items (N)** opens the `N` items currently shown on the page in
-  new tabs - or, while hiding is on, only the unsubscribed ones. Pages listing
-  20 or more items ask for confirmation first, since browsers may also need you
-  to allow multiple pop-ups for the site.
+  new tabs - or, while hiding is on, only the unsubscribed ones. Your browser
+  may need you to allow multiple pop-ups for the site.
 
 ## Supported pages
 
