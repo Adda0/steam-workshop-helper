@@ -19,6 +19,7 @@ export default [
 				URL: 'readonly',
 				Option: 'readonly',
 				URLSearchParams: 'readonly',
+				Blob: 'readonly',
 				fetch: 'readonly',
 				GM_getValue: 'readonly',
 				GM_setValue: 'readonly',

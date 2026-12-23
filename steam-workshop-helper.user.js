@@ -335,6 +335,19 @@
 	let compareButton = null;
 	let compareDialog = null;
 	let compareBody = null;
+	// Private notes and tags by item ID. They live in script storage, so the
+	// manager can export and import them for backup.
+	const NOTES_KEY = 'itemNotes';
+	let itemNotes = new Map(Object.entries(GM_getValue(NOTES_KEY, {})));
+	let notesButton = null;
+	let notesDialog = null;
+	let notesList = null;
+	let noteEditor = null;
+	let noteEditorTitle = null;
+	let noteText = null;
+	let noteTags = null;
+	let noteDeleteButton = null;
+	let noteEditingId = null;
 	// Item IDs the preview fetched the page of: -> the parsed page, or null when
 	// it did not load, so a broken page is not retried on every render.
 	const itemPages = new Map();
@@ -583,6 +596,15 @@
 			});
 		}
 		if (cardInfo && d) lines.push(infoLine(d));
+		const note = itemNotes.get(item.id);
+		if (note) {
+			const tags = (note.tags ?? []).map((tag) => `#${tag}`).join(' ');
+			lines.push({
+				className: 'swh-note-info',
+				text: [note.note, tags].filter(Boolean).join(' '),
+				title: 'Your private note',
+			});
+		}
 		return lines;
 	}
 
@@ -646,6 +668,9 @@
 			actions = document.createElement('div');
 			actions.className = 'swh-card-actions';
 			actions.append(
+				cardAction('note', 'note', 'Add a private note or tags to this item', () =>
+					openNoteEditor(actions.item),
+				),
 				cardAction('compare', 'compare', 'Compare this item with up to two others', () =>
 					toggleCompare(actions.item),
 				),
@@ -669,6 +694,7 @@
 			selected ? 'Remove this item from the comparison' : 'Compare this item with up to two others',
 		);
 		setControlDisabled(compare, !selected && compareSelection.size >= COMPARE_MAX);
+		actions.querySelector('[data-action="note"]').classList.toggle('swh-active', itemNotes.has(item.id));
 	}
 
 	function toggleCompare(item) {
@@ -740,6 +766,87 @@
 			console.error('[HideSubscribed] fetching comparison details failed:', error);
 		}
 		renderCompare();
+	}
+
+	function saveNotes() {
+		GM_setValue(NOTES_KEY, Object.fromEntries(itemNotes));
+		applyFilter();
+		if (notesDialog?.open) renderNotes();
+	}
+
+	function openNoteEditor(item) {
+		noteEditingId = item.id;
+		const existing = itemNotes.get(item.id);
+		setText(noteEditorTitle, `Note: ${item.title || item.id}`);
+		noteText.value = existing?.note ?? '';
+		noteTags.value = (existing?.tags ?? []).join(', ');
+		noteDeleteButton.style.display = existing ? '' : 'none';
+		notesDialog?.close();
+		noteEditor.showModal();
+		noteText.focus();
+	}
+
+	function saveNote() {
+		const note = noteText.value.trim();
+		const tags = [
+			...new Set(
+				noteTags.value
+					.split(',')
+					.map((tag) => tag.trim())
+					.filter(Boolean),
+			),
+		];
+		if (note || tags.length > 0) itemNotes.set(noteEditingId, { note, tags });
+		else itemNotes.delete(noteEditingId);
+		saveNotes();
+		noteEditor.close();
+	}
+
+	function renderNotes() {
+		const rows = [...itemNotes].map(([id, { note, tags }]) => {
+			const row = document.createElement('div');
+			row.className = 'swh-list-row';
+			const link = bbLink(ITEM_URL_PREFIX + id);
+			link.textContent = id;
+			const text = document.createElement('span');
+			text.textContent = [note, ...(tags ?? []).map((tag) => `#${tag}`)].filter(Boolean).join(' ');
+			const edit = makeDialogButton('', 'Edit', () => openNoteEditor({ id, title: id }));
+			row.append(link, text, edit);
+			return row;
+		});
+		notesList.replaceChildren(...rows);
+		if (rows.length === 0) notesList.textContent = 'No notes yet. Use the pencil on any card.';
+	}
+
+	function downloadJson(name, data) {
+		const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+		const link = document.createElement('a');
+		link.href = url;
+		link.download = name;
+		link.click();
+		setTimeout(() => URL.revokeObjectURL(url), 1000);
+	}
+
+	// Resolves to the parsed file, or null when cancelled or unreadable.
+	function pickJsonFile() {
+		return new Promise((resolve) => {
+			const input = document.createElement('input');
+			input.type = 'file';
+			input.accept = '.json,application/json';
+			input.addEventListener('change', async () => {
+				try {
+					resolve(JSON.parse(await input.files[0].text()));
+				} catch {
+					resolve(null);
+				}
+			});
+			input.click();
+		});
+	}
+
+	function openNotes() {
+		renderNotes();
+		notesDialog.showModal();
 	}
 
 	function compareItems(a, b) {
@@ -1903,6 +2010,7 @@
 		review: '<rect x="3" y="5" width="12" height="14" rx="1"/><path d="M18 7v10M21 9v6"/>',
 		eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
 		compare: '<rect x="3" y="4" width="7" height="16" rx="1"/><rect x="14" y="4" width="7" height="16" rx="1"/>',
+		note: '<path d="M4 20l4-1L19 8l-3-3L5 16z"/><path d="m13 6 3 3"/>',
 		resume: '<path d="m7 4 12 8-12 8z"/>',
 		next: '<path d="m5 5 9 7-9 7zM19 5v14"/>',
 		finish: '<path d="m5 12 5 5 9-10"/>',
@@ -2169,6 +2277,7 @@
 		setControlDisabled(railButtons.notInterested, notInterested.size === 0);
 		setControlLabel(railButtons.compare, compareButton.textContent);
 		setControlDisabled(railButtons.compare, compareSelection.size < 2);
+		setControlLabel(railButtons.notes, notesButton.textContent);
 		setControlLabel(railButtons.subscribe, subscribeAllButton.textContent);
 		setControlDisabled(railButtons.subscribe, subscribeAllButton.disabled);
 		setControlLabel(railButtons.copy, copyButton.textContent);
@@ -2197,6 +2306,7 @@
 			makeRailButton('resume', 'resume', resumeReview),
 			makeRailButton('notInterested', 'reject', openNotInterested),
 			makeRailButton('compare', 'compare', openCompare),
+			makeRailButton('notes', 'note', openNotes),
 			makeRailButton('subscribe', 'subscribe', subscribeToListedItems),
 			makeRailButton('copy', 'copy', copyListedItems),
 			makeRailButton('copyConfig', 'settings', (event) => openConfig(event.currentTarget, 'copy')),
@@ -2248,6 +2358,7 @@
 		setText(compareButton, `Compare Selected (${compareSelection.size})`);
 		compareButton.style.display = compareSelection.size > 0 ? '' : 'none';
 		setControlDisabled(compareButton, compareSelection.size < 2);
+		setText(notesButton, `Notes & Tags (${itemNotes.size})`);
 		updateRailButtons();
 	}
 
@@ -2545,6 +2656,11 @@
 		compareButton.title = 'Show the items picked on cards side by side: update, size, subscribers and ratios';
 		compareButton.style.cssText = listButtonStyle;
 		compareButton.addEventListener('click', openCompare);
+		notesButton = document.createElement('button');
+		notesButton.id = 'hide-subscribed-notes';
+		notesButton.title = 'Your private notes and tags, with JSON export and import';
+		notesButton.style.cssText = listButtonStyle;
+		notesButton.addEventListener('click', openNotes);
 		updateReviewButtons();
 		subscribeAllButton = document.createElement('button');
 		subscribeAllButton.id = 'hide-subscribed-subscribe-all';
@@ -2724,6 +2840,7 @@
 			reviewStartRow,
 			notInterestedButton,
 			compareButton,
+			notesButton,
 			subscribeAllButton,
 			copyRow,
 			detailsRow,
@@ -2771,6 +2888,55 @@
 		compareBody = document.createElement('div');
 		compareBody.className = 'swh-dialog-body';
 		compareDialog.append(compareBody);
+
+		notesDialog = makeDialog('notes', 'Notes & Tags', 'Close the notes').dialog;
+		notesList = document.createElement('div');
+		notesList.className = 'swh-dialog-body';
+		const notesActions = document.createElement('div');
+		notesActions.className = 'swh-dialog-row';
+		notesActions.append(
+			makeDialogButton('notes-export', 'Export JSON', () =>
+				downloadJson('workshop-notes.json', { version: 1, notes: Object.fromEntries(itemNotes) }),
+			),
+			makeDialogButton('notes-import', 'Import JSON', async () => {
+				const data = await pickJsonFile();
+				if (!data || typeof data.notes !== 'object' || !data.notes) return;
+				for (const [id, value] of Object.entries(data.notes)) {
+					if (!value || typeof value.note !== 'string') continue;
+					itemNotes.set(id, {
+						note: value.note,
+						tags: Array.isArray(value.tags) ? value.tags.filter((tag) => typeof tag === 'string') : [],
+					});
+				}
+				saveNotes();
+			}),
+		);
+		notesDialog.append(notesList, notesActions);
+
+		const editor = makeDialog('note-editor', 'Item Note', 'Close without saving');
+		noteEditor = editor.dialog;
+		noteEditorTitle = editor.title;
+		noteText = document.createElement('textarea');
+		noteText.id = 'hide-subscribed-note-text';
+		noteText.className = 'swh-note-input';
+		noteText.rows = 4;
+		noteText.placeholder = 'Breaks with X, try next run…';
+		noteTags = document.createElement('input');
+		noteTags.id = 'hide-subscribed-note-tags';
+		noteTags.className = 'swh-note-input';
+		noteTags.placeholder = 'tags, comma separated';
+		noteDeleteButton = makeDialogButton('note-delete', 'Delete Note', () => {
+			itemNotes.delete(noteEditingId);
+			saveNotes();
+			noteEditor.close();
+		});
+		const editorBody = document.createElement('div');
+		editorBody.className = 'swh-dialog-body';
+		editorBody.append(noteText, noteTags);
+		const editorActions = document.createElement('div');
+		editorActions.className = 'swh-dialog-row';
+		editorActions.append(noteDeleteButton, makeDialogButton('note-save', 'Save Note', saveNote));
+		noteEditor.append(editorBody, editorActions);
 
 		createRailPanel();
 		const style = document.createElement('style');
@@ -3206,6 +3372,18 @@
 			#hide-subscribed-container .swh-compare-table td {
 				color: #c6d4df;
 			}
+			#hide-subscribed-container .swh-note-input {
+				box-sizing: border-box;
+				width: 100%;
+				padding: 6px;
+				color: #c6d4df;
+				background: #2a475e;
+				border: none;
+				border-radius: 2px;
+				font-family: inherit;
+				font-size: 13px;
+				resize: vertical;
+			}
 			.swh-card-action .swh-icon {
 				width: 16px;
 				height: 16px;
@@ -3229,6 +3407,8 @@
 			notInterestedDialog,
 			reviewChoice,
 			compareDialog,
+			notesDialog,
+			noteEditor,
 			style,
 		);
 		document.body.appendChild(panel);
