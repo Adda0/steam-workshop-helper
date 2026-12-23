@@ -2578,11 +2578,11 @@ ${text}`;
       refresh.disabled = true;
       try {
         trackCollection(id, title, await fetchCollectionIds(id));
+        renderTracked(list);
       } catch (error) {
         console.error("[HideSubscribed] refreshing a tracked collection failed:", error);
         label.textContent = `${title}: refresh failed, kept the old list. `;
-      } finally {
-        renderTracked(list);
+        refresh.disabled = false;
       }
     });
     const remove = makeDialogButton(null, "Remove", () => {
