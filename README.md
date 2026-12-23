@@ -30,13 +30,18 @@ A small panel in the bottom-left corner offers these actions:
 - **Open Listed Items (N)** opens the `N` items the filter keeps in new tabs: all items while it is off, otherwise the
   unsubscribed ones (or the subscribed ones in **Only subscribed** mode; dimmed items are not listed). Your browser may
   need you to allow multiple pop-ups for the site.
-- **Review One by One (N)** goes through the same `N` items in a single tab instead of opening them all at once. Each
-  item page then shows **Next Item (3/30)**: click it when you are done with the item, and the next one loads in the
-  same tab. Only one page loads at a time and nothing is fetched ahead, which is easy on your browser and on Steam. The
-  browser's Back button returns to earlier items; **✕** stops the review and forgets the rest.
+- **Review One by One (N)** goes through the same `N` items one at a time instead of opening them all at once. Each item
+  shows as a light preview over the list: image, last update, size, subscribers, tags and the full description.
+  - **Next Item (3/30)** moves on when you are done with an item; **Previous** goes back.
+  - **Subscribe** subscribes to the item without leaving the preview. Its required items are not subscribed.
+  - **Full Page** opens the item's Steam page, e.g. for screenshots, required items or comments. The page has its own
+    **Next Item** button, which loads the next one in the same tab, so you can also review on full pages throughout.
+    **✕** next to it stops the review and forgets the rest.
 
-  The review is remembered, so you can close the tab and pick it up later with **Resume Review (N Left)** on any list.
-  There is one review at a time: starting another replaces it.
+  Previews come from the Steam Web API, 100 items per request, so no item page loads unless you ask for it.
+
+  Closing the preview (**✕** or **Escape**) keeps your place: **Resume Review (N Left)** continues from there on any
+  list, even after a browser restart. There is one review at a time: starting another replaces it.
 
 - **Subscribe to Listed (N)** subscribes to the `N` unsubscribed items among them, including items from collected
   pages, and skips those already subscribed. It requests one item at a time and reports progress and failures; retry

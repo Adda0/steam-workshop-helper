@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.14.0
+// @version      2.15.0
 // @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, review one by one, copy or subscribe to listed items across pages; copy Web API details, show them on cards and sort/filter by them, game version included; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -263,16 +263,24 @@
 	let collectButton = null;
 	let forgetButton = null;
 	let collectCount = GM_getValue(COLLECT_COUNT_KEY, 5);
-	// Items to go through one at a time in a single tab: { items: [{ id, title }],
-	// position }, or null. Stored, so the review tab and later visits see it.
+	// Items to go through one at a time: { items: [{ id, title }], position }, or
+	// null. Stored, so the preview, the full-page tab and later visits share it.
 	const REVIEW_KEY = 'reviewQueue';
 	const REVIEW_TAB = 'steam-workshop-helper-review';
+	// Asks Steam's image server for a scaled-down copy; originals can be megabytes.
+	const PREVIEW_IMAGE_QUERY = '?imw=640&imh=360&ima=fit&impolicy=Letterbox&letterbox=false';
 	let review = GM_getValue(REVIEW_KEY, null);
 	let reviewButton = null;
 	let resumeButton = null;
 	let reviewRow = null;
 	let reviewNextButton = null;
 	let reviewStopButton = null;
+	let preview = null;
+	let previewParts = null;
+	let previewLoading = false;
+	let previewFailed = false;
+	// Item ID -> 'busy' or 'failed', for subscribing from the preview.
+	const previewSubscribes = new Map();
 	// Items of other pages of the same listing, by ID, for open and copy.
 	const collected = new Map();
 	let collectedPages = 0;
@@ -885,12 +893,12 @@
 	function startReview() {
 		if (listedItems.length === 0) return;
 		saveReview({ items: listedItems.map(({ id, title }) => ({ id, title })), position: 0 });
-		window.open(ITEM_URL_PREFIX + review.items[0].id, REVIEW_TAB);
+		openPreview();
 	}
 
 	function resumeReview() {
 		syncReview();
-		if (review) window.open(ITEM_URL_PREFIX + review.items[review.position].id, REVIEW_TAB);
+		if (review) openPreview();
 	}
 
 	// The page itself says where the review is, so the browser's Back button
@@ -912,6 +920,283 @@
 		}
 		saveReview({ ...review, position: index + 1 });
 		location.assign(ITEM_URL_PREFIX + next.id);
+	}
+
+	// The preview shows Web API details instead of loading item pages: one
+	// request covers DETAILS_BATCH items, against ~100 requests per item page.
+	function openPreview() {
+		previewFailed = false;
+		if (!preview.open) preview.showModal();
+		updatePreview();
+		previewParts.next.focus();
+	}
+
+	function movePreview(step) {
+		const position = review.position + step;
+		previewFailed = false;
+		saveReview(position < review.items.length ? { ...review, position } : null);
+	}
+
+	async function loadPreviewDetails() {
+		previewLoading = true;
+		const start = review.position - (review.position % DETAILS_BATCH);
+		try {
+			await fetchDetails(review.items.slice(start, start + DETAILS_BATCH), () => {});
+		} catch (error) {
+			console.error('[HideSubscribed] fetching preview details failed:', error);
+			previewFailed = true;
+		}
+		previewLoading = false;
+		updatePreview();
+	}
+
+	function isKnownSubscribed(id) {
+		const card = cardsById.get(id);
+		return subscribedItemIds.has(id) || Boolean(collected.get(id)?.subscribed || (card && isSubscribed(card)));
+	}
+
+	async function subscribeFromPreview() {
+		const { id } = review.items[review.position];
+		previewSubscribes.set(id, 'busy');
+		updatePreview();
+		// The button is disabled now, which would drop the keyboard focus.
+		previewParts.next.focus();
+		try {
+			await requestSubscribe({ id, appid: itemDetails.get(id).consumer_app_id }, steamSessionId());
+			markItemSubscribed({ id });
+			previewSubscribes.delete(id);
+			applyFilter();
+		} catch (error) {
+			console.error(`[HideSubscribed] subscribing to ${id} failed:`, error);
+			previewSubscribes.set(id, 'failed');
+		}
+		updatePreview();
+	}
+
+	function previewMeta(details) {
+		return [
+			`Updated ${new Date(details.time_updated * 1000).toLocaleDateString()}`,
+			`${(Number(details.file_size) / 1e6).toFixed(1)} MB`,
+			`${details.subscriptions.toLocaleString()} subscribers`,
+			...details.tags.map(({ tag }) => tag),
+		].join(' · ');
+	}
+
+	function updatePreview() {
+		if (!preview?.open) return;
+		if (!review) {
+			preview.close();
+			return;
+		}
+		const { items, position } = review;
+		const item = items[position];
+		const details = itemDetails.get(item.id);
+		if (details === undefined && !previewLoading && !previewFailed) loadPreviewDetails();
+
+		const { title, body, image, meta, description, previous, subscribe, next } = previewParts;
+		const shown = `${item.id}:${details !== undefined || previewFailed}`;
+		if (preview.dataset.shown !== shown) {
+			preview.dataset.shown = shown;
+			title.textContent = details?.title || item.title || item.id;
+			// Dropping src first keeps the previous item's image from lingering.
+			image.removeAttribute('src');
+			image.style.display = details?.preview_url ? '' : 'none';
+			if (details?.preview_url) image.src = details.preview_url + PREVIEW_IMAGE_QUERY;
+			if (details) {
+				meta.textContent = previewMeta(details);
+				description.replaceChildren(renderBBCode(details.description));
+			} else {
+				meta.textContent =
+					details === undefined && !previewFailed
+						? 'Loading…'
+						: 'Steam provided no details; use Full Page instead.';
+				description.replaceChildren();
+			}
+			body.scrollTop = 0;
+		}
+
+		const subscribed = isKnownSubscribed(item.id);
+		const state = previewSubscribes.get(item.id);
+		subscribe.textContent = subscribed
+			? '✓ Subscribed'
+			: { busy: 'Subscribing…', failed: 'Subscribe Failed, Retry' }[state] || 'Subscribe';
+		subscribe.disabled = subscribed || state === 'busy' || !details;
+		previous.disabled = position === 0;
+		next.textContent = `${position + 1 < items.length ? 'Next Item' : 'Finish Review'} (${position + 1}/${items.length})`;
+	}
+
+	function createPreview() {
+		const makeButton = (name, text, onClick) => {
+			const control = document.createElement('button');
+			control.type = 'button';
+			control.id = `hide-subscribed-preview-${name}`;
+			control.className = 'swh-review-button';
+			control.textContent = text;
+			control.addEventListener('click', onClick);
+			return control;
+		};
+		const makePart = (tag, name) => {
+			const part = document.createElement(tag);
+			part.id = `hide-subscribed-preview-${name}`;
+			return part;
+		};
+		previewParts = {
+			title: makePart('strong', 'title'),
+			close: makeButton('close', '', () => preview.close()),
+			body: makePart('div', 'body'),
+			image: makePart('img', 'image'),
+			meta: makePart('div', 'meta'),
+			description: makePart('div', 'description'),
+			previous: makeButton('previous', 'Previous', () => movePreview(-1)),
+			subscribe: makeButton('subscribe', 'Subscribe', subscribeFromPreview),
+			page: makeButton('page', 'Full Page', () =>
+				window.open(ITEM_URL_PREFIX + review.items[review.position].id, REVIEW_TAB),
+			),
+			next: makeButton('next', '', () => movePreview(1)),
+		};
+		const { title, close, body, image, meta, description, previous, subscribe, page, next } = previewParts;
+		close.append(icon('stop'));
+		setControlLabel(close, 'Close the preview; Resume Review continues from this item');
+		subscribe.title = 'Subscribe to this item, without its required items';
+		page.title = 'Open the item’s Steam page in the review tab, where the review can continue too';
+		image.alt = '';
+		const heading = makePart('div', 'heading');
+		heading.append(title, close);
+		body.append(image, meta, description);
+		const actions = makePart('div', 'actions');
+		actions.append(previous, subscribe, page, next);
+		preview = document.createElement('dialog');
+		preview.id = 'hide-subscribed-preview';
+		// Keeps the panel's own tooltip from showing over the dialog.
+		preview.title = '';
+		preview.setAttribute('aria-labelledby', title.id);
+		preview.append(heading, body, actions);
+	}
+
+	function webUrl(value) {
+		try {
+			const url = new URL(value.trim().split(/\s/)[0]);
+			return /^https?:$/.test(url.protocol) ? url.href : null;
+		} catch {
+			return null;
+		}
+	}
+
+	// The class keeps findCards() from taking links in a description for items.
+	function bbLink(url) {
+		const href = webUrl(url);
+		if (!href) return document.createElement('span');
+		const link = document.createElement('a');
+		link.className = 'bb_link';
+		link.href = href;
+		link.target = '_blank';
+		link.rel = 'noopener noreferrer';
+		return link;
+	}
+
+	// Tags whose content is not BBCode.
+	const BB_RAW = {
+		noparse: (text) => text,
+		code: (text) => {
+			const code = document.createElement('pre');
+			code.textContent = text;
+			return code;
+		},
+		img: (text) => {
+			const src = webUrl(text);
+			if (!src) return '';
+			const image = document.createElement('img');
+			image.loading = 'lazy';
+			image.alt = '';
+			image.src = src;
+			return image;
+		},
+		previewyoutube: (text, value = '') => {
+			const link = bbLink(`https://www.youtube.com/watch?v=${encodeURIComponent(value.split(';')[0])}`);
+			link.textContent = 'YouTube video';
+			return link;
+		},
+	};
+	const BB_ELEMENTS = {
+		h1: 'h3',
+		h2: 'h4',
+		h3: 'h5',
+		b: 'b',
+		i: 'i',
+		u: 'u',
+		strike: 's',
+		spoiler: 'span',
+		quote: 'blockquote',
+		list: 'ul',
+		olist: 'ol',
+		'*': 'li',
+		table: 'table',
+		tr: 'tr',
+		th: 'th',
+		td: 'td',
+		hr: 'hr',
+		url: 'a',
+	};
+	const BB_INLINE = new Set(['b', 'i', 'u', 'strike', 'spoiler', 'url', 'noparse', 'img', 'previewyoutube']);
+
+	// Builds nodes rather than HTML, so a description cannot inject markup.
+	// Unknown tags stay as text: authors write things like "[Hotfix]".
+	function renderBBCode(bbcode) {
+		const source = bbcode.replaceAll('\r', '');
+		const root = document.createElement('div');
+		const open = [{ tag: '', element: root }];
+		const add = (node) => open.at(-1).element.append(node);
+		let from = 0;
+		// Blocks break the line themselves; a newline next to one is not another.
+		let afterBlock = false;
+		const addText = (end) => {
+			const text = source.slice(from, end);
+			if (!text) return;
+			add(afterBlock ? text.replace(/^\n/, '') : text);
+			afterBlock = false;
+		};
+		const tagRe = /\[(\/?)([a-z0-9]+|\*)(?:=([^\]]*)|\s+\w+=[^\]]*)?\]/gi;
+		for (let match; (match = tagRe.exec(source));) {
+			const [, slash, name, value] = match;
+			const tag = name.toLowerCase();
+			const raw = Object.hasOwn(BB_RAW, tag);
+			if (!raw && !Object.hasOwn(BB_ELEMENTS, tag)) continue;
+			addText(match.index);
+			from = tagRe.lastIndex;
+			afterBlock = !BB_INLINE.has(tag);
+			if (slash) {
+				const depth = open.findLastIndex((entry) => entry.tag === tag);
+				if (depth > 0) open.length = depth;
+				continue;
+			}
+			if (raw) {
+				const close = new RegExp(`\\[/${tag}\\]`, 'gi');
+				close.lastIndex = from;
+				const end = close.exec(source)?.index ?? source.length;
+				add(BB_RAW[tag](source.slice(from, end), value));
+				from = tagRe.lastIndex = close.lastIndex || source.length;
+				continue;
+			}
+			if (tag === '*') {
+				// Starting an item ends the one before it.
+				const list = open.findLastIndex((entry) => entry.tag === 'list' || entry.tag === 'olist');
+				if (list < 0) {
+					add('• ');
+					afterBlock = false;
+					continue;
+				}
+				open.length = list + 1;
+			}
+			const element =
+				tag === 'url'
+					? bbLink(value ?? source.slice(from).split('[', 1)[0])
+					: document.createElement(BB_ELEMENTS[tag]);
+			if (tag === 'spoiler') element.className = 'swh-spoiler';
+			add(element);
+			if (tag !== 'hr') open.push({ tag, element });
+		}
+		addText(source.length);
+		return root;
 	}
 
 	function steamSessionId() {
@@ -943,6 +1228,25 @@
 		}, 4000);
 	}
 
+	async function requestSubscribe(item, sessionid) {
+		if (!item.appid) throw new Error('item has no app ID');
+		if (!sessionid) throw new Error('Steam session not found');
+		const response = await fetch('https://steamcommunity.com/sharedfiles/subscribe', {
+			method: 'POST',
+			credentials: 'same-origin',
+			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({
+				id: item.id,
+				appid: item.appid,
+				include_dependencies: 'false',
+				sessionid,
+			}),
+		});
+		if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
+		const data = await response.json();
+		if (Number(data.success) !== 1) throw new Error(`Steam answered success ${data.success}`);
+	}
+
 	async function subscribeToListedItems() {
 		if (subscribing) return;
 		// Freeze the targets: each success can hide its card and change listedItems.
@@ -964,23 +1268,8 @@
 			subscribeProgress = `Subscribing ${index + 1}/${items.length}`;
 			updateSubscribeAllButton();
 			try {
-				if (!item.appid) throw new Error('item has no app ID');
-				const response = await fetch('https://steamcommunity.com/sharedfiles/subscribe', {
-					method: 'POST',
-					credentials: 'same-origin',
-					headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-					body: new URLSearchParams({
-						id: item.id,
-						appid: item.appid,
-						include_dependencies: 'false',
-						sessionid,
-					}),
-				});
+				await requestSubscribe(item, sessionid);
 				if (run !== subscribeRun) return;
-				if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
-				const data = await response.json();
-				if (run !== subscribeRun) return;
-				if (Number(data.success) !== 1) throw new Error(`Steam answered success ${data.success}`);
 				markItemSubscribed(item);
 				subscribed++;
 			} catch (error) {
@@ -1407,6 +1696,7 @@
 	function refreshReview() {
 		updateReviewButtons();
 		scheduleApplyFilter();
+		updatePreview();
 	}
 
 	function updateSubscribeAllButton() {
@@ -1628,7 +1918,7 @@
 		reviewButton = document.createElement('button');
 		reviewButton.id = 'hide-subscribed-review-start';
 		reviewButton.title =
-			'Go through the listed items in one tab, loading each only when you ask for it; replaces an unfinished review';
+			'Go through the listed items one at a time in a light preview; replaces an unfinished review';
 		reviewButton.style.cssText = listButtonStyle + 'flex: 1;';
 		reviewButton.addEventListener('click', startReview);
 		resumeButton = document.createElement('button');
@@ -1850,6 +2140,7 @@
 		setControlLabel(reviewStopButton, 'Stop the review and forget its remaining items');
 		reviewStopButton.addEventListener('click', () => saveReview(null));
 		reviewRow.append(reviewNextButton, reviewStopButton);
+		createPreview();
 
 		createRailPanel();
 		const style = document.createElement('style');
@@ -1944,7 +2235,7 @@
 			#hide-subscribed-review > .swh-rail-button {
 				padding: 4px 0;
 			}
-			#hide-subscribed-review > .swh-review-button {
+			#hide-subscribed-container .swh-review-button {
 				padding: 6px 10px;
 				color: #fff;
 				background: #2a475e;
@@ -1957,6 +2248,125 @@
 			}
 			#hide-subscribed-review-next {
 				flex: 1;
+			}
+			#hide-subscribed-container .swh-review-button:disabled {
+				opacity: 0.5;
+				cursor: default;
+			}
+			#hide-subscribed-preview {
+				box-sizing: border-box;
+				width: min(860px, calc(100vw - 32px));
+				max-width: none;
+				height: min(900px, calc(100vh - 32px));
+				max-height: none;
+				padding: 14px;
+				color: #c6d4df;
+				background: #1b2838;
+				border: 1px solid #66c0f4;
+				border-radius: 4px;
+				font-size: 14px;
+				line-height: 1.45;
+			}
+			#hide-subscribed-preview[open] {
+				display: flex;
+				flex-direction: column;
+				gap: 10px;
+			}
+			#hide-subscribed-preview::backdrop {
+				background: rgba(0,0,0,0.65);
+			}
+			#hide-subscribed-preview-heading,
+			#hide-subscribed-preview-actions {
+				display: flex;
+				align-items: center;
+				gap: 6px;
+			}
+			#hide-subscribed-preview-title {
+				flex: 1;
+				color: #fff;
+				font-size: 18px;
+				overflow-wrap: anywhere;
+			}
+			#hide-subscribed-preview-actions {
+				flex-wrap: wrap;
+			}
+			#hide-subscribed-preview-next {
+				margin-left: auto;
+			}
+			#hide-subscribed-preview-body {
+				flex: 1;
+				min-height: 0;
+				overflow-y: auto;
+				overscroll-behavior: contain;
+				scrollbar-width: thin;
+			}
+			#hide-subscribed-preview-image {
+				display: block;
+				max-width: 100%;
+				max-height: 360px;
+				margin: 0 auto 10px;
+			}
+			#hide-subscribed-preview-meta {
+				margin-bottom: 10px;
+				color: #8f98a0;
+				font-size: 12px;
+			}
+			#hide-subscribed-preview-description {
+				white-space: pre-wrap;
+				overflow-wrap: anywhere;
+			}
+			#hide-subscribed-preview-description img {
+				max-width: 100%;
+			}
+			#hide-subscribed-preview-description a {
+				color: #67c1f5;
+				text-decoration: underline;
+			}
+			#hide-subscribed-preview-description :is(h3, h4, h5) {
+				margin: 10px 0 4px;
+				color: #67c1f5;
+				font-weight: bold;
+			}
+			#hide-subscribed-preview-description h3 {
+				font-size: 18px;
+			}
+			#hide-subscribed-preview-description h4 {
+				font-size: 16px;
+			}
+			#hide-subscribed-preview-description h5 {
+				font-size: 14px;
+			}
+			#hide-subscribed-preview-description :is(ul, ol) {
+				margin: 4px 0;
+				padding-left: 24px;
+				white-space: normal;
+			}
+			#hide-subscribed-preview-description ul {
+				list-style: disc;
+			}
+			#hide-subscribed-preview-description ol {
+				list-style: decimal;
+			}
+			#hide-subscribed-preview-description li {
+				white-space: pre-wrap;
+			}
+			#hide-subscribed-preview-description table {
+				border-collapse: collapse;
+				white-space: normal;
+			}
+			#hide-subscribed-preview-description :is(th, td) {
+				padding: 4px 8px;
+				border: 1px solid #4d6b80;
+			}
+			#hide-subscribed-preview-description :is(blockquote, pre) {
+				margin: 6px 0;
+				padding: 8px;
+				background: #14202c;
+				white-space: pre-wrap;
+			}
+			#hide-subscribed-preview-description .swh-spoiler:not(:hover) {
+				color: #000;
+				background: #000;
 			}
 			#hide-subscribed-container .swh-rail-button:disabled {
 				opacity: 0.4;
@@ -2057,7 +2467,7 @@
 			}
 		`;
 
-		panel.append(header, itemSubscribeButton, reviewRow, content, rail, style);
+		panel.append(header, itemSubscribeButton, reviewRow, content, rail, preview, style);
 		document.body.appendChild(panel);
 		updatePanelLayout();
 	}
