@@ -452,6 +452,8 @@
   var lastBulk = GM_getValue(BULK_UNDO_KEY, null);
   var UPDATES_KEY = "subscriptionUpdateTimes";
   var updateTimes = GM_getValue(UPDATES_KEY, {});
+  var SNAPSHOTS_KEY = "subscriptionSnapshots";
+  var snapshots = GM_getValue(SNAPSHOTS_KEY, {});
   var itemPages = /* @__PURE__ */ new Map();
   var collected = /* @__PURE__ */ new Map();
   var collectedPages = 0;
@@ -1697,6 +1699,92 @@ ${text}`;
       }
     });
     subsBody.append(findVanished, vanishedBox);
+    const snapshotBox = document.createElement("div");
+    const snapshotName = document.createElement("input");
+    snapshotName.id = "hide-subscribed-snapshot-name";
+    snapshotName.placeholder = "Snapshot name…";
+    const saveSnapshot = makeDialogButton("subs-save-snapshot", "Save Snapshot", () => {
+      if (!mySubs) {
+        setText(statusText, "Load your subscriptions from Steam first.");
+        return;
+      }
+      const name = snapshotName.value.trim() || `Snapshot ${Object.keys(snapshots).length + 1}`;
+      snapshots[name] = { at: Date.now(), items: mySubs.items };
+      GM_setValue(SNAPSHOTS_KEY, snapshots);
+      renderSubscriptions(`Saved “${name}” with ${mySubs.items.length} items.`);
+    });
+    subsBody.append(snapshotName, saveSnapshot, snapshotBox);
+    for (const [name, snapshot] of Object.entries(snapshots)) {
+      const row = document.createElement("div");
+      row.className = "swh-list-row";
+      const label = document.createElement("span");
+      label.textContent = `${name}: ${snapshot.items.length} items, ${new Date(snapshot.at).toLocaleDateString()} `;
+      const compareBox = document.createElement("div");
+      const compare = makeDialogButton(null, "Compare", () => {
+        if (!mySubs) {
+          setText(statusText, "Load your subscriptions from Steam first.");
+          return;
+        }
+        const current = new Set(mySubs.items.map((item) => item.id));
+        const inSnapshot = new Set(snapshot.items.map((item) => item.id));
+        const added = mySubs.items.filter((item) => !inSnapshot.has(item.id));
+        const removed = snapshot.items.filter((item) => !current.has(item.id));
+        compareBox.textContent = `Since “${name}”: ${added.length} new, ${removed.length} gone.
+` + (added.length > 0 ? `New: ${added.map((item) => item.title).join(", ")}
+` : "") + (removed.length > 0 ? `Gone: ${removed.map((item) => item.title).join(", ")}` : "");
+      });
+      const restore = makeDialogButton(null, "Restore Missing", async () => {
+        if (!mySubs) {
+          setText(statusText, "Load your subscriptions from Steam first.");
+          return;
+        }
+        const sessionid = steamSessionId();
+        if (!sessionid) {
+          setText(statusText, "Steam session not found; reload the page.");
+          return;
+        }
+        const current = new Set(mySubs.items.map((item) => item.id));
+        const missing = snapshot.items.filter((item) => !current.has(item.id));
+        if (missing.length === 0) {
+          setText(statusText, "Nothing to restore; the snapshot is fully subscribed.");
+          return;
+        }
+        restore.disabled = true;
+        let restored = 0;
+        let failed = 0;
+        for (let index = 0; index < missing.length; index++) {
+          const item = missing[index];
+          setText(statusText, `Restoring ${index + 1}/${missing.length}…`);
+          try {
+            await requestSubscribe(item, sessionid);
+            mySubs = { ...mySubs, items: [...mySubs.items, item] };
+            restored++;
+          } catch (error) {
+            console.error(`[HideSubscribed] restoring ${item.id} failed:`, error);
+            failed++;
+          }
+        }
+        GM_setValue(SUBS_KEY, mySubs);
+        updateReviewButtons();
+        renderSubscriptions(`Restored ${restored}` + (failed > 0 ? `, ${failed} failed.` : "."));
+      });
+      const exportButton = makeDialogButton(null, "Export", async () => {
+        try {
+          await navigator.clipboard.writeText(JSON.stringify({ name, ...snapshot }, null, 2));
+          exportButton.textContent = "Copied";
+        } catch (error) {
+          console.error("[HideSubscribed] exporting a snapshot failed:", error);
+          exportButton.textContent = "Copy failed";
+        }
+      });
+      const remove = makeDialogButton(null, "Delete", () => {
+        delete snapshots[name];
+        GM_setValue(SNAPSHOTS_KEY, snapshots);
+        renderSubscriptions(`Deleted “${name}”.`);
+      });
+      row.append(label, compare, restore, exportButton, remove, compareBox);
+      snapshotBox.append(row);
+    }
     if (mySubs) {
       const filter = document.createElement("input");
       filter.id = "hide-subscribed-subs-filter";
