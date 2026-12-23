@@ -13,6 +13,7 @@ const browserGlobals = {
 	console: 'readonly',
 	location: 'readonly',
 	MutationObserver: 'readonly',
+	ResizeObserver: 'readonly',
 	IntersectionObserver: 'readonly',
 	requestAnimationFrame: 'readonly',
 	getComputedStyle: 'readonly',

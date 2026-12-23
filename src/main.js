@@ -44,6 +44,7 @@ import {
 import { log } from './log.js';
 import { isRejected, notInterested, setNotInterested, syncNotInterested } from './not-interested.js';
 import { IS_DETAILS_PAGE, IS_PAGED_LIST, ITEM_SUBSCRIBE_SELECTOR, listingKey, pageAppId } from './page.js';
+import { makeMovable } from './panel-position.js';
 import { changeSeenMode, clearSeen, seenIds, startSeenTracking, watchSeen } from './seen.js';
 import { AGE_FILTERS, FILTER_MODES, saveSetting, SEEN_MODES, settings, VERSION_MODES } from './settings.js';
 import { sortComparator, SORTS } from './sorts.js';
@@ -1152,9 +1153,12 @@ function openConfig(anchor, kind) {
 
 	document.body.append(configPopover);
 	const rect = anchor.getBoundingClientRect();
-	const left = panel.getBoundingClientRect().right + 8;
-	configPopover.style.width = `${Math.min(300, window.innerWidth - left - 8)}px`;
-	configPopover.style.left = `${left}px`;
+	const { left, right } = panel.getBoundingClientRect();
+	// Right of the panel, unless only the left has the room.
+	const roomRight = document.documentElement.clientWidth - right - 16;
+	const width = Math.min(300, Math.max(left - 16, roomRight));
+	configPopover.style.width = `${width}px`;
+	configPopover.style.left = `${roomRight >= width ? right + 8 : left - 8 - width}px`;
 	configPopover.style.top = `${Math.max(8, Math.min(rect.top, window.innerHeight - configPopover.offsetHeight - 8))}px`;
 }
 
@@ -1173,6 +1177,8 @@ function setPanelMode(mode) {
 function updatePanelLayout() {
 	panel.dataset.panelMode = settings.panelMode;
 	panel.style.padding = settings.panelMode === 'rail' ? '6px' : '10px 14px';
+	// Without gaps the header's buttons fit the rail's width.
+	header.style.gap = settings.panelMode === 'rail' ? '0' : '8px';
 	status.style.display = settings.panelMode === 'rail' ? 'none' : '';
 	rail.style.display =
 		settings.panelMode === 'rail' && (hasList || itemSubscribeButton.style.display !== 'none') ? 'grid' : 'none';
@@ -1460,8 +1466,6 @@ function createFloatingPanel() {
 	panel.id = 'hide-subscribed-container';
 	panel.style.cssText = `
             position: fixed;
-            bottom: 20px;
-            left: 20px;
             z-index: 999999;
             display: flex;
             flex-direction: column;
@@ -1550,14 +1554,20 @@ function createFloatingPanel() {
 	layoutButton.className = 'swh-header-button';
 	layoutButton.addEventListener('click', () => setPanelMode(settings.panelMode === 'rail' ? 'wide' : 'rail'));
 
+	const moveButton = document.createElement('button');
+	moveButton.id = 'hide-subscribed-move';
+	moveButton.type = 'button';
+	moveButton.className = 'swh-header-button';
+	moveButton.append(icon('move'));
+	setControlLabel(moveButton, 'Drag to move the panel, click to send it to the other side');
+
 	header = document.createElement('div');
 	header.id = 'hide-subscribed-header';
 	header.style.cssText = `
             display: flex;
             align-items: center;
-            gap: 8px;
         `;
-	header.append(status, layoutButton, collapseButton);
+	header.append(status, moveButton, layoutButton, collapseButton);
 
 	const listButtonStyle = `
             color: #ffffff;
@@ -1916,6 +1926,13 @@ function createFloatingPanel() {
 				border: none;
 				border-radius: 2px;
 				cursor: pointer;
+			}
+			#hide-subscribed-container #hide-subscribed-move {
+				cursor: move;
+			}
+			#hide-subscribed-container[data-panel-mode="rail"] .swh-header-button {
+				width: 23px;
+				padding: 2px 1px;
 			}
 			#hide-subscribed-container .swh-rail-button {
 				box-sizing: border-box;
@@ -2354,6 +2371,7 @@ function createFloatingPanel() {
 	);
 	document.body.appendChild(panel);
 	updatePanelLayout();
+	makeMovable(panel, header, moveButton, closeConfig);
 }
 
 function init() {

@@ -527,6 +527,7 @@ ${text}`;
     sort: '<path d="M8 5v14m0 0-4-4m4 4 4-4M16 19V5m0 0-4 4m4-4 4 4"/>',
     pages: '<rect x="7" y="5" width="13" height="16" rx="1"/><path d="M4 18V3h10M11 10h5M11 14h5"/>',
     rail: '<rect x="3" y="3" width="5" height="18" rx="1"/><path d="M12 6h9M12 12h9M12 18h9"/>',
+    move: '<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>',
     wide: '<rect x="2" y="5" width="20" height="14" rx="1"/><path d="M6 9h12M6 13h8"/>',
     collapse: '<path d="m6 9 6 6 6-6"/>',
     expand: '<path d="m6 15 6-6 6 6"/>'
@@ -833,6 +834,8 @@ ${text}`;
     filterEnabled: { key: "hideSubscribedItems", fallback: false },
     filterMode: { key: "filterMode", fallback: "hide", options: Object.keys(FILTER_MODES) },
     panelMode: { key: "panelMode", fallback: "wide", options: ["wide", "collapsed", "rail"] },
+    // Distances from the edges the panel was dropped closest to.
+    panelPosition: { key: "panelPosition", fallback: { side: "left", x: 20, edge: "bottom", y: 20 } },
     copyFormat: { key: "copyFormat", fallback: "ids", options: Object.keys(COPY_FORMATS) },
     copyTitles: { key: "copyTitles", fallback: false },
     collectCount: { key: "collectPageCount", fallback: 5 },
@@ -1572,6 +1575,80 @@ ${text}`;
   var debugMode = false;
   function log(...args) {
     if (debugMode) console.log("[HideSubscribed]", ...args);
+  }
+
+  // src/panel-position.js
+  var DRAG_THRESHOLD = 4;
+  function viewport() {
+    const { clientWidth: width, clientHeight: height } = document.documentElement;
+    return { width, height };
+  }
+  function nearestEdges({ left, top, width, height }, view) {
+    const right = view.width - left - width;
+    const bottom = view.height - top - height;
+    return {
+      side: right < left ? "right" : "left",
+      x: Math.max(0, Math.round(Math.min(left, right))),
+      edge: bottom <= top ? "bottom" : "top",
+      y: Math.max(0, Math.round(Math.min(top, bottom)))
+    };
+  }
+  function visibleDistance(distance, size, available) {
+    return Math.max(0, Math.min(distance, available - size));
+  }
+  function placePanel(panel2, { side, x, edge, y }) {
+    const view = viewport();
+    const distanceX = `${visibleDistance(x, panel2.offsetWidth, view.width)}px`;
+    const distanceY = `${visibleDistance(y, panel2.offsetHeight, view.height)}px`;
+    panel2.style.left = side === "left" ? distanceX : "auto";
+    panel2.style.right = side === "right" ? distanceX : "auto";
+    panel2.style.top = edge === "top" ? distanceY : "auto";
+    panel2.style.bottom = edge === "bottom" ? distanceY : "auto";
+  }
+  function makeMovable(panel2, handle, moveButton, onDragStart) {
+    let position = settings.panelPosition;
+    let start = null;
+    let dragged = false;
+    handle.style.touchAction = "none";
+    handle.style.userSelect = "none";
+    handle.style.cursor = "move";
+    handle.addEventListener("pointerdown", (event) => {
+      const control = event.target.closest("button");
+      if (event.button !== 0 || !event.isPrimary || control && control !== moveButton) return;
+      dragged = false;
+      start = { pointerX: event.clientX, pointerY: event.clientY, rect: panel2.getBoundingClientRect() };
+    });
+    document.addEventListener("pointermove", (event) => {
+      if (!start || !event.isPrimary) return;
+      const moveX = event.clientX - start.pointerX;
+      const moveY = event.clientY - start.pointerY;
+      if (!dragged) {
+        if (Math.hypot(moveX, moveY) < DRAG_THRESHOLD) return;
+        dragged = true;
+        handle.setPointerCapture(event.pointerId);
+        onDragStart();
+      }
+      const { left, top, width, height } = start.rect;
+      position = nearestEdges({ left: left + moveX, top: top + moveY, width, height }, viewport());
+      placePanel(panel2, position);
+    });
+    const finish = (event) => {
+      if (!start || !event.isPrimary) return;
+      start = null;
+      if (dragged) saveSetting("panelPosition", position);
+    };
+    document.addEventListener("pointerup", finish);
+    document.addEventListener("pointercancel", finish);
+    moveButton.addEventListener("click", (event) => {
+      if (dragged && event.detail > 0) return;
+      position = { ...position, side: position.side === "left" ? "right" : "left" };
+      saveSetting("panelPosition", position);
+      placePanel(panel2, position);
+    });
+    const place = () => placePanel(panel2, position);
+    window.addEventListener("resize", place);
+    new ResizeObserver(place).observe(panel2);
+    place();
   }
 
   // src/subscriptions.js
@@ -2936,9 +3013,11 @@ ${text}`;
     }
     document.body.append(configPopover);
     const rect = anchor.getBoundingClientRect();
-    const left = panel.getBoundingClientRect().right + 8;
-    configPopover.style.width = `${Math.min(300, window.innerWidth - left - 8)}px`;
-    configPopover.style.left = `${left}px`;
+    const { left, right } = panel.getBoundingClientRect();
+    const roomRight = document.documentElement.clientWidth - right - 16;
+    const width = Math.min(300, Math.max(left - 16, roomRight));
+    configPopover.style.width = `${width}px`;
+    configPopover.style.left = `${roomRight >= width ? right + 8 : left - 8 - width}px`;
     configPopover.style.top = `${Math.max(8, Math.min(rect.top, window.innerHeight - configPopover.offsetHeight - 8))}px`;
   }
   function setDetailsStatus(text) {
@@ -2954,6 +3033,7 @@ ${text}`;
   function updatePanelLayout() {
     panel.dataset.panelMode = settings.panelMode;
     panel.style.padding = settings.panelMode === "rail" ? "6px" : "10px 14px";
+    header.style.gap = settings.panelMode === "rail" ? "0" : "8px";
     status.style.display = settings.panelMode === "rail" ? "none" : "";
     rail.style.display = settings.panelMode === "rail" && (hasList || itemSubscribeButton.style.display !== "none") ? "grid" : "none";
     collapseButton.replaceChildren(icon(settings.panelMode === "collapsed" ? "expand" : "collapse"));
@@ -3222,8 +3302,6 @@ ${text}`;
     panel.id = "hide-subscribed-container";
     panel.style.cssText = `
             position: fixed;
-            bottom: 20px;
-            left: 20px;
             z-index: 999999;
             display: flex;
             flex-direction: column;
@@ -3301,14 +3379,19 @@ ${text}`;
     layoutButton.type = "button";
     layoutButton.className = "swh-header-button";
     layoutButton.addEventListener("click", () => setPanelMode(settings.panelMode === "rail" ? "wide" : "rail"));
+    const moveButton = document.createElement("button");
+    moveButton.id = "hide-subscribed-move";
+    moveButton.type = "button";
+    moveButton.className = "swh-header-button";
+    moveButton.append(icon("move"));
+    setControlLabel(moveButton, "Drag to move the panel, click to send it to the other side");
     header = document.createElement("div");
     header.id = "hide-subscribed-header";
     header.style.cssText = `
             display: flex;
             align-items: center;
-            gap: 8px;
         `;
-    header.append(status, layoutButton, collapseButton);
+    header.append(status, moveButton, layoutButton, collapseButton);
     const listButtonStyle = `
             color: #ffffff;
             border: none;
@@ -3631,6 +3714,13 @@ ${text}`;
 				border: none;
 				border-radius: 2px;
 				cursor: pointer;
+			}
+			#hide-subscribed-container #hide-subscribed-move {
+				cursor: move;
+			}
+			#hide-subscribed-container[data-panel-mode="rail"] .swh-header-button {
+				width: 23px;
+				padding: 2px 1px;
 			}
 			#hide-subscribed-container .swh-rail-button {
 				box-sizing: border-box;
@@ -4068,6 +4158,7 @@ ${text}`;
     );
     document.body.appendChild(panel);
     updatePanelLayout();
+    makeMovable(panel, header, moveButton, closeConfig);
   }
   function init() {
     createFloatingPanel();

@@ -28,6 +28,8 @@ const SETTINGS = {
 	filterEnabled: { key: 'hideSubscribedItems', fallback: false },
 	filterMode: { key: 'filterMode', fallback: 'hide', options: Object.keys(FILTER_MODES) },
 	panelMode: { key: 'panelMode', fallback: 'wide', options: ['wide', 'collapsed', 'rail'] },
+	// Distances from the edges the panel was dropped closest to.
+	panelPosition: { key: 'panelPosition', fallback: { side: 'left', x: 20, edge: 'bottom', y: 20 } },
 	copyFormat: { key: 'copyFormat', fallback: 'ids', options: Object.keys(COPY_FORMATS) },
 	copyTitles: { key: 'copyTitles', fallback: false },
 	collectCount: { key: 'collectPageCount', fallback: 5 },
