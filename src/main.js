@@ -1687,6 +1687,55 @@ function renderSubscriptions(status = '') {
 		}
 	});
 	subsBody.append(checkUpdates, updatesBox);
+	const vanishedBox = document.createElement('div');
+	const findVanished = makeDialogButton('subs-find-vanished', 'Find Vanished Mods', async () => {
+		if (!mySubs) {
+			setText(statusText, 'Load your subscriptions from Steam first.');
+			return;
+		}
+		findVanished.disabled = true;
+		vanishedBox.replaceChildren();
+		try {
+			await fetchDetails(mySubs.items, (text) => setText(statusText, text));
+			const vanished = mySubs.items.filter((item) => !itemDetails.get(item.id));
+			if (vanished.length === 0) {
+				setText(statusText, 'Every subscribed item is still on the Workshop.');
+				return;
+			}
+			setText(statusText, `${vanished.length} subscribed items are gone from the Workshop.`);
+			for (const item of vanished) {
+				const row = document.createElement('div');
+				row.className = 'swh-list-row';
+				const label = document.createElement('span');
+				// The Web API no longer returns these; the cached list kept the title.
+				label.textContent = `${item.title} (${item.id}) — removed or hidden `;
+				const unsubscribe = makeDialogButton(null, 'Unsubscribe', async () => {
+					unsubscribe.disabled = true;
+					try {
+						const sessionid = steamSessionId();
+						if (!sessionid) throw new Error('Steam session not found; reload the page.');
+						await requestUnsubscribe(item, sessionid);
+						mySubs = { ...mySubs, items: mySubs.items.filter((other) => other.id !== item.id) };
+						GM_setValue(SUBS_KEY, mySubs);
+						updateReviewButtons();
+						row.replaceChildren(`${item.title} — Unsubscribed ✓`);
+					} catch (error) {
+						console.error(`[HideSubscribed] unsubscribing from ${item.id} failed:`, error);
+						unsubscribe.disabled = false;
+						unsubscribe.textContent = 'Failed, Retry';
+					}
+				});
+				row.append(label, unsubscribe);
+				vanishedBox.append(row);
+			}
+		} catch (error) {
+			console.error('[HideSubscribed] finding vanished mods failed:', error);
+			setText(statusText, 'Checking for vanished mods failed; try again.');
+		} finally {
+			findVanished.disabled = false;
+		}
+	});
+	subsBody.append(findVanished, vanishedBox);
 	if (mySubs) {
 		const filter = document.createElement('input');
 		filter.id = 'hide-subscribed-subs-filter';
