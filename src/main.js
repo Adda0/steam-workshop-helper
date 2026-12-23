@@ -800,6 +800,15 @@ function infoLine(details) {
 }
 
 // The lines this script adds to a card.
+// Authors often warn about conflicts in the description. Surface the
+// sentence as a badge only; a heuristic must never hide an item.
+const CONFLICT_PATTERN = /incompatib|not compatible|conflicts? with|doesn'?t work with|do not use with/i;
+function conflictHint(description) {
+	if (!description || !CONFLICT_PATTERN.test(description)) return null;
+	const sentence = description.split(/(?<=[.!?\n])/).find((part) => CONFLICT_PATTERN.test(part));
+	return sentence?.trim().slice(0, 300) || null;
+}
+
 function noteLines(item) {
 	const d = itemDetails.get(item.id);
 	const lines = [];
@@ -813,6 +822,8 @@ function noteLines(item) {
 		});
 	}
 	if (cardInfo && d) lines.push(infoLine(d));
+	const conflict = d && conflictHint(d.description);
+	if (conflict) lines.push({ className: 'swh-note-badge', text: 'Conflict Hint', title: conflict });
 	const collections = trackedTitles(item.id);
 	if (collections.length > 0) {
 		lines.push({

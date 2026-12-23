@@ -854,6 +854,12 @@
     }
     return { className: "swh-note-info", parts: text, title: title.join("\n") };
   }
+  var CONFLICT_PATTERN = /incompatib|not compatible|conflicts? with|doesn'?t work with|do not use with/i;
+  function conflictHint(description) {
+    if (!description || !CONFLICT_PATTERN.test(description)) return null;
+    const sentence = description.split(/(?<=[.!?\n])/).find((part) => CONFLICT_PATTERN.test(part));
+    return sentence?.trim().slice(0, 300) || null;
+  }
   function noteLines(item) {
     const d = itemDetails.get(item.id);
     const lines2 = [];
@@ -866,6 +872,8 @@
       });
     }
     if (cardInfo && d) lines2.push(infoLine(d));
+    const conflict = d && conflictHint(d.description);
+    if (conflict) lines2.push({ className: "swh-note-badge", text: "Conflict Hint", title: conflict });
     const collections = trackedTitles(item.id);
     if (collections.length > 0) {
       lines2.push({
