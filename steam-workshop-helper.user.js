@@ -1012,6 +1012,10 @@
 		control.setAttribute('aria-label', text);
 	}
 
+	function setControlDisabled(control, disabled) {
+		if (control.disabled !== disabled) control.disabled = disabled;
+	}
+
 	function makeRailButton(name, iconName, onClick) {
 		const control = document.createElement('button');
 		control.type = 'button';
@@ -1220,11 +1224,11 @@
 		railButtons.filter.style.background = button.style.background;
 		setControlLabel(railButtons.filterConfig, `Filter options: ${FILTER_MODES[filterMode].label}`);
 		setControlLabel(railButtons.open, openButton.textContent);
-		railButtons.open.disabled = listedItems.length === 0;
+		setControlDisabled(railButtons.open, listedItems.length === 0);
 		setControlLabel(railButtons.subscribe, subscribeAllButton.textContent);
-		railButtons.subscribe.disabled = subscribeAllButton.disabled;
+		setControlDisabled(railButtons.subscribe, subscribeAllButton.disabled);
 		setControlLabel(railButtons.copy, copyButton.textContent);
-		railButtons.copy.disabled = copyButton.disabled || listedItems.length === 0;
+		setControlDisabled(railButtons.copy, copyButton.disabled || listedItems.length === 0);
 		setControlLabel(
 			railButtons.copyConfig,
 			`Copy options: ${COPY_FORMATS[copyFormat].label}${copyTitles ? ', with titles' : ''}`,
