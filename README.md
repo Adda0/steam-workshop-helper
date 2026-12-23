@@ -8,10 +8,12 @@ The header offers three layouts, remembered across pages:
 
 - **Wide** shows the full controls described below.
 - **Collapsed** leaves only the status line and layout controls.
-- **Icon side panel** is a tall, slim rail of one-click actions with explanatory mouse-over tooltips. Filter mode,
-  copy options, sorting/update age and page collection open in small popovers beside the rail instead of taking
-  space in it. Press **Escape** or click elsewhere to close a popover. Unavailable actions stay in place but are
-  disabled, and the rail scrolls when the viewport is too short for every icon.
+- **Icon side panel** is a tall, slim rail of one-click actions with explanatory mouse-over tooltips. The filter shows
+  the subscribed/total count under its icon, and filter/copy settings sit in smaller buttons beside their actions.
+  Other actions span the full row. Filter mode, copy options, sorting/update age and page collection open in small
+  popovers beside the rail instead of taking space in it. Press **Escape** or click elsewhere to close a popover.
+  Unavailable actions stay in place but are disabled, and the rail scrolls when the viewport is too short for every
+  icon.
 
 ## List actions
 

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.10.0
+// @version      2.11.0
 // @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, copy or subscribe to listed items across pages; copy Web API details and sort/filter by them; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -278,6 +278,7 @@
 	let railCollectButton = null;
 	let railCollectInput = null;
 	let railForgetButton = null;
+	let railFilterCount = null;
 	let collectCountInput = null;
 	const railButtons = {};
 
@@ -997,7 +998,7 @@
 		panel.style.padding = panelMode === 'rail' ? '6px' : '10px 14px';
 		status.style.display = panelMode === 'rail' ? 'none' : '';
 		rail.style.display =
-			panelMode === 'rail' && (hasList || itemSubscribeButton.style.display !== 'none') ? 'flex' : 'none';
+			panelMode === 'rail' && (hasList || itemSubscribeButton.style.display !== 'none') ? 'grid' : 'none';
 		collapseButton.replaceChildren(icon(panelMode === 'collapsed' ? 'expand' : 'collapse'));
 		setControlLabel(collapseButton, panelMode === 'collapsed' ? 'Use wide panel' : 'Collapse panel');
 		layoutButton.replaceChildren(icon(panelMode === 'rail' ? 'wide' : 'rail'));
@@ -1013,9 +1014,9 @@
 		sortSelect.value = sortOrder;
 		ageSelect.value = ageFilter;
 		rail.style.display =
-			panelMode === 'rail' && (hasList || itemSubscribeButton.style.display !== 'none') ? 'flex' : 'none';
+			panelMode === 'rail' && (hasList || itemSubscribeButton.style.display !== 'none') ? 'grid' : 'none';
 		for (const control of Object.values(railButtons)) control.style.display = hasList ? '' : 'none';
-		setControlLabel(railButtons.filter, button.textContent);
+		setControlLabel(railButtons.filter, `${button.textContent} (${status.textContent})`);
 		railButtons.filter.style.background = button.style.background;
 		setControlLabel(railButtons.filterConfig, `Filter options: ${FILTER_MODES[filterMode].label}`);
 		setControlLabel(railButtons.open, openButton.textContent);
@@ -1051,6 +1052,13 @@
 			makeRailButton('viewConfig', 'sort', (event) => openConfig(event.currentTarget, 'view')),
 			makeRailButton('collectConfig', 'pages', (event) => openConfig(event.currentTarget, 'pages')),
 		);
+		railFilterCount = document.createElement('span');
+		railFilterCount.className = 'swh-rail-count';
+		railButtons.filter.classList.add('swh-filter-action', 'swh-rail-paired');
+		railButtons.filter.append(railFilterCount);
+		railButtons.copy.classList.add('swh-rail-paired');
+		railButtons.filterConfig.classList.add('swh-rail-gear');
+		railButtons.copyConfig.classList.add('swh-rail-gear');
 		for (const [name, control] of Object.entries(railButtons)) {
 			if (!name.endsWith('Config')) continue;
 			control.setAttribute('aria-haspopup', 'dialog');
@@ -1119,6 +1127,7 @@
 		if (collectedPages > 0) text += ` on ${collectedPages + 1} pages`;
 		if (status.textContent !== text) status.textContent = text;
 		panel.title = text;
+		railFilterCount.textContent = `${subscribedCount}/${itemCount}`;
 		updateRailButtons();
 	}
 
@@ -1449,8 +1458,17 @@
 				align-items: center;
 			}
 			#hide-subscribed-rail {
-				flex-direction: column;
+				grid-template-columns: 42px 24px;
 				gap: 4px;
+			}
+			#hide-subscribed-container .swh-rail-count {
+				font-size: 9px;
+				font-weight: normal;
+				font-variant-numeric: tabular-nums;
+				line-height: 10px;
+				letter-spacing: -0.2px;
+				white-space: nowrap;
+				pointer-events: none;
 			}
 			#hide-subscribed-container .swh-icon {
 				width: 20px;
@@ -1474,6 +1492,7 @@
 				cursor: pointer;
 			}
 			#hide-subscribed-container .swh-rail-button {
+				box-sizing: border-box;
 				width: 34px;
 				height: 34px;
 				display: grid;
@@ -1484,6 +1503,29 @@
 				border: none;
 				border-radius: 2px;
 				cursor: pointer;
+			}
+			#hide-subscribed-rail > .swh-rail-button {
+				grid-column: 1 / -1;
+				width: 100%;
+			}
+			#hide-subscribed-rail > .swh-rail-paired {
+				grid-column: 1;
+			}
+			#hide-subscribed-rail > .swh-filter-action {
+				grid-template-rows: 16px 10px;
+				padding: 4px 0;
+			}
+			#hide-subscribed-rail > .swh-filter-action .swh-icon {
+				width: 16px;
+				height: 16px;
+			}
+			#hide-subscribed-rail > .swh-rail-gear {
+				grid-column: 2;
+				padding: 4px;
+			}
+			#hide-subscribed-rail > .swh-rail-gear .swh-icon {
+				width: 16px;
+				height: 16px;
 			}
 			#hide-subscribed-container .swh-rail-button:disabled {
 				opacity: 0.4;
