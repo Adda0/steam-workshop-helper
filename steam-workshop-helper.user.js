@@ -328,6 +328,13 @@
 	let reviewAddChoice = null;
 	// Item ID -> 'busy' or 'failed', for subscribing from the preview.
 	const previewSubscribes = new Map();
+	// Up to three items picked on cards, session only: a comparison is a
+	// question about what is on the screen now, not a saved list.
+	const COMPARE_MAX = 3;
+	const compareSelection = new Map();
+	let compareButton = null;
+	let compareDialog = null;
+	let compareBody = null;
 	// Item IDs the preview fetched the page of: -> the parsed page, or null when
 	// it did not load, so a broken page is not retried on every render.
 	const itemPages = new Map();
@@ -639,6 +646,9 @@
 			actions = document.createElement('div');
 			actions.className = 'swh-card-actions';
 			actions.append(
+				cardAction('compare', 'compare', 'Compare this item with up to two others', () =>
+					toggleCompare(actions.item),
+				),
 				cardAction('preview', 'eye', 'Preview this item here, without starting a review', () =>
 					openCardPreview(actions.item),
 				),
@@ -651,6 +661,85 @@
 		// Current item without a DOM write: React can reuse a card for another item.
 		actions.item = item;
 		setControlDisabled(actions.querySelector('[data-action="reject"]'), item.subscribed);
+		const compare = actions.querySelector('[data-action="compare"]');
+		const selected = compareSelection.has(item.id);
+		compare.classList.toggle('swh-active', selected);
+		setControlLabel(
+			compare,
+			selected ? 'Remove this item from the comparison' : 'Compare this item with up to two others',
+		);
+		setControlDisabled(compare, !selected && compareSelection.size >= COMPARE_MAX);
+	}
+
+	function toggleCompare(item) {
+		if (compareSelection.has(item.id)) compareSelection.delete(item.id);
+		else if (compareSelection.size < COMPARE_MAX) compareSelection.set(item.id, item);
+		applyFilter();
+		if (compareDialog?.open) renderCompare();
+	}
+
+	function compareRow(label, value) {
+		return { label, value };
+	}
+
+	// One row per fact, one column per item; details arrive in one batch.
+	function renderCompare(progress = '') {
+		const items = [...compareSelection.values()];
+		const rows = [
+			compareRow('Updated', (d) => (d ? new Date(d.time_updated * 1000).toLocaleDateString() : '?')),
+			compareRow('Size', (d) => (d ? `${(Number(d.file_size) / 1e6).toFixed(1)} MB` : '?')),
+			compareRow('Subscribers', (d) => (d ? FULL_NUMBER.format(d.subscriptions) : '?')),
+			compareRow('Share kept', (d) =>
+				d && d.lifetime_subscriptions > 0
+					? `${Math.floor((d.subscriptions / d.lifetime_subscriptions) * 100)}%`
+					: '?',
+			),
+			compareRow('Favourites', (d) => (d ? FULL_NUMBER.format(d.favorited) : '?')),
+			compareRow('Subscribers/day', (d) =>
+				d && d.time_created
+					? Math.round(d.subscriptions / Math.max(1, (Date.now() / 1000 - d.time_created) / 86400)).toString()
+					: '?',
+			),
+		];
+		const table = document.createElement('table');
+		table.className = 'swh-compare-table';
+		const head = document.createElement('tr');
+		head.append(document.createElement('th'));
+		for (const item of items) {
+			const th = document.createElement('th');
+			const link = bbLink(ITEM_URL_PREFIX + item.id);
+			const d = itemDetails.get(item.id);
+			link.textContent = d?.title || item.title || item.id;
+			const remove = makeDialogButton('', '✕', () => toggleCompare(item));
+			setControlLabel(remove, `Remove ${d?.title || item.title || item.id} from the comparison`);
+			th.append(link, ' ', remove);
+			head.append(th);
+		}
+		table.append(head);
+		for (const { label, value } of rows) {
+			const tr = document.createElement('tr');
+			const th = document.createElement('th');
+			th.textContent = label;
+			tr.append(th);
+			for (const item of items) {
+				const td = document.createElement('td');
+				td.textContent = value(itemDetails.get(item.id));
+				tr.append(td);
+			}
+			table.append(tr);
+		}
+		compareBody.replaceChildren(table);
+		if (progress) compareBody.append(progress);
+	}
+
+	async function openCompare() {
+		compareDialog.showModal();
+		try {
+			await fetchDetails([...compareSelection.values()], renderCompare);
+		} catch (error) {
+			console.error('[HideSubscribed] fetching comparison details failed:', error);
+		}
+		renderCompare();
 	}
 
 	function compareItems(a, b) {
@@ -1813,6 +1902,7 @@
 		open: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/>',
 		review: '<rect x="3" y="5" width="12" height="14" rx="1"/><path d="M18 7v10M21 9v6"/>',
 		eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
+		compare: '<rect x="3" y="4" width="7" height="16" rx="1"/><rect x="14" y="4" width="7" height="16" rx="1"/>',
 		resume: '<path d="m7 4 12 8-12 8z"/>',
 		next: '<path d="m5 5 9 7-9 7zM19 5v14"/>',
 		finish: '<path d="m5 12 5 5 9-10"/>',
@@ -2077,6 +2167,8 @@
 		setControlDisabled(railButtons.resume, !review);
 		setControlLabel(railButtons.notInterested, notInterestedButton.textContent);
 		setControlDisabled(railButtons.notInterested, notInterested.size === 0);
+		setControlLabel(railButtons.compare, compareButton.textContent);
+		setControlDisabled(railButtons.compare, compareSelection.size < 2);
 		setControlLabel(railButtons.subscribe, subscribeAllButton.textContent);
 		setControlDisabled(railButtons.subscribe, subscribeAllButton.disabled);
 		setControlLabel(railButtons.copy, copyButton.textContent);
@@ -2104,6 +2196,7 @@
 			makeRailButton('review', 'review', startReview),
 			makeRailButton('resume', 'resume', resumeReview),
 			makeRailButton('notInterested', 'reject', openNotInterested),
+			makeRailButton('compare', 'compare', openCompare),
 			makeRailButton('subscribe', 'subscribe', subscribeToListedItems),
 			makeRailButton('copy', 'copy', copyListedItems),
 			makeRailButton('copyConfig', 'settings', (event) => openConfig(event.currentTarget, 'copy')),
@@ -2152,6 +2245,9 @@
 		resumeButton.style.display = review ? '' : 'none';
 		setText(notInterestedButton, `Not Interested (${notInterested.size})`);
 		notInterestedButton.style.display = notInterested.size === 0 ? 'none' : '';
+		setText(compareButton, `Compare Selected (${compareSelection.size})`);
+		compareButton.style.display = compareSelection.size > 0 ? '' : 'none';
+		setControlDisabled(compareButton, compareSelection.size < 2);
 		updateRailButtons();
 	}
 
@@ -2444,6 +2540,11 @@
 		notInterestedButton.title = 'Show the items hidden as not interesting, and restore them';
 		notInterestedButton.style.cssText = listButtonStyle;
 		notInterestedButton.addEventListener('click', openNotInterested);
+		compareButton = document.createElement('button');
+		compareButton.id = 'hide-subscribed-compare';
+		compareButton.title = 'Show the items picked on cards side by side: update, size, subscribers and ratios';
+		compareButton.style.cssText = listButtonStyle;
+		compareButton.addEventListener('click', openCompare);
 		updateReviewButtons();
 		subscribeAllButton = document.createElement('button');
 		subscribeAllButton.id = 'hide-subscribed-subscribe-all';
@@ -2622,6 +2723,7 @@
 			openButton,
 			reviewStartRow,
 			notInterestedButton,
+			compareButton,
 			subscribeAllButton,
 			copyRow,
 			detailsRow,
@@ -2665,6 +2767,10 @@
 		createPreview();
 		createNotInterestedDialog();
 		createReviewChoice();
+		compareDialog = makeDialog('compare', 'Compare Items', 'Close the comparison').dialog;
+		compareBody = document.createElement('div');
+		compareBody.className = 'swh-dialog-body';
+		compareDialog.append(compareBody);
 
 		createRailPanel();
 		const style = document.createElement('style');
@@ -3079,6 +3185,27 @@
 				opacity: 0.4;
 				cursor: default;
 			}
+			.swh-card-actions:has(.swh-active) {
+				opacity: 1;
+			}
+			.swh-card-action.swh-active {
+				color: #1b2838;
+				background: #e5b143;
+			}
+			#hide-subscribed-container .swh-compare-table {
+				border-collapse: collapse;
+				font-size: 12px;
+			}
+			#hide-subscribed-container .swh-compare-table th,
+			#hide-subscribed-container .swh-compare-table td {
+				padding: 4px 8px;
+				text-align: left;
+				vertical-align: top;
+				border-bottom: 1px solid #2a475e;
+			}
+			#hide-subscribed-container .swh-compare-table td {
+				color: #c6d4df;
+			}
 			.swh-card-action .swh-icon {
 				width: 16px;
 				height: 16px;
@@ -3101,6 +3228,7 @@
 			preview,
 			notInterestedDialog,
 			reviewChoice,
+			compareDialog,
 			style,
 		);
 		document.body.appendChild(panel);
