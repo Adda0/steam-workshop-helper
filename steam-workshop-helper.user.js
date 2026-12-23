@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.16.0
+// @version      2.17.0
 // @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, review one by one, copy or subscribe to listed items across pages; copy Web API details, show them on cards and sort/filter by them, game version included; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -1126,6 +1126,27 @@
 		return { dialog, title };
 	}
 
+	const PREVIEW_KEYS = {
+		arrowleft: 'previous',
+		arrowright: 'next',
+		s: 'subscribe',
+		x: 'reject',
+		l: 'later',
+		o: 'page',
+	};
+	const PREVIEW_SCROLL_KEYS = { arrowup: -80, arrowdown: 80 };
+
+	function handlePreviewKey(event) {
+		if (!preview.open || event.ctrlKey || event.altKey || event.metaKey) return;
+		const key = event.key.toLowerCase();
+		if (Object.hasOwn(PREVIEW_SCROLL_KEYS, key)) previewParts.body.scrollBy(0, PREVIEW_SCROLL_KEYS[key]);
+		else if (Object.hasOwn(PREVIEW_KEYS, key)) {
+			// A held key must not decide on item after item.
+			if (!event.repeat) previewParts[PREVIEW_KEYS[key]].click();
+		} else return;
+		event.preventDefault();
+	}
+
 	function createPreview() {
 		const makePart = (tag, name) => {
 			const part = document.createElement(tag);
@@ -1157,16 +1178,21 @@
 		};
 		const { body, image, meta, description, previous, subscribe, reject, later, page, next } = previewParts;
 		body.className = 'swh-dialog-body';
-		subscribe.title = 'Subscribe to this item, without its required items, and move on';
-		reject.title = 'Hide this item from every list until you restore it, and move on';
-		later.title = 'Move this item to the end of the review';
-		page.title = 'Open the item’s Steam page in the review tab, where the review can continue too';
+		previous.title = 'Go back to the item before (←)';
+		subscribe.title = 'Subscribe to this item, without its required items, and move on (S)';
+		reject.title = 'Hide this item from every list until you restore it, and move on (X)';
+		later.title = 'Move this item to the end of the review (L)';
+		page.title = 'Open the item’s Steam page in the review tab, where the review can continue too (O)';
+		next.title = 'Move on without deciding (→)';
 		image.alt = '';
 		body.append(image, meta, description);
 		const actions = document.createElement('div');
 		actions.className = 'swh-dialog-row';
 		actions.append(previous, subscribe, reject, later, page, next);
 		preview.append(body, actions);
+		// On the document: a click into the text or a disabled button takes the
+		// focus, and with it key events, out of the dialog.
+		document.addEventListener('keydown', handlePreviewKey);
 	}
 
 	function createNotInterestedDialog() {
