@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.7.0
-// @description  Hides, dims or singles out Steam Workshop items you're subscribed to on browse pages, user workshop lists and collections; opens or copies all listed items, across pages too; copies item details as CSV/JSON via the Steam Web API; shows a subscribe button on item pages
+// @version      2.8.0
+// @description  Hides, dims or singles out Steam Workshop items you're subscribed to on browse pages, user workshop lists and collections; opens or copies all listed items, across pages too; copies item details as CSV/JSON via the Steam Web API and sorts or filters items by update date, subscribers or size; shows a subscribe button on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
 // @homepageURL  https://github.com/Adda0/steam-workshop-helper
@@ -170,7 +170,7 @@
 		};
 	}
 
-	async function fetchDetails(items) {
+	async function fetchDetails(items, report) {
 		const missing = items.filter((item) => !itemDetails.has(item.id));
 		for (let start = 0; start < missing.length; start += DETAILS_BATCH) {
 			const batch = missing.slice(start, start + DETAILS_BATCH);
@@ -187,9 +187,31 @@
 			for (const d of data.publishedfiledetails) {
 				if (d.result === 1) itemDetails.set(d.publishedfileid, d);
 			}
-			copyButton.textContent = `Fetching Details ${Math.min(start + batch.length, missing.length)}/${missing.length}`;
+			report(`Fetching Details ${Math.min(start + batch.length, missing.length)}/${missing.length}`);
 		}
 	}
+
+	// Sorting by title uses the cards' own titles; every other sort and the age
+	// filter need the Web API details, fetched on demand by ensureViewDetails.
+	// Keys return null for items without details, which always sort last.
+	const SORT_KEY = 'sortOrder';
+	const AGE_FILTER_KEY = 'ageFilter';
+	const SORTS = {
+		page: { label: 'Page Order' },
+		updated: { label: 'Recently Updated', key: (d) => (d ? d.time_updated : null) },
+		updatedAsc: { label: 'Least Recently Updated', key: (d) => (d ? d.time_updated : null), asc: true },
+		subscriptions: { label: 'Most Subscribed', key: (d) => (d ? d.subscriptions : null) },
+		subscriptionsAsc: { label: 'Least Subscribed', key: (d) => (d ? d.subscriptions : null), asc: true },
+		size: { label: 'Largest Files', key: (d) => (d ? Number(d.file_size) : null) },
+		sizeAsc: { label: 'Smallest Files', key: (d) => (d ? Number(d.file_size) : null), asc: true },
+		title: { label: 'Title A–Z', text: true },
+	};
+	const AGE_FILTERS = {
+		any: { label: 'Any Update Date', days: 0 },
+		days30: { label: 'Updated ≤30 Days', days: 30 },
+		months6: { label: 'Updated ≤6 Months', days: 183 },
+		year: { label: 'Updated ≤1 Year', days: 365 },
+	};
 
 	let filterEnabled = GM_getValue(STORAGE_KEY, false);
 	let filterMode = GM_getValue(FILTER_MODE_KEY, 'hide');
@@ -226,6 +248,14 @@
 	// Shown on the collect button for a moment after a run ends early.
 	let collectNotice = '';
 	let listedItems = [];
+	let sortOrder = GM_getValue(SORT_KEY, 'page');
+	if (!Object.hasOwn(SORTS, sortOrder)) sortOrder = 'page';
+	let ageFilter = GM_getValue(AGE_FILTER_KEY, 'any');
+	if (!Object.hasOwn(AGE_FILTERS, ageFilter)) ageFilter = 'any';
+	let sortSelect = null;
+	let ageSelect = null;
+	let detailsStatus = null;
+	let detailsBusy = false;
 
 	function log(...args) {
 		if (debugMode) console.log('[HideSubscribed]', ...args);
@@ -329,6 +359,67 @@
 		return !filterEnabled || (filterMode === 'only') === subscribed;
 	}
 
+	function needsDetails() {
+		return AGE_FILTERS[ageFilter].days > 0 || Boolean(SORTS[sortOrder].key);
+	}
+
+	// Items whose update date is unknown are hidden while an age filter is on.
+	function ageKeep(item) {
+		const days = AGE_FILTERS[ageFilter].days;
+		if (!days) return true;
+		const d = itemDetails.get(item.id);
+		return Boolean(d) && d.time_updated * 1000 >= Date.now() - days * 86400000;
+	}
+
+	function compareItems(a, b) {
+		const sort = SORTS[sortOrder];
+		if (sort.text) return (a.title || '').localeCompare(b.title || '');
+		if (!sort.key) return 0;
+		const av = sort.key(itemDetails.get(a.id));
+		const bv = sort.key(itemDetails.get(b.id));
+		if (av === null || bv === null) return av === bv ? 0 : av === null ? 1 : -1;
+		return sort.asc ? av - bv : bv - av;
+	}
+
+	// Fetch details for every known item (listed or not, collected pages too),
+	// then re-apply. Sorting and the age filter are only as good as full data.
+	async function ensureViewDetails() {
+		if (detailsBusy || !needsDetails()) {
+			applyFilter();
+			return;
+		}
+		detailsBusy = true;
+		sortSelect.disabled = ageSelect.disabled = true;
+		try {
+			const appid = pageAppId();
+			const items = [...collected.values()];
+			const seen = new Set(items.map((item) => item.id));
+			for (const card of findCards()) {
+				const item = cardItem(card, appid);
+				if (item.id && !seen.has(item.id)) {
+					seen.add(item.id);
+					items.push(item);
+				}
+			}
+			await fetchDetails(items, (text) => {
+				detailsStatus.textContent = text;
+			});
+			detailsStatus.textContent = '';
+		} catch (error) {
+			console.error('[HideSubscribed] fetching details failed:', error);
+			detailsStatus.textContent = 'Details Fetch Failed';
+		} finally {
+			detailsBusy = false;
+			sortSelect.disabled = ageSelect.disabled = false;
+		}
+		applyFilter();
+	}
+
+	function viewDetailsChanged() {
+		if (needsDetails()) ensureViewDetails();
+		else applyFilter();
+	}
+
 	function cardItem(card, appid) {
 		const link = card.querySelector(ITEM_LINK_SELECTOR);
 		return {
@@ -345,16 +436,22 @@
 		const cards = findCards();
 		const appid = pageAppId();
 		const known = new Map();
+		const cardById = new Map();
 
 		for (const card of cards) {
 			const item = cardItem(card, appid);
-			if (item.id) known.set(item.id, item);
+			if (item.id) {
+				known.set(item.id, item);
+				cardById.set(item.id, card);
+			}
 
 			// Kept items are the ones the filter is after: all of them while it is
 			// off, otherwise the unsubscribed ones (hide, dim) or the subscribed
 			// ones (only). Only kept items count as "listed" for open and copy.
-			const keep = keeps(item.subscribed);
-			const display = keep || filterMode === 'dim' ? '' : 'none';
+			// The age filter narrows this further and hides outright, never dims.
+			const inAge = ageKeep(item);
+			const keep = keeps(item.subscribed) && inAge;
+			const display = keep || (filterMode === 'dim' && inAge) ? '' : 'none';
 			const opacity = keep || filterMode !== 'dim' ? '' : DIM_OPACITY;
 			if (card.style.display !== display) card.style.display = display;
 			if (card.style.opacity !== opacity) card.style.opacity = opacity;
@@ -363,8 +460,12 @@
 		for (const [id, item] of collected) if (!known.has(id)) known.set(id, item);
 
 		const items = [...known.values()];
+		if (sortOrder !== 'page') {
+			items.sort(compareItems);
+			sortCards(items, cardById);
+		}
 		const subscribedCount = items.filter((item) => item.subscribed).length;
-		listedItems = items.filter((item) => keeps(item.subscribed));
+		listedItems = items.filter((item) => keeps(item.subscribed) && ageKeep(item));
 		updateOpenButton();
 		updateCopyButton();
 		updateCollectButtons();
@@ -444,6 +545,26 @@
 		});
 	}
 
+	// Move each container's cards into the sorted order. Collected pages have
+	// no live cards. Containers already in order are left untouched, so the
+	// mutation observer does not feed our own moves back into endless passes.
+	function sortCards(items, cardById) {
+		const groups = new Map();
+		for (const item of items) {
+			const card = cardById.get(item.id);
+			if (!card || !card.parentElement) continue;
+			let group = groups.get(card.parentElement);
+			if (!group) groups.set(card.parentElement, (group = []));
+			group.push(card);
+		}
+		for (const [parent, group] of groups) {
+			const members = new Set(group);
+			const current = [...parent.children].filter((child) => members.has(child));
+			if (current.every((card, index) => card === group[index])) continue;
+			for (const card of group) parent.appendChild(card);
+		}
+	}
+
 	async function collectPages() {
 		if (collecting) {
 			stopCollecting();
@@ -516,7 +637,9 @@
 			if (format.details) {
 				copyButton.disabled = true;
 				copyButton.textContent = 'Fetching Details…';
-				await fetchDetails(listedItems);
+				await fetchDetails(listedItems, (text) => {
+					copyButton.textContent = text;
+				});
 			}
 			await navigator.clipboard.writeText(format.text(listedItems, copyTitles));
 			// Skipped: steamcmd lines for items whose app ID the page did not show.
@@ -823,12 +946,54 @@
 		collectRow.append(collectButton, countInput, forgetButton);
 		updateCollectButtons();
 
+		const detailsRow = document.createElement('div');
+		detailsRow.style.cssText = `
+            display: flex;
+            align-items: center;
+            gap: 4px;
+        `;
+
+		sortSelect = document.createElement('select');
+		sortSelect.id = 'hide-subscribed-sort';
+		sortSelect.title = 'Order the listed items; details sorts fetch Steam Web API data on demand';
+		sortSelect.style.cssText = selectStyle;
+		for (const [value, { label }] of Object.entries(SORTS)) {
+			sortSelect.add(new Option(label, value, false, value === sortOrder));
+		}
+		sortSelect.addEventListener('change', () => {
+			sortOrder = sortSelect.value;
+			GM_setValue(SORT_KEY, sortOrder);
+			viewDetailsChanged();
+		});
+
+		ageSelect = document.createElement('select');
+		ageSelect.id = 'hide-subscribed-age-filter';
+		ageSelect.title = 'Show only items updated within this period (Steam Web API data, fetched on demand)';
+		ageSelect.style.cssText = selectStyle;
+		for (const [value, { label }] of Object.entries(AGE_FILTERS)) {
+			ageSelect.add(new Option(label, value, false, value === ageFilter));
+		}
+		ageSelect.addEventListener('change', () => {
+			ageFilter = ageSelect.value;
+			GM_setValue(AGE_FILTER_KEY, ageFilter);
+			viewDetailsChanged();
+		});
+
+		detailsStatus = document.createElement('span');
+		detailsStatus.id = 'hide-subscribed-details-status';
+		detailsStatus.style.cssText = `
+            color: #8f98a0;
+            font-size: 11px;
+        `;
+
+		detailsRow.append(sortSelect, ageSelect, detailsStatus);
+
 		content = document.createElement('div');
 		content.style.cssText = `
             flex-direction: column;
             gap: 4px;
         `;
-		content.append(filterRow, openButton, copyRow, collectRow);
+		content.append(filterRow, openButton, copyRow, detailsRow, collectRow);
 
 		const updateCollapsed = () => {
 			updateContent();
@@ -858,6 +1023,9 @@
 	function init() {
 		createFloatingPanel();
 		applyFilter();
+		// A sort or age filter remembered from the last page needs the details
+		// again: they are cached only for this page's lifetime.
+		if (needsDetails()) ensureViewDetails();
 
 		const observer = new MutationObserver((mutations) => {
 			// Ignore our own panel updates, otherwise the status text feeds the

@@ -22,6 +22,13 @@ A small panel in the bottom-left corner offers these actions:
     a paste into a spreadsheet gives two columns.
   - **IDs, comma** / **IDs, semicolon**: all IDs on one line, e.g. for game server configs.
   - **steamcmd**: one `workshop_download_item <appid> <id>` line per item.
+  - **CSV (details)** / **JSON (details)**: one row or object per item with its ID, app ID, title, last-updated
+    date, file size, subscriber and favorite counts, tags and URL, fetched from the Steam Web API (no key needed).
+    Fetching happens on the first copy, 100 items per request, with a progress label; later copies reuse the cache.
+- **Page Order** drop-down sorts the listed items, on the page and in open/copy order: by last update, subscriber
+  count or file size (either direction), or by title. The drop-down next to it shows only items updated within the
+  last 30 days, 6 months or year. Both fetch the Steam Web API details on demand and are remembered across pages;
+  items whose details are unavailable sort last and are hidden while an age filter is on.
 - **Add Next N Pages** (browse pages and user workshop lists) loads the following `N` pages of the same list in the
   background, so the subscribed count, **Open Listed Items** and **Copy Listed …** cover them too; the filter applies
   to them the same way. Set `N` in the box next to it. Clicking again continues where the last run stopped, and
