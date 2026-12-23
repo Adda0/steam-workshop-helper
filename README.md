@@ -1,30 +1,24 @@
 # Steam Workshop Helper
 
-A userscript that hides Steam Workshop items you are already subscribed to, so
-browsing shows only what is new to you.
+A userscript that hides Steam Workshop items you are already subscribed to, so browsing shows only what is new to you.
 
 A small panel in the bottom-left corner offers two actions:
 
-- **Hide / Show Subscribed Items** toggles hiding items you are subscribed to.
-  The setting is remembered across pages, and items you subscribe to while
-  hiding is on disappear right away. The panel shows how many items on the page
-  you are subscribed to (`3/30 subscribed`).
-- **Open Listed Items (N)** opens the `N` items currently shown on the page in
-  new tabs - or, while hiding is on, only the unsubscribed ones. Your browser
-  may need you to allow multiple pop-ups for the site.
+- **Hide / Show Subscribed Items** toggles hiding items you are subscribed to. The setting is remembered across pages,
+  and items you subscribe to while hiding is on disappear right away. The panel shows how many items on the page you are
+  subscribed to (`3/30 subscribed`).
+- **Open Listed Items (N)** opens the `N` items currently shown on the page in new tabs - or, while hiding is on, only
+  the unsubscribed ones. Your browser may need you to allow multiple pop-ups for the site.
 
 ## Supported pages
 
-- Workshop browse pages: `steamcommunity.com/workshop/browse/…` and
-  `steamcommunity.com/app/<appid>/workshop/…`
+- Workshop browse pages: `steamcommunity.com/workshop/browse/…` and `steamcommunity.com/app/<appid>/workshop/…`
 - User workshop lists: `steamcommunity.com/id/<name>/myworkshopfiles/…` and
   `steamcommunity.com/profiles/<steamid>/myworkshopfiles/…`
 - Collections: `steamcommunity.com/sharedfiles/filedetails/?id=…` and
-  `steamcommunity.com/workshop/filedetails/?id=…` (the panel stays hidden on
-  single item pages)
+  `steamcommunity.com/workshop/filedetails/?id=…` (the panel stays hidden on single item pages)
 
-You need to be logged in to Steam Community; logged out, nothing is marked as
-subscribed.
+You need to be logged in to Steam Community; logged out, nothing is marked as subscribed.
 
 ## Installation
 
@@ -37,14 +31,9 @@ subscribed.
 
 ## Development
 
-`nix develop` enters a shell with the tooling: `nixfmt` (also wired up as
-`nix fmt`), `markdownlint-cli2` for Markdown linting, `prettier` for Markdown
-and JavaScript formatting, and `eslint` for JavaScript linting. With direnv
-installed, `direnv allow` enters that shell automatically when you `cd` here
-(`.envrc` runs `use flake`). Configs:
-`.editorconfig`, `.markdownlint.json`, `.prettierrc.json`, `eslint.config.js`.
-JavaScript and JSON use tabs; Markdown uses 2-space indentation (tabs are legal
-CommonMark but unconventional), and `nixfmt` enforces 2 spaces for Nix.
+`nix develop` enters a shell with the tooling:
+- formatting and linting: `nixfmt` (also wired up as `nix fmt`)
+- With direnv installed, `direnv allow` enters that shell automatically when you `cd` here (`.envrc` runs `use flake`).
 
 ## License
 
