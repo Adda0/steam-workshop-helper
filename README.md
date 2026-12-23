@@ -125,20 +125,29 @@ You need to be logged in to Steam Community; logged out, nothing is marked as su
 
 ## Development
 
+Source lives in `src/`: `main.js` holds Steam page integration, while `bbcode.js`, `item-page.js` and `details.js`
+contain independently testable logic. `userscript-meta.txt` holds the userscript metadata. The committed
+`steam-workshop-helper.user.js` is generated from these sources with esbuild; reinstall or reload that file after
+building.
+
 `nix develop` enters a shell with the tooling:
 
+- `node` and `esbuild`: `npm run build` regenerates the userscript, `npm test` runs the unit tests
 - formatting and linting: `nixfmt` (also wired up as `nix fmt`), `prettier`, `eslint` and `markdownlint-cli2`
-- `node` for syntax checks: `node --check steam-workshop-helper.user.js`
 - `chromium` for headless live-page tests (`--headless=new --remote-debugging-port=9922` for CDP)
 
-Run the static checks with:
+Run the checks with:
 
 ```sh
-prettier --check steam-workshop-helper.user.js README.md
-eslint steam-workshop-helper.user.js
+npm test
+npm run build
+prettier --check .
+eslint .
 markdownlint-cli2 README.md
-node --check steam-workshop-helper.user.js
+nix flake check
 ```
+
+The flake's `bundle` check also verifies that the committed userscript is exactly what the current sources build.
 
 With direnv installed, `direnv allow` enters that shell automatically when you `cd` here (`.envrc` runs `use flake`).
 

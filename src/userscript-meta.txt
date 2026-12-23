@@ -1,0 +1,24 @@
+// ==UserScript==
+// @name         Steam Workshop Helper
+// @namespace    https://github.com/Adda0/steam-workshop-helper
+// @version      2.19.0
+// @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, review one by one, copy or subscribe to listed items across pages; copy Web API details, show them on cards and sort/filter by them, game version included; subscribe on item pages
+// @author       David Chocholatý
+// @license      GPL-3.0-or-later
+// @homepageURL  https://github.com/Adda0/steam-workshop-helper
+// @supportURL   https://github.com/Adda0/steam-workshop-helper/issues
+// @downloadURL  https://raw.githubusercontent.com/Adda0/steam-workshop-helper/HEAD/steam-workshop-helper.user.js
+// @updateURL    https://raw.githubusercontent.com/Adda0/steam-workshop-helper/HEAD/steam-workshop-helper.user.js
+// @match        https://steamcommunity.com/workshop/browse/*
+// @match        https://steamcommunity.com/app/*/workshop/*
+// @match        https://steamcommunity.com/id/*/myworkshopfiles*
+// @match        https://steamcommunity.com/profiles/*/myworkshopfiles*
+// @match        https://steamcommunity.com/workshop/filedetails/*
+// @match        https://steamcommunity.com/sharedfiles/filedetails/*
+// @grant        GM_setValue
+// @grant        GM_getValue
+// @run-at       document-idle
+// @noframes
+// ==/UserScript==
+
+// SPDX-License-Identifier: GPL-3.0-or-later

@@ -20,11 +20,44 @@
           # Bare nixfmt reads stdin; the treefmt wrapper formats the whole tree.
           formatter = pkgs.nixfmt-tree;
 
+          checks = {
+            unit =
+              pkgs.runCommand "steam-workshop-helper-unit-tests"
+                {
+                  nativeBuildInputs = [ pkgs.nodejs ];
+                  src = inputs.self;
+                }
+                ''
+                  cp -r $src/src $src/test .
+                  cp $src/package.json .
+                  node --test test/*.test.js
+                  touch $out
+                '';
+
+            bundle =
+              pkgs.runCommand "steam-workshop-helper-bundle-check"
+                {
+                  nativeBuildInputs = [
+                    pkgs.nodejs
+                    pkgs.esbuild
+                  ];
+                  src = inputs.self;
+                }
+                ''
+                  cp -r $src/src .
+                  cp $src/build.mjs $src/package.json .
+                  node build.mjs
+                  cmp steam-workshop-helper.user.js $src/steam-workshop-helper.user.js
+                  touch $out
+                '';
+          };
+
           devShells.default = pkgs.mkShell {
             packages = with pkgs; [
               nixfmt
               markdownlint-cli2
               nodejs
+              esbuild
               prettier
               eslint
               chromium
