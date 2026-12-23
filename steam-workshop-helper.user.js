@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.12.0
-// @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, copy or subscribe to listed items across pages; copy Web API details and sort/filter by them; subscribe on item pages
+// @version      2.13.0
+// @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, copy or subscribe to listed items across pages; copy Web API details, show them on cards and sort/filter by them, game version included; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
 // @homepageURL  https://github.com/Adda0/steam-workshop-helper
@@ -224,6 +224,16 @@
 		badge: { label: 'Badge Others' },
 	};
 	const FIND_VERSIONS = 'find';
+	const CARD_INFO_KEY = 'cardInfo';
+	const COMPACT_NUMBER = new Intl.NumberFormat('en', { notation: 'compact' });
+	const FULL_NUMBER = new Intl.NumberFormat('en');
+	const RELATIVE_TIME = new Intl.RelativeTimeFormat('en');
+	const AGE_UNITS = [
+		['year', 365],
+		['month', 30],
+		['week', 7],
+		['day', 1],
+	];
 
 	let filterEnabled = GM_getValue(STORAGE_KEY, false);
 	let filterMode = GM_getValue(FILTER_MODE_KEY, 'hide');
@@ -278,6 +288,8 @@
 	let versionSelect = null;
 	let versionModeSelect = null;
 	let railVersionSelect = null;
+	let cardInfo = GM_getValue(CARD_INFO_KEY, false);
+	let cardInfoToggle = null;
 	let sortSelect = null;
 	let ageSelect = null;
 	let detailsStatus = null;
@@ -411,7 +423,7 @@
 	}
 
 	function needsDetails() {
-		return AGE_FILTERS[ageFilter].days > 0 || Boolean(SORTS[sortOrder].key) || version !== '';
+		return AGE_FILTERS[ageFilter].days > 0 || Boolean(SORTS[sortOrder].key) || version !== '' || cardInfo;
 	}
 
 	// Items whose update date is unknown are hidden while an age filter is on.
@@ -450,6 +462,33 @@
 		return views.includes('hide') ? 'hide' : (views[0] ?? 'show');
 	}
 
+	function ago(seconds) {
+		const days = Math.floor((Date.now() / 1000 - seconds) / 86400);
+		const unit = AGE_UNITS.find(([, length]) => days >= length);
+		return unit ? RELATIVE_TIME.format(-Math.floor(days / unit[1]), unit[0]) : 'less than a day ago';
+	}
+
+	function infoLine(details) {
+		const versions = itemVersions(details);
+		const { subscriptions, lifetime_subscriptions: lifetime } = details;
+		const subs = `${COMPACT_NUMBER.format(subscriptions)} ${subscriptions === 1 ? 'sub' : 'subs'}`;
+		const text = [`updated ${ago(details.time_updated)}`, subs];
+		const title = [`Updated ${new Date(details.time_updated * 1000).toLocaleDateString()}`];
+		if (versions.length > 0) {
+			const more = versions.length > 2 ? ` +${versions.length - 2}` : '';
+			text.unshift(versions.slice(0, 2).join(', ') + more);
+			title.unshift(`Tagged for ${versions.join(', ')}`);
+		}
+		if (lifetime > 0) {
+			// Rounded down, so 100% means that nobody left.
+			text.push(`${Math.min(100, Math.floor((subscriptions / lifetime) * 100))}% kept`);
+			title.push(
+				`${FULL_NUMBER.format(subscriptions)} current of ${FULL_NUMBER.format(lifetime)} lifetime subscribers`,
+			);
+		}
+		return { className: 'swh-note-info', parts: text, title: title.join('\n') };
+	}
+
 	// The lines this script adds to a card.
 	function noteLines(item) {
 		const d = itemDetails.get(item.id);
@@ -463,13 +502,14 @@
 				title: versions.length > 0 ? `Tagged for ${versions.join(', ')}` : 'No game version tags',
 			});
 		}
+		if (cardInfo && d) lines.push(infoLine(d));
 		return lines;
 	}
 
 	// Untouched while its text stays the same, so the mutation observer settles.
 	function updateNote(card, item) {
 		const lines = noteLines(item);
-		const key = lines.map(({ text }) => text).join('\n');
+		const key = lines.map(({ text, parts }) => text ?? parts.join(' · ')).join('\n');
 		const old = card.querySelector('.swh-note');
 		if ((old?.dataset.key ?? '') === key) return;
 		old?.remove();
@@ -477,11 +517,19 @@
 		const note = document.createElement('div');
 		note.className = 'swh-note';
 		note.dataset.key = key;
-		for (const { className, text, title } of lines) {
+		for (const { className, text, parts, title } of lines) {
 			const line = document.createElement('div');
 			line.className = className;
-			line.textContent = text;
 			line.title = title;
+			if (text) line.textContent = text;
+			// A narrow card wraps between the parts, never inside one. No
+			// parts.entries(): Prototype.js on old pages replaces it.
+			else
+				parts.forEach((part, index) => {
+					const span = document.createElement('span');
+					span.textContent = index === 0 ? part : `· ${part}`;
+					line.append(span, index < parts.length - 1 ? ' ' : '');
+				});
 			note.append(line);
 		}
 		// Collection rows are laid out sideways: use their text column, above the
@@ -547,6 +595,12 @@
 	function changeVersionMode(value) {
 		versionMode = value;
 		GM_setValue(VERSION_MODE_KEY, versionMode);
+		viewDetailsChanged();
+	}
+
+	function changeCardInfo(enabled) {
+		cardInfo = enabled;
+		GM_setValue(CARD_INFO_KEY, cardInfo);
 		viewDetailsChanged();
 	}
 
@@ -1063,6 +1117,10 @@
 			title.textContent = 'Sort and filter by details';
 			railVersionSelect = configSelect({}, '', changeVersion);
 			updateVersionSelects();
+			const railCardInfo = document.createElement('input');
+			railCardInfo.type = 'checkbox';
+			railCardInfo.checked = cardInfo;
+			railCardInfo.addEventListener('change', () => changeCardInfo(railCardInfo.checked));
 			railDetailsStatus = document.createElement('div');
 			railDetailsStatus.className = 'swh-config-status';
 			railDetailsStatus.textContent = detailsStatus.textContent;
@@ -1085,6 +1143,7 @@
 				),
 				configRow('Game version', railVersionSelect),
 				configRow('Other versions', configSelect(VERSION_MODES, versionMode, changeVersionMode)),
+				configRow('Info on cards', railCardInfo),
 				railDetailsStatus,
 			);
 		} else if (kind === 'pages') {
@@ -1151,6 +1210,7 @@
 		sortSelect.value = sortOrder;
 		ageSelect.value = ageFilter;
 		versionModeSelect.value = versionMode;
+		cardInfoToggle.checked = cardInfo;
 		rail.style.display =
 			panelMode === 'rail' && (hasList || itemSubscribeButton.style.display !== 'none') ? 'grid' : 'none';
 		for (const control of Object.values(railButtons)) control.style.display = hasList ? '' : 'none';
@@ -1589,7 +1649,17 @@
 		}
 		versionModeSelect.addEventListener('change', () => changeVersionMode(versionModeSelect.value));
 
-		versionRow.append(versionSelect, versionModeSelect);
+		cardInfoToggle = document.createElement('input');
+		cardInfoToggle.type = 'checkbox';
+		cardInfoToggle.id = 'hide-subscribed-card-info';
+		cardInfoToggle.addEventListener('change', () => changeCardInfo(cardInfoToggle.checked));
+		const cardInfoLabel = document.createElement('label');
+		cardInfoLabel.title =
+			'Show versions, last update, subscribers and how many of them stayed on every card (Steam Web API data)';
+		cardInfoLabel.style.cssText = titlesLabel.style.cssText;
+		cardInfoLabel.append(cardInfoToggle, 'Card Info');
+
+		versionRow.append(versionSelect, versionModeSelect, cardInfoLabel);
 
 		content = document.createElement('div');
 		content.style.cssText = `
@@ -1763,8 +1833,17 @@
 				font-size: 11px;
 				line-height: 15px;
 			}
+			.workshopItem > .swh-note {
+				padding: 2px 0;
+			}
 			.collectionItemDetails > .swh-note {
 				padding: 2px 0;
+			}
+			.swh-note-info > span {
+				white-space: nowrap;
+			}
+			.swh-note-info {
+				color: #8f98a0;
 			}
 			.swh-note-badge {
 				width: fit-content;

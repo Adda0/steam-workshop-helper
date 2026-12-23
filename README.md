@@ -57,6 +57,10 @@ A small panel in the bottom-left corner offers these actions:
 
   Not every game tags versions, and a missing tag does not prove that an item is incompatible.
 
+- **Card Info** adds a line to every card, such as `1.7, 1.6 +2 · updated 3 weeks ago · 19K subs · 81% kept`: the newest
+  game versions it is tagged with, its last update, its subscribers, and the share of everyone who ever subscribed that
+  still is. Hover it for the exact numbers. It is off by default, because it fetches the details on every page.
+
 - **Add Next N Pages** (browse pages and user workshop lists) loads the following `N` pages of the same list in the
   background, so the subscribed count, **Open Listed Items** and **Copy Listed …** cover them too; the filter applies
   to them the same way. Set `N` in the box next to it. Clicking again continues where the last run stopped, and
