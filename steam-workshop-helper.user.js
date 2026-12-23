@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.11.0
+// @version      2.11.1
 // @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, copy or subscribe to listed items across pages; copy Web API details and sort/filter by them; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -1449,9 +1449,6 @@
 				overflow-y: auto;
 				scrollbar-width: thin;
 			}
-			#hide-subscribed-container[data-panel-mode="rail"] {
-				align-items: center;
-			}
 			#hide-subscribed-rail {
 				grid-template-columns: 42px 24px;
 				gap: 4px;
@@ -1488,7 +1485,7 @@
 			}
 			#hide-subscribed-container .swh-rail-button {
 				box-sizing: border-box;
-				width: 34px;
+				width: 100%;
 				height: 34px;
 				display: grid;
 				place-items: center;
@@ -1501,7 +1498,6 @@
 			}
 			#hide-subscribed-rail > .swh-rail-button {
 				grid-column: 1 / -1;
-				width: 100%;
 			}
 			#hide-subscribed-rail > .swh-rail-paired {
 				grid-column: 1;
