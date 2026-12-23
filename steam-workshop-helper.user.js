@@ -1005,7 +1005,9 @@
 		return svg;
 	}
 
+	// Called on every filter pass: writing only changes keeps it cheap.
 	function setControlLabel(control, text) {
+		if (control.title === text) return;
 		control.title = text;
 		control.setAttribute('aria-label', text);
 	}
