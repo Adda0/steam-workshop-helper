@@ -70,6 +70,103 @@ function configRow(label, control) {
 	return row;
 }
 
+function filterOptions() {
+	return [
+		configRow(
+			'Subscribed items',
+			configSelect(FILTER_MODES, settings.filterMode, (value) => {
+				saveSetting('filterMode', value);
+				updateButton();
+				applyFilter();
+			}),
+		),
+		configRow('Seen items', configSelect(SEEN_MODES, settings.seenMode, changeSeenMode)),
+	];
+}
+
+function copyOptions() {
+	const titles = document.createElement('input');
+	titles.type = 'checkbox';
+	titles.checked = settings.copyTitles;
+	titles.disabled = !COPY_FORMATS[settings.copyFormat].titles;
+	titles.addEventListener('change', () => {
+		saveSetting('copyTitles', titles.checked);
+		updateRailButtons();
+	});
+	return [
+		configRow(
+			'Format',
+			configSelect(COPY_FORMATS, settings.copyFormat, (value) => {
+				saveSetting('copyFormat', value);
+				titles.disabled = !COPY_FORMATS[settings.copyFormat].titles;
+				updateCopyButton();
+			}),
+		),
+		configRow('Include titles', titles),
+	];
+}
+
+function viewOptions() {
+	ui.railVersionSelect = configSelect({}, '', changeVersion);
+	updateVersionSelects();
+	const railCardInfo = document.createElement('input');
+	railCardInfo.type = 'checkbox';
+	railCardInfo.checked = settings.cardInfo;
+	railCardInfo.addEventListener('change', () => changeCardInfo(railCardInfo.checked));
+	ui.railDetailsStatus = document.createElement('div');
+	ui.railDetailsStatus.className = 'swh-config-status';
+	ui.railDetailsStatus.textContent = ui.detailsStatus.textContent;
+	return [
+		configRow(
+			'Sort order',
+			configSelect(SORTS, settings.sortOrder, (value) => {
+				saveSetting('sortOrder', value);
+				viewDetailsChanged();
+			}),
+		),
+		configRow(
+			'Updated',
+			configSelect(AGE_FILTERS, settings.ageFilter, (value) => {
+				saveSetting('ageFilter', value);
+				viewDetailsChanged();
+			}),
+		),
+		configRow('Game version', ui.railVersionSelect),
+		configRow('Other versions', configSelect(VERSION_MODES, settings.versionMode, changeVersionMode)),
+		configRow('Info on cards', railCardInfo),
+		ui.railDetailsStatus,
+	];
+}
+
+function pagesOptions() {
+	ui.railCollectInput = document.createElement('input');
+	ui.railCollectInput.type = 'number';
+	ui.railCollectInput.min = '1';
+	ui.railCollectInput.max = '50';
+	ui.railCollectInput.value = settings.collectCount;
+	ui.railCollectInput.addEventListener('change', () => changeCollectCount(ui.railCollectInput.value));
+	ui.railCollectButton = document.createElement('button');
+	ui.railCollectButton.type = 'button';
+	ui.railCollectButton.className = 'swh-config-action';
+	ui.railCollectButton.textContent = ui.collectButton.textContent;
+	ui.railCollectButton.addEventListener('click', collectPages);
+	ui.railForgetButton = document.createElement('button');
+	ui.railForgetButton.type = 'button';
+	ui.railForgetButton.className = 'swh-config-action';
+	ui.railForgetButton.textContent = 'Forget collected pages';
+	ui.railForgetButton.style.display = collectedPages > 0 ? '' : 'none';
+	ui.railForgetButton.addEventListener('click', forgetCollected);
+	return [configRow('Pages per run', ui.railCollectInput), ui.railCollectButton, ui.railForgetButton];
+}
+
+// What each popover holds; the builders return its rows.
+const CONFIGS = {
+	filter: { heading: 'Filter options', options: filterOptions },
+	copy: { heading: 'Copy options', options: copyOptions },
+	view: { heading: 'Sort and filter by details', options: viewOptions },
+	pages: { heading: 'Collect following pages', options: pagesOptions },
+};
+
 function openConfig(anchor, kind) {
 	if (configAnchor === anchor && configKind === kind) {
 		closeConfig();
@@ -86,6 +183,7 @@ function openConfig(anchor, kind) {
 	const heading = document.createElement('div');
 	heading.className = 'swh-config-heading';
 	const title = document.createElement('strong');
+	title.textContent = CONFIGS[kind].heading;
 	const close = document.createElement('button');
 	close.type = 'button';
 	close.className = 'swh-config-close';
@@ -93,98 +191,7 @@ function openConfig(anchor, kind) {
 	setControlLabel(close, 'Close options');
 	close.addEventListener('click', closeConfig);
 	heading.append(title, close);
-	configPopover.append(heading);
-
-	if (kind === 'filter') {
-		title.textContent = 'Filter options';
-		configPopover.append(
-			configRow(
-				'Subscribed items',
-				configSelect(FILTER_MODES, settings.filterMode, (value) => {
-					saveSetting('filterMode', value);
-					updateButton();
-					applyFilter();
-				}),
-			),
-			configRow('Seen items', configSelect(SEEN_MODES, settings.seenMode, changeSeenMode)),
-		);
-	} else if (kind === 'copy') {
-		title.textContent = 'Copy options';
-		const titles = document.createElement('input');
-		titles.type = 'checkbox';
-		titles.checked = settings.copyTitles;
-		titles.disabled = !COPY_FORMATS[settings.copyFormat].titles;
-		titles.addEventListener('change', () => {
-			saveSetting('copyTitles', titles.checked);
-			updateRailButtons();
-		});
-		configPopover.append(
-			configRow(
-				'Format',
-				configSelect(COPY_FORMATS, settings.copyFormat, (value) => {
-					saveSetting('copyFormat', value);
-					titles.disabled = !COPY_FORMATS[settings.copyFormat].titles;
-					updateCopyButton();
-				}),
-			),
-			configRow('Include titles', titles),
-		);
-	} else if (kind === 'view') {
-		title.textContent = 'Sort and filter by details';
-		ui.railVersionSelect = configSelect({}, '', changeVersion);
-		updateVersionSelects();
-		const railCardInfo = document.createElement('input');
-		railCardInfo.type = 'checkbox';
-		railCardInfo.checked = settings.cardInfo;
-		railCardInfo.addEventListener('change', () => changeCardInfo(railCardInfo.checked));
-		ui.railDetailsStatus = document.createElement('div');
-		ui.railDetailsStatus.className = 'swh-config-status';
-		ui.railDetailsStatus.textContent = ui.detailsStatus.textContent;
-		configPopover.append(
-			configRow(
-				'Sort order',
-				configSelect(SORTS, settings.sortOrder, (value) => {
-					saveSetting('sortOrder', value);
-					viewDetailsChanged();
-				}),
-			),
-			configRow(
-				'Updated',
-				configSelect(AGE_FILTERS, settings.ageFilter, (value) => {
-					saveSetting('ageFilter', value);
-					viewDetailsChanged();
-				}),
-			),
-			configRow('Game version', ui.railVersionSelect),
-			configRow('Other versions', configSelect(VERSION_MODES, settings.versionMode, changeVersionMode)),
-			configRow('Info on cards', railCardInfo),
-			ui.railDetailsStatus,
-		);
-	} else if (kind === 'pages') {
-		title.textContent = 'Collect following pages';
-		ui.railCollectInput = document.createElement('input');
-		ui.railCollectInput.type = 'number';
-		ui.railCollectInput.min = '1';
-		ui.railCollectInput.max = '50';
-		ui.railCollectInput.value = settings.collectCount;
-		ui.railCollectInput.addEventListener('change', () => changeCollectCount(ui.railCollectInput.value));
-		ui.railCollectButton = document.createElement('button');
-		ui.railCollectButton.type = 'button';
-		ui.railCollectButton.className = 'swh-config-action';
-		ui.railCollectButton.textContent = ui.collectButton.textContent;
-		ui.railCollectButton.addEventListener('click', collectPages);
-		ui.railForgetButton = document.createElement('button');
-		ui.railForgetButton.type = 'button';
-		ui.railForgetButton.className = 'swh-config-action';
-		ui.railForgetButton.textContent = 'Forget collected pages';
-		ui.railForgetButton.style.display = collectedPages > 0 ? '' : 'none';
-		ui.railForgetButton.addEventListener('click', forgetCollected);
-		configPopover.append(
-			configRow('Pages per run', ui.railCollectInput),
-			ui.railCollectButton,
-			ui.railForgetButton,
-		);
-	}
+	configPopover.append(heading, ...CONFIGS[kind].options());
 
 	document.body.append(configPopover);
 	const rect = anchor.getBoundingClientRect();
@@ -244,4 +251,5 @@ export function createRailPanel() {
 		closeConfig();
 		anchor?.focus();
 	});
+	return ui.rail;
 }
