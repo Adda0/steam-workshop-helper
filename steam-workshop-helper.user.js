@@ -25,7 +25,16 @@
 (function () {
 	'use strict';
 
+	// Whether the filter is on; the key predates the dim/only modes.
 	const STORAGE_KEY = 'hideSubscribedItems';
+	const FILTER_MODE_KEY = 'filterMode';
+	// `button` is the toggle's label while the filter is off.
+	const FILTER_MODES = {
+		hide: { label: 'Hide', button: 'Hide Subscribed Items' },
+		dim: { label: 'Dim', button: 'Dim Subscribed Items' },
+		only: { label: 'Only subscribed', button: 'Show Only Subscribed' },
+	};
+	const DIM_OPACITY = '0.3';
 
 	// Steam's workshop UI is a React app whose CSS-module class names are
 	// content hashes ("tmIrUKf-Mh8-"): every Steam deploy changes them, which is
@@ -102,7 +111,9 @@
 		},
 	};
 
-	let hideEnabled = GM_getValue(STORAGE_KEY, false);
+	let filterEnabled = GM_getValue(STORAGE_KEY, false);
+	let filterMode = GM_getValue(FILTER_MODE_KEY, 'hide');
+	if (!Object.hasOwn(FILTER_MODES, filterMode)) filterMode = 'hide';
 	let copyFormat = GM_getValue(COPY_FORMAT_KEY, 'ids');
 	if (!Object.hasOwn(COPY_FORMATS, copyFormat)) copyFormat = 'ids';
 	let copyTitles = GM_getValue(COPY_TITLES_KEY, false);
@@ -223,14 +234,16 @@
 			const subscribed = isSubscribed(card);
 			if (subscribed) subscribedCount++;
 
-			const shouldHide = hideEnabled && subscribed;
-			const currentlyHidden = card.style.display === 'none';
-			if (shouldHide && !currentlyHidden) card.style.display = 'none';
-			else if (!shouldHide && currentlyHidden) card.style.display = '';
+			// Kept items are the ones the filter is after: all of them while it is
+			// off, otherwise the unsubscribed ones (hide, dim) or the subscribed
+			// ones (only). Only kept items count as "listed" for open and copy.
+			const keep = !filterEnabled || (filterMode === 'only') === subscribed;
+			const display = keep || filterMode === 'dim' ? '' : 'none';
+			const opacity = keep || filterMode !== 'dim' ? '' : DIM_OPACITY;
+			if (card.style.display !== display) card.style.display = display;
+			if (card.style.opacity !== opacity) card.style.opacity = opacity;
 
-			// "Listed" means shown on the page right now: with hiding on,
-			// subscribed items are already display:none and are skipped.
-			if (card.style.display !== 'none') {
+			if (keep) {
 				const link = card.querySelector(ITEM_LINK_SELECTOR);
 				const id = link && itemId(link);
 				// User workshop lists can mix apps; their cards carry their own.
@@ -312,8 +325,8 @@
 	}
 
 	function updateButton() {
-		button.textContent = hideEnabled ? 'Show Subscribed Items' : 'Hide Subscribed Items';
-		button.style.background = hideEnabled ? '#5c7e10' : '#67c1f5';
+		button.textContent = filterEnabled ? 'Show All Items' : FILTER_MODES[filterMode].button;
+		button.style.background = filterEnabled ? '#5c7e10' : '#67c1f5';
 	}
 
 	function createFloatingPanel() {
@@ -347,15 +360,46 @@
             font-size: 13px;
             font-weight: bold;
             white-space: nowrap;
+            flex: 1;
         `;
 		updateButton();
 
 		button.addEventListener('click', () => {
-			hideEnabled = !hideEnabled;
-			GM_setValue(STORAGE_KEY, hideEnabled);
+			filterEnabled = !filterEnabled;
+			GM_setValue(STORAGE_KEY, filterEnabled);
 			updateButton();
 			applyFilter();
 		});
+
+		const selectStyle = `
+            color: #ffffff;
+            background: #2a475e;
+            border: none;
+            border-radius: 2px;
+            font-size: 13px;
+            cursor: pointer;
+        `;
+
+		const modeSelect = document.createElement('select');
+		modeSelect.id = 'hide-subscribed-filter-mode';
+		modeSelect.title = 'What the filter does with subscribed items';
+		modeSelect.style.cssText = selectStyle;
+		for (const [value, { label }] of Object.entries(FILTER_MODES)) {
+			modeSelect.add(new Option(label, value, false, value === filterMode));
+		}
+		modeSelect.addEventListener('change', () => {
+			filterMode = modeSelect.value;
+			GM_setValue(FILTER_MODE_KEY, filterMode);
+			updateButton();
+			applyFilter();
+		});
+
+		const filterRow = document.createElement('div');
+		filterRow.style.cssText = `
+            display: flex;
+            gap: 4px;
+        `;
+		filterRow.append(button, modeSelect);
 
 		// Makes the "selectors went stale again" failure mode obvious instead of
 		// silent: it reads "no items found" or "0/30 subscribed".
@@ -399,14 +443,7 @@
 		const formatSelect = document.createElement('select');
 		formatSelect.id = 'hide-subscribed-copy-format';
 		formatSelect.title = 'What to copy for each listed item';
-		formatSelect.style.cssText = `
-            color: #ffffff;
-            background: #2a475e;
-            border: none;
-            border-radius: 2px;
-            font-size: 13px;
-            cursor: pointer;
-        `;
+		formatSelect.style.cssText = selectStyle;
 		for (const [value, { label }] of Object.entries(COPY_FORMATS)) {
 			formatSelect.add(new Option(label, value, false, value === copyFormat));
 		}
@@ -440,7 +477,7 @@
 		copyRow.appendChild(titlesLabel);
 		updateCopyButton();
 
-		panel.appendChild(button);
+		panel.appendChild(filterRow);
 		panel.appendChild(openButton);
 		panel.appendChild(copyRow);
 		panel.appendChild(status);
