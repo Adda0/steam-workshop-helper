@@ -687,7 +687,7 @@
 			version = GM_getValue(VERSIONS_KEY, {})[listingApp] ?? '';
 		}
 		const known = new Map();
-		const cardById = new Map();
+		cardsById = new Map();
 
 		for (const card of cards) {
 			const item = cardItem(card, appid);
@@ -715,7 +715,7 @@
 		updateVersionSelects();
 		if (sortOrder !== 'page') {
 			items.sort(compareItems);
-			sortCards(items, cardById);
+			sortCards(items, cardsById);
 		}
 		const subscribedCount = items.filter((item) => item.subscribed).length;
 		listedItems = items.filter((item) => itemView(item) === 'show');
