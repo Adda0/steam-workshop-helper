@@ -432,6 +432,9 @@
   var COLLECTION_API_URL = "https://api.steampowered.com/ISteamRemoteStorage/GetCollectionDetails/v1/";
   var trackedCollections = GM_getValue(TRACKED_COLLECTIONS_KEY, {});
   var trackedIndex = null;
+  var reviewSummaryDialog = null;
+  var reviewSummaryBody = null;
+  var lastFinishedReview = null;
   var itemPages = /* @__PURE__ */ new Map();
   var collected = /* @__PURE__ */ new Map();
   var collectedPages = 0;
@@ -1421,6 +1424,31 @@
     const position = postpone ? index : index + 1;
     previewFailed = false;
     saveReview(position < items.length ? { items, position } : null);
+    if (position >= items.length) showReviewSummary(items);
+  }
+  function showReviewSummary(items) {
+    lastFinishedReview = items;
+    const rejected = items.filter((item) => notInterested.has(item.id));
+    const kept = items.filter((item) => !notInterested.has(item.id));
+    reviewSummaryBody.replaceChildren();
+    const text = document.createElement("div");
+    text.textContent = `Reviewed ${items.length} items: ${kept.length} kept, ${rejected.length} marked not interested.`;
+    const copy = makeDialogButton("review-summary-copy", "Copy Kept List", async () => {
+      try {
+        await navigator.clipboard.writeText(kept.map((item) => `${item.id} ${item.title}`).join("\n"));
+        copy.textContent = "Copied";
+      } catch (error) {
+        console.error("[HideSubscribed] copying the kept list failed:", error);
+        copy.textContent = "Copy failed";
+      }
+    });
+    const undo = makeDialogButton("review-summary-undo", "Undo Last Step", () => {
+      reviewSummaryDialog.close();
+      saveReview({ items: lastFinishedReview, position: lastFinishedReview.length - 1 });
+      openPreview();
+    });
+    reviewSummaryBody.append(text, copy, undo);
+    reviewSummaryDialog.showModal();
   }
   function leavePage(postpone = false) {
     syncReview();
@@ -1809,6 +1837,12 @@
       singlePreview = null;
     });
     document.addEventListener("keydown", handlePreviewKey);
+  }
+  function createReviewSummary() {
+    reviewSummaryDialog = makeDialog("review-summary", "Review Finished", "Close the summary").dialog;
+    reviewSummaryBody = document.createElement("div");
+    reviewSummaryBody.className = "swh-dialog-body";
+    reviewSummaryDialog.append(reviewSummaryBody);
   }
   function createNotInterestedDialog() {
     notInterestedDialog = makeDialog("not-interested-list", "Not Interested", "Close the list").dialog;
@@ -2796,6 +2830,7 @@
     reviewRow.append(reviewNextButton, reviewStopButton, reviewRejectButton, reviewLaterButton);
     createPreview();
     createNotInterestedDialog();
+    createReviewSummary();
     createReviewChoice();
     compareDialog = makeDialog("compare", "Compare Items", "Close the comparison").dialog;
     compareBody = document.createElement("div");
@@ -3350,6 +3385,7 @@
       rail,
       preview,
       notInterestedDialog,
+      reviewSummaryDialog,
       reviewChoice,
       compareDialog,
       notesDialog,

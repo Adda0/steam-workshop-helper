@@ -292,6 +292,9 @@ const COLLECTION_API_URL = 'https://api.steampowered.com/ISteamRemoteStorage/Get
 let trackedCollections = GM_getValue(TRACKED_COLLECTIONS_KEY, {});
 // Reverse index item id -> collection titles, rebuilt when tracking changes.
 let trackedIndex = null;
+let reviewSummaryDialog = null;
+let reviewSummaryBody = null;
+let lastFinishedReview = null;
 // Item IDs the preview fetched the page of: -> the parsed page, or null when
 // it did not load, so a broken page is not retried on every render.
 const itemPages = new Map();
@@ -1442,6 +1445,32 @@ function leaveItem(index, postpone = false) {
 	const position = postpone ? index : index + 1;
 	previewFailed = false;
 	saveReview(position < items.length ? { items, position } : null);
+	if (position >= items.length) showReviewSummary(items);
+}
+
+function showReviewSummary(items) {
+	lastFinishedReview = items;
+	const rejected = items.filter((item) => notInterested.has(item.id));
+	const kept = items.filter((item) => !notInterested.has(item.id));
+	reviewSummaryBody.replaceChildren();
+	const text = document.createElement('div');
+	text.textContent = `Reviewed ${items.length} items: ${kept.length} kept, ${rejected.length} marked not interested.`;
+	const copy = makeDialogButton('review-summary-copy', 'Copy Kept List', async () => {
+		try {
+			await navigator.clipboard.writeText(kept.map((item) => `${item.id} ${item.title}`).join('\n'));
+			copy.textContent = 'Copied';
+		} catch (error) {
+			console.error('[HideSubscribed] copying the kept list failed:', error);
+			copy.textContent = 'Copy failed';
+		}
+	});
+	const undo = makeDialogButton('review-summary-undo', 'Undo Last Step', () => {
+		reviewSummaryDialog.close();
+		saveReview({ items: lastFinishedReview, position: lastFinishedReview.length - 1 });
+		openPreview();
+	});
+	reviewSummaryBody.append(text, copy, undo);
+	reviewSummaryDialog.showModal();
 }
 
 function leavePage(postpone = false) {
@@ -1886,6 +1915,13 @@ function createPreview() {
 	// On the document: a click into the text or a disabled button takes the
 	// focus, and with it key events, out of the dialog.
 	document.addEventListener('keydown', handlePreviewKey);
+}
+
+function createReviewSummary() {
+	reviewSummaryDialog = makeDialog('review-summary', 'Review Finished', 'Close the summary').dialog;
+	reviewSummaryBody = document.createElement('div');
+	reviewSummaryBody.className = 'swh-dialog-body';
+	reviewSummaryDialog.append(reviewSummaryBody);
 }
 
 function createNotInterestedDialog() {
@@ -2979,6 +3015,7 @@ function createFloatingPanel() {
 	reviewRow.append(reviewNextButton, reviewStopButton, reviewRejectButton, reviewLaterButton);
 	createPreview();
 	createNotInterestedDialog();
+	createReviewSummary();
 	createReviewChoice();
 	compareDialog = makeDialog('compare', 'Compare Items', 'Close the comparison').dialog;
 	compareBody = document.createElement('div');
@@ -3537,6 +3574,7 @@ function createFloatingPanel() {
 		rail,
 		preview,
 		notInterestedDialog,
+		reviewSummaryDialog,
 		reviewChoice,
 		compareDialog,
 		notesDialog,
