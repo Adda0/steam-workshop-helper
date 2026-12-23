@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.4.1
-// @description  Adds a toggle to hide items you're already subscribed to on Steam Workshop browse pages, user workshop lists and collections, plus a button to open all listed items
+// @version      2.5.0
+// @description  Adds a toggle to hide items you're already subscribed to on Steam Workshop browse pages, user workshop lists and collections, plus buttons to open or copy all listed items
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
 // @homepageURL  https://github.com/Adda0/steam-workshop-helper
@@ -63,15 +63,25 @@
 	const COLLECTION_SUBSCRIBED_SELECTOR = '.general_btn.subscribe.toggled';
 	const ITEM_ID_RE = /\/sharedfiles\/filedetails\/\?id=(\d+)/;
 	const MULTI = Symbol('multiple items');
+	const COPY_FORMAT_KEY = 'copyFormat';
+	// One line per listed item.
+	const COPY_FORMATS = {
+		ids: { label: 'IDs', line: (id) => id },
+		urls: { label: 'URLs', line: (id) => ITEM_URL_PREFIX + id },
+	};
 
 	let hideEnabled = GM_getValue(STORAGE_KEY, false);
+	let copyFormat = GM_getValue(COPY_FORMAT_KEY, 'ids');
+	if (!Object.hasOwn(COPY_FORMATS, copyFormat)) copyFormat = 'ids';
 	let debugMode = false;
 	let applyScheduled = false;
 	let panel = null;
 	let button = null;
 	let openButton = null;
+	let copyRow = null;
+	let copyButton = null;
 	let status = null;
-	let visibleItemUrls = [];
+	let visibleItemIds = [];
 
 	function log(...args) {
 		if (debugMode) console.log('[HideSubscribed]', ...args);
@@ -152,7 +162,7 @@
 	function applyFilter() {
 		const cards = findCards();
 		let subscribedCount = 0;
-		const urls = [];
+		const ids = [];
 
 		for (const card of cards) {
 			const subscribed = isSubscribed(card);
@@ -168,22 +178,37 @@
 			if (card.style.display !== 'none') {
 				const link = card.querySelector(ITEM_LINK_SELECTOR);
 				const id = link && itemId(link);
-				if (id) urls.push(ITEM_URL_PREFIX + id);
+				if (id) ids.push(id);
 			}
 		}
 
-		visibleItemUrls = urls;
+		visibleItemIds = ids;
 		updateOpenButton();
+		updateCopyButton();
 		updateStatus(cards.length, subscribedCount);
 		log(`processed ${cards.length} items, ${subscribedCount} subscribed`);
 		return { cards: cards.length, subscribed: subscribedCount };
 	}
 
 	function openListedItems() {
-		if (visibleItemUrls.length === 0) return;
+		if (visibleItemIds.length === 0) return;
 		// Synchronous loop inside the click handler, so the browser's popup
 		// blocker sees every window.open as part of the same user gesture.
-		for (const url of visibleItemUrls) window.open(url, '_blank');
+		for (const id of visibleItemIds) window.open(ITEM_URL_PREFIX + id, '_blank');
+	}
+
+	async function copyListedItems() {
+		if (visibleItemIds.length === 0) return;
+		const format = COPY_FORMATS[copyFormat];
+		const count = visibleItemIds.length;
+		try {
+			await navigator.clipboard.writeText(visibleItemIds.map(format.line).join('\n') + '\n');
+			copyButton.textContent = `Copied ${count} ${format.label}`;
+		} catch (error) {
+			console.error('[HideSubscribed] copying to the clipboard failed:', error);
+			copyButton.textContent = 'Copy Failed';
+		}
+		setTimeout(updateCopyButton, 1500);
 	}
 
 	function scheduleApplyFilter() {
@@ -197,8 +222,14 @@
 
 	function updateOpenButton() {
 		if (!openButton) return;
-		openButton.textContent = `Open Listed Items (${visibleItemUrls.length})`;
-		openButton.style.display = visibleItemUrls.length === 0 ? 'none' : '';
+		openButton.textContent = `Open Listed Items (${visibleItemIds.length})`;
+		openButton.style.display = visibleItemIds.length === 0 ? 'none' : '';
+	}
+
+	function updateCopyButton() {
+		if (!copyButton) return;
+		copyButton.textContent = `Copy Listed ${COPY_FORMATS[copyFormat].label} (${visibleItemIds.length})`;
+		copyRow.style.display = visibleItemIds.length === 0 ? 'none' : 'flex';
 	}
 
 	// /filedetails/ serves both collections and single items. Hide the panel on
@@ -270,9 +301,7 @@
             text-align: center;
         `;
 
-		openButton = document.createElement('button');
-		openButton.id = 'hide-subscribed-open-all';
-		openButton.style.cssText = `
+		const listButtonStyle = `
             color: #ffffff;
             border: none;
             padding: 6px 14px;
@@ -283,11 +312,51 @@
             white-space: nowrap;
             background: #2a475e;
         `;
+
+		openButton = document.createElement('button');
+		openButton.id = 'hide-subscribed-open-all';
+		openButton.style.cssText = listButtonStyle;
 		openButton.addEventListener('click', openListedItems);
 		updateOpenButton();
 
+		copyRow = document.createElement('div');
+		copyRow.style.cssText = `
+            display: flex;
+            gap: 4px;
+        `;
+
+		copyButton = document.createElement('button');
+		copyButton.id = 'hide-subscribed-copy-all';
+		copyButton.style.cssText = listButtonStyle + 'flex: 1;';
+		copyButton.addEventListener('click', copyListedItems);
+
+		const formatSelect = document.createElement('select');
+		formatSelect.id = 'hide-subscribed-copy-format';
+		formatSelect.title = 'What to copy for each listed item';
+		formatSelect.style.cssText = `
+            color: #ffffff;
+            background: #2a475e;
+            border: none;
+            border-radius: 2px;
+            font-size: 13px;
+            cursor: pointer;
+        `;
+		for (const [value, { label }] of Object.entries(COPY_FORMATS)) {
+			formatSelect.add(new Option(label, value, false, value === copyFormat));
+		}
+		formatSelect.addEventListener('change', () => {
+			copyFormat = formatSelect.value;
+			GM_setValue(COPY_FORMAT_KEY, copyFormat);
+			updateCopyButton();
+		});
+
+		copyRow.appendChild(copyButton);
+		copyRow.appendChild(formatSelect);
+		updateCopyButton();
+
 		panel.appendChild(button);
 		panel.appendChild(openButton);
+		panel.appendChild(copyRow);
 		panel.appendChild(status);
 		document.body.appendChild(panel);
 	}

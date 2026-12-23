@@ -2,13 +2,15 @@
 
 A userscript that hides Steam Workshop items you are already subscribed to, so browsing shows only what is new to you.
 
-A small panel in the bottom-left corner offers two actions:
+A small panel in the bottom-left corner offers these actions:
 
 - **Hide / Show Subscribed Items** toggles hiding items you are subscribed to. The setting is remembered across pages,
   and items you subscribe to while hiding is on disappear right away. The panel shows how many items on the page you are
   subscribed to (`3/30 subscribed`).
 - **Open Listed Items (N)** opens the `N` items currently shown on the page in new tabs - or, while hiding is on, only
   the unsubscribed ones. Your browser may need you to allow multiple pop-ups for the site.
+- **Copy Listed IDs / URLs (N)** copies the same `N` items to the clipboard instead of opening them, one per line. The
+  drop-down next to it picks what to copy: workshop IDs or item URLs. The choice is remembered across pages.
 
 ## Supported pages
 
