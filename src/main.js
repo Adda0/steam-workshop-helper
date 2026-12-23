@@ -300,6 +300,9 @@ let pasteDialog = null;
 let pasteText = null;
 let pasteCollection = null;
 let pasteStatus = null;
+const ENDLESS_KEY = 'reviewEndless';
+let endlessReview = GM_getValue(ENDLESS_KEY, false);
+let endlessCheckbox = null;
 // Item IDs the preview fetched the page of: -> the parsed page, or null when
 // it did not load, so a broken page is not retried on every render.
 const itemPages = new Map();
@@ -1449,8 +1452,45 @@ function leaveItem(index, postpone = false) {
 	if (postpone) items.push(...items.splice(index, 1));
 	const position = postpone ? index : index + 1;
 	previewFailed = false;
-	saveReview(position < items.length ? { items, position } : null);
-	if (position >= items.length) showReviewSummary(items);
+	if (position < items.length) {
+		saveReview({ items, position });
+		return;
+	}
+	if (endlessReview && !singlePreview) {
+		// The queue is exhausted; the preview shows a loading note until
+		// extendReviewEndless appends the next page or gives up.
+		saveReview({ items, position });
+		void extendReviewEndless(items);
+		return;
+	}
+	saveReview(null);
+	showReviewSummary(items);
+}
+
+// Endless mode: keep appending freshly loaded pages to the finished queue.
+// A few empty or fully known pages in a row mean there is nothing left.
+async function extendReviewEndless(items) {
+	const appid = pageAppId();
+	let page = Math.max(Number(new URLSearchParams(location.search).get('p')) || 1, lastCollectedPage);
+	const queued = new Set(items.map((item) => item.id));
+	for (let tries = 0; tries < 5; tries++) {
+		page++;
+		let loaded;
+		try {
+			loaded = await loadPageItems(page, appid);
+		} catch (error) {
+			console.error('[HideSubscribed] endless review failed to load a page:', error);
+			break;
+		}
+		if (loaded === null || loaded.length === 0) break;
+		lastCollectedPage = page;
+		const fresh = loaded.filter((item) => !queued.has(item.id) && !notInterested.has(item.id));
+		if (fresh.length === 0) continue;
+		saveReview({ items: [...items, ...toReviewItems(fresh)], position: items.length });
+		return;
+	}
+	saveReview(null);
+	showReviewSummary(items);
 }
 
 function openPasteList() {
@@ -1510,7 +1550,16 @@ function showReviewSummary(items) {
 		saveReview({ items: lastFinishedReview, position: lastFinishedReview.length - 1 });
 		openPreview();
 	});
-	reviewSummaryBody.append(text, copy, undo);
+	const keepGoing = makeDialogButton('review-summary-endless', 'Keep Going: Load Next Pages', () => {
+		endlessReview = true;
+		GM_setValue(ENDLESS_KEY, true);
+		if (endlessCheckbox) endlessCheckbox.checked = true;
+		reviewSummaryDialog.close();
+		saveReview({ items: lastFinishedReview, position: lastFinishedReview.length });
+		void extendReviewEndless(lastFinishedReview);
+		openPreview();
+	});
+	reviewSummaryBody.append(text, copy, undo, keepGoing);
 	reviewSummaryDialog.showModal();
 }
 
@@ -1683,6 +1732,18 @@ function updatePreview() {
 	const single = Boolean(singlePreview);
 	const { items, position } = queue;
 	const item = items[position];
+	if (!item) {
+		// Endless mode is loading the next page past the old queue's end.
+		previewParts.title.textContent = 'Loading the next page…';
+		previewParts.meta.textContent = '';
+		previewParts.description.textContent = '';
+		previewParts.image.removeAttribute('src');
+		previewParts.next.disabled = true;
+		previewParts.later.disabled = true;
+		previewParts.reject.disabled = true;
+		previewParts.subscribe.disabled = true;
+		return;
+	}
 	const details = itemDetails.get(item.id);
 	if (details === undefined && !previewLoading && !previewFailed) loadPreviewDetails();
 
@@ -2017,7 +2078,16 @@ function createReviewChoice() {
 	const actions = document.createElement('div');
 	actions.className = 'swh-dialog-row';
 	actions.append(reviewResumeChoice, reviewAddChoice, replace);
-	reviewChoice.append(reviewChoiceText, actions);
+	const endlessLabel = document.createElement('label');
+	endlessCheckbox = document.createElement('input');
+	endlessCheckbox.type = 'checkbox';
+	endlessCheckbox.checked = endlessReview;
+	endlessCheckbox.addEventListener('change', () => {
+		endlessReview = endlessCheckbox.checked;
+		GM_setValue(ENDLESS_KEY, endlessReview);
+	});
+	endlessLabel.append(endlessCheckbox, ' Endless: load the next pages when the queue runs out');
+	reviewChoice.append(reviewChoiceText, actions, endlessLabel);
 }
 
 function steamSessionId() {

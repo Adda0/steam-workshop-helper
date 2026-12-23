@@ -440,6 +440,9 @@
   var pasteText = null;
   var pasteCollection = null;
   var pasteStatus = null;
+  var ENDLESS_KEY = "reviewEndless";
+  var endlessReview = GM_getValue(ENDLESS_KEY, false);
+  var endlessCheckbox = null;
   var itemPages = /* @__PURE__ */ new Map();
   var collected = /* @__PURE__ */ new Map();
   var collectedPages = 0;
@@ -1428,8 +1431,40 @@
     if (postpone) items.push(...items.splice(index, 1));
     const position = postpone ? index : index + 1;
     previewFailed = false;
-    saveReview(position < items.length ? { items, position } : null);
-    if (position >= items.length) showReviewSummary(items);
+    if (position < items.length) {
+      saveReview({ items, position });
+      return;
+    }
+    if (endlessReview && !singlePreview) {
+      saveReview({ items, position });
+      void extendReviewEndless(items);
+      return;
+    }
+    saveReview(null);
+    showReviewSummary(items);
+  }
+  async function extendReviewEndless(items) {
+    const appid = pageAppId();
+    let page = Math.max(Number(new URLSearchParams(location.search).get("p")) || 1, lastCollectedPage);
+    const queued = new Set(items.map((item) => item.id));
+    for (let tries = 0; tries < 5; tries++) {
+      page++;
+      let loaded;
+      try {
+        loaded = await loadPageItems(page, appid);
+      } catch (error) {
+        console.error("[HideSubscribed] endless review failed to load a page:", error);
+        break;
+      }
+      if (loaded === null || loaded.length === 0) break;
+      lastCollectedPage = page;
+      const fresh = loaded.filter((item) => !queued.has(item.id) && !notInterested.has(item.id));
+      if (fresh.length === 0) continue;
+      saveReview({ items: [...items, ...toReviewItems(fresh)], position: items.length });
+      return;
+    }
+    saveReview(null);
+    showReviewSummary(items);
   }
   function openPasteList() {
     setText(pasteStatus, "");
@@ -1486,7 +1521,16 @@
       saveReview({ items: lastFinishedReview, position: lastFinishedReview.length - 1 });
       openPreview();
     });
-    reviewSummaryBody.append(text, copy, undo);
+    const keepGoing = makeDialogButton("review-summary-endless", "Keep Going: Load Next Pages", () => {
+      endlessReview = true;
+      GM_setValue(ENDLESS_KEY, true);
+      if (endlessCheckbox) endlessCheckbox.checked = true;
+      reviewSummaryDialog.close();
+      saveReview({ items: lastFinishedReview, position: lastFinishedReview.length });
+      void extendReviewEndless(lastFinishedReview);
+      openPreview();
+    });
+    reviewSummaryBody.append(text, copy, undo, keepGoing);
     reviewSummaryDialog.showModal();
   }
   function leavePage(postpone = false) {
@@ -1628,6 +1672,17 @@
     const single = Boolean(singlePreview);
     const { items, position } = queue;
     const item = items[position];
+    if (!item) {
+      previewParts.title.textContent = "Loading the next page…";
+      previewParts.meta.textContent = "";
+      previewParts.description.textContent = "";
+      previewParts.image.removeAttribute("src");
+      previewParts.next.disabled = true;
+      previewParts.later.disabled = true;
+      previewParts.reject.disabled = true;
+      previewParts.subscribe.disabled = true;
+      return;
+    }
     const details = itemDetails.get(item.id);
     if (details === void 0 && !previewLoading && !previewFailed) loadPreviewDetails();
     const {
@@ -1933,7 +1988,16 @@
     const actions = document.createElement("div");
     actions.className = "swh-dialog-row";
     actions.append(reviewResumeChoice, reviewAddChoice, replace);
-    reviewChoice.append(reviewChoiceText, actions);
+    const endlessLabel = document.createElement("label");
+    endlessCheckbox = document.createElement("input");
+    endlessCheckbox.type = "checkbox";
+    endlessCheckbox.checked = endlessReview;
+    endlessCheckbox.addEventListener("change", () => {
+      endlessReview = endlessCheckbox.checked;
+      GM_setValue(ENDLESS_KEY, endlessReview);
+    });
+    endlessLabel.append(endlessCheckbox, " Endless: load the next pages when the queue runs out");
+    reviewChoice.append(reviewChoiceText, actions, endlessLabel);
   }
   function steamSessionId() {
     for (const script of document.scripts) {
