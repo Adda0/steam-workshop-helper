@@ -428,6 +428,10 @@
   var collectionButton = null;
   var collectionDialog = null;
   var collectionBody = null;
+  var TRACKED_COLLECTIONS_KEY = "trackedCollections";
+  var COLLECTION_API_URL = "https://api.steampowered.com/ISteamRemoteStorage/GetCollectionDetails/v1/";
+  var trackedCollections = GM_getValue(TRACKED_COLLECTIONS_KEY, {});
+  var trackedIndex = null;
   var itemPages = /* @__PURE__ */ new Map();
   var collected = /* @__PURE__ */ new Map();
   var collectedPages = 0;
@@ -644,6 +648,36 @@
     renderHideRules();
     hideRulesDialog.showModal();
   }
+  function trackedTitles(itemId2) {
+    if (!trackedIndex) {
+      trackedIndex = /* @__PURE__ */ new Map();
+      for (const collection of Object.values(trackedCollections)) {
+        for (const id of collection.ids) {
+          if (!trackedIndex.has(id)) trackedIndex.set(id, []);
+          trackedIndex.get(id).push(collection.title);
+        }
+      }
+    }
+    return trackedIndex.get(itemId2) ?? [];
+  }
+  function saveTrackedCollections() {
+    GM_setValue(TRACKED_COLLECTIONS_KEY, trackedCollections);
+    trackedIndex = null;
+  }
+  async function fetchCollectionIds(id, depth = 0) {
+    const body = new URLSearchParams({ collectioncount: "1", "publishedfileids[0]": id });
+    const response = await fetch(COLLECTION_API_URL, { method: "POST", body });
+    if (!response.ok) throw new Error(`GetCollectionDetails answered HTTP ${response.status}`);
+    const data = await response.json();
+    const children = data.response?.collectiondetails?.[0]?.children ?? [];
+    const ids = [];
+    for (const child of children) {
+      if (child.filetype === 2 && depth < 3)
+        ids.push(...await fetchCollectionIds(child.publishedfileid, depth + 1));
+      else ids.push(child.publishedfileid);
+    }
+    return [...new Set(ids)];
+  }
   function openCollection() {
     collectionBody.replaceChildren();
     const items = knownItems;
@@ -720,6 +754,50 @@
       }
     });
     collectionBody.append(summary, sizeButton, sizeText, healthButton, healthText);
+    const collectionId = new URLSearchParams(location.search).get("id");
+    const trackedList = document.createElement("div");
+    function renderTracked() {
+      trackedList.replaceChildren();
+      for (const [id, collection] of Object.entries(trackedCollections)) {
+        const row = document.createElement("div");
+        const label = document.createElement("span");
+        label.textContent = `${collection.title} (${collection.ids.length} items, saved ${new Date(collection.savedAt).toLocaleDateString()}) `;
+        const refresh = makeDialogButton(null, "Refresh", async () => {
+          refresh.disabled = true;
+          try {
+            collection.ids = await fetchCollectionIds(id);
+            collection.savedAt = Date.now();
+            saveTrackedCollections();
+            applyFilter();
+          } catch (error) {
+            console.error("[HideSubscribed] refreshing a tracked collection failed:", error);
+            label.textContent = `${collection.title}: refresh failed, kept the old list. `;
+          } finally {
+            renderTracked();
+          }
+        });
+        const remove = makeDialogButton(null, "Remove", () => {
+          delete trackedCollections[id];
+          saveTrackedCollections();
+          applyFilter();
+          renderTracked();
+        });
+        row.append(label, refresh, remove);
+        trackedList.append(row);
+      }
+    }
+    const trackButton = makeDialogButton("collection-track", "Track This Collection", () => {
+      trackedCollections[collectionId] = {
+        title: document.querySelector(".workshopItemTitle")?.textContent.trim() || document.title.split("::")[0].trim() || `Collection ${collectionId}`,
+        ids: knownItems.map((item) => item.id),
+        savedAt: Date.now()
+      };
+      saveTrackedCollections();
+      applyFilter();
+      renderTracked();
+    });
+    renderTracked();
+    collectionBody.append(trackButton, trackedList);
     collectionDialog.showModal();
   }
   function itemView(item) {
@@ -766,6 +844,14 @@
       });
     }
     if (cardInfo && d) lines2.push(infoLine(d));
+    const collections = trackedTitles(item.id);
+    if (collections.length > 0) {
+      lines2.push({
+        className: "swh-note-info",
+        text: `In ${collections.length} tracked collection${collections.length === 1 ? "" : "s"}`,
+        title: collections.join("\n")
+      });
+    }
     const note = itemNotes.get(item.id);
     if (note) {
       const tags = (note.tags ?? []).map((tag) => `#${tag}`).join(" ");

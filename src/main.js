@@ -286,6 +286,12 @@ let seenClearButton = null;
 let collectionButton = null;
 let collectionDialog = null;
 let collectionBody = null;
+const TRACKED_COLLECTIONS_KEY = 'trackedCollections';
+const COLLECTION_API_URL = 'https://api.steampowered.com/ISteamRemoteStorage/GetCollectionDetails/v1/';
+// id -> { title, ids, savedAt }; ids include nested collections' items.
+let trackedCollections = GM_getValue(TRACKED_COLLECTIONS_KEY, {});
+// Reverse index item id -> collection titles, rebuilt when tracking changes.
+let trackedIndex = null;
 // Item IDs the preview fetched the page of: -> the parsed page, or null when
 // it did not load, so a broken page is not retried on every render.
 const itemPages = new Map();
@@ -566,6 +572,40 @@ function openHideRules() {
 	hideRulesDialog.showModal();
 }
 
+function trackedTitles(itemId) {
+	if (!trackedIndex) {
+		trackedIndex = new Map();
+		for (const collection of Object.values(trackedCollections)) {
+			for (const id of collection.ids) {
+				if (!trackedIndex.has(id)) trackedIndex.set(id, []);
+				trackedIndex.get(id).push(collection.title);
+			}
+		}
+	}
+	return trackedIndex.get(itemId) ?? [];
+}
+
+function saveTrackedCollections() {
+	GM_setValue(TRACKED_COLLECTIONS_KEY, trackedCollections);
+	trackedIndex = null;
+}
+
+// Children of filetype 2 are nested collections; expand them a few levels.
+async function fetchCollectionIds(id, depth = 0) {
+	const body = new URLSearchParams({ collectioncount: '1', 'publishedfileids[0]': id });
+	const response = await fetch(COLLECTION_API_URL, { method: 'POST', body });
+	if (!response.ok) throw new Error(`GetCollectionDetails answered HTTP ${response.status}`);
+	const data = await response.json();
+	const children = data.response?.collectiondetails?.[0]?.children ?? [];
+	const ids = [];
+	for (const child of children) {
+		if (child.filetype === 2 && depth < 3)
+			ids.push(...(await fetchCollectionIds(child.publishedfileid, depth + 1)));
+		else ids.push(child.publishedfileid);
+	}
+	return [...new Set(ids)];
+}
+
 function openCollection() {
 	collectionBody.replaceChildren();
 	const items = knownItems;
@@ -644,6 +684,54 @@ function openCollection() {
 		}
 	});
 	collectionBody.append(summary, sizeButton, sizeText, healthButton, healthText);
+
+	const collectionId = new URLSearchParams(location.search).get('id');
+	const trackedList = document.createElement('div');
+	function renderTracked() {
+		trackedList.replaceChildren();
+		for (const [id, collection] of Object.entries(trackedCollections)) {
+			const row = document.createElement('div');
+			const label = document.createElement('span');
+			label.textContent = `${collection.title} (${collection.ids.length} items, saved ${new Date(collection.savedAt).toLocaleDateString()}) `;
+			const refresh = makeDialogButton(null, 'Refresh', async () => {
+				refresh.disabled = true;
+				try {
+					collection.ids = await fetchCollectionIds(id);
+					collection.savedAt = Date.now();
+					saveTrackedCollections();
+					applyFilter();
+				} catch (error) {
+					console.error('[HideSubscribed] refreshing a tracked collection failed:', error);
+					label.textContent = `${collection.title}: refresh failed, kept the old list. `;
+				} finally {
+					renderTracked();
+				}
+			});
+			const remove = makeDialogButton(null, 'Remove', () => {
+				delete trackedCollections[id];
+				saveTrackedCollections();
+				applyFilter();
+				renderTracked();
+			});
+			row.append(label, refresh, remove);
+			trackedList.append(row);
+		}
+	}
+	const trackButton = makeDialogButton('collection-track', 'Track This Collection', () => {
+		trackedCollections[collectionId] = {
+			title:
+				document.querySelector('.workshopItemTitle')?.textContent.trim() ||
+				document.title.split('::')[0].trim() ||
+				`Collection ${collectionId}`,
+			ids: knownItems.map((item) => item.id),
+			savedAt: Date.now(),
+		};
+		saveTrackedCollections();
+		applyFilter();
+		renderTracked();
+	});
+	renderTracked();
+	collectionBody.append(trackButton, trackedList);
 	collectionDialog.showModal();
 }
 
@@ -699,6 +787,14 @@ function noteLines(item) {
 		});
 	}
 	if (cardInfo && d) lines.push(infoLine(d));
+	const collections = trackedTitles(item.id);
+	if (collections.length > 0) {
+		lines.push({
+			className: 'swh-note-info',
+			text: `In ${collections.length} tracked collection${collections.length === 1 ? '' : 's'}`,
+			title: collections.join('\n'),
+		});
+	}
 	const note = itemNotes.get(item.id);
 	if (note) {
 		const tags = (note.tags ?? []).map((tag) => `#${tag}`).join(' ');
