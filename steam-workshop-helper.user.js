@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.15.0
+// @version      2.16.0
 // @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, review one by one, copy or subscribe to listed items across pages; copy Web API details, show them on cards and sort/filter by them, game version included; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -275,6 +275,14 @@
 	let reviewRow = null;
 	let reviewNextButton = null;
 	let reviewStopButton = null;
+	let reviewRejectButton = null;
+	let reviewLaterButton = null;
+	// Items hidden everywhere until restored: ID -> title, oldest first.
+	const NOT_INTERESTED_KEY = 'notInterested';
+	let notInterested = new Map(GM_getValue(NOT_INTERESTED_KEY, []));
+	let notInterestedButton = null;
+	let notInterestedDialog = null;
+	let notInterestedList = null;
 	let preview = null;
 	let previewParts = null;
 	let previewLoading = false;
@@ -470,10 +478,15 @@
 		return Boolean(d) && (!isOfListingApp(d) || itemVersions(d).includes(version));
 	}
 
+	// Subscribing to an item outweighs an earlier "not interested".
+	function isRejected(item) {
+		return !item.subscribed && notInterested.has(item.id);
+	}
+
 	// What the filters do with an item: 'show', 'dim' or 'hide'. Only shown items
 	// count as "listed" for open, copy and subscribe. The age filter always hides.
 	function itemView(item) {
-		if (!ageKeep(item)) return 'hide';
+		if (isRejected(item) || !ageKeep(item)) return 'hide';
 		const views = [];
 		if (!keeps(item.subscribed)) views.push(filterMode === 'dim' ? 'dim' : 'hide');
 		if (versionMode !== 'badge' && !matchesVersion(item)) views.push(versionMode);
@@ -887,6 +900,7 @@
 	// Another tab may have moved on, finished or replaced the review.
 	function syncReview() {
 		review = GM_getValue(REVIEW_KEY, null);
+		notInterested = new Map(GM_getValue(NOT_INTERESTED_KEY, []));
 		refreshReview();
 	}
 
@@ -909,17 +923,65 @@
 		return review.items.findIndex((item) => item.id === id);
 	}
 
-	function reviewNext() {
+	// Moves on from the item at index: done with it, or postponed to the end.
+	function leaveItem(index, postpone = false) {
+		const items = [...review.items];
+		if (postpone) items.push(...items.splice(index, 1));
+		const position = postpone ? index : index + 1;
+		previewFailed = false;
+		saveReview(position < items.length ? { items, position } : null);
+	}
+
+	function leavePage(postpone = false) {
 		syncReview();
 		const index = reviewIndex();
 		if (index < 0) return;
-		const next = review.items[index + 1];
-		if (!next) {
-			saveReview(null);
-			return;
-		}
-		saveReview({ ...review, position: index + 1 });
-		location.assign(ITEM_URL_PREFIX + next.id);
+		leaveItem(index, postpone);
+		if (review) location.assign(ITEM_URL_PREFIX + review.items[review.position].id);
+	}
+
+	function setNotInterested({ id, title }, rejected) {
+		// Read again: another tab may have changed the list.
+		notInterested = new Map(GM_getValue(NOT_INTERESTED_KEY, []));
+		if (rejected) notInterested.set(id, title);
+		else notInterested.delete(id);
+		GM_setValue(NOT_INTERESTED_KEY, [...notInterested]);
+		applyFilter();
+		updatePreview();
+	}
+
+	// Returns whether the item is rejected now, i.e. whether to move on.
+	function toggleNotInterested(index) {
+		const item = review.items[index];
+		const rejected = !notInterested.has(item.id);
+		setNotInterested(item, rejected);
+		return rejected;
+	}
+
+	function rejectPage() {
+		syncReview();
+		const index = reviewIndex();
+		if (index >= 0 && toggleNotInterested(index)) leavePage();
+	}
+
+	// Restored items stay in the open list, so a wrong click can be taken back.
+	function openNotInterested() {
+		syncReview();
+		const rows = [...notInterested].reverse().map(([id, title]) => {
+			const row = document.createElement('div');
+			row.className = 'swh-list-row';
+			const link = bbLink(ITEM_URL_PREFIX + id);
+			link.textContent = title || id;
+			const toggle = makeDialogButton('', 'Restore', () => {
+				const rejected = !notInterested.has(id);
+				setNotInterested({ id, title }, rejected);
+				toggle.textContent = rejected ? 'Restore' : 'Hide Again';
+			});
+			row.append(link, toggle);
+			return row;
+		});
+		notInterestedList.replaceChildren(...rows);
+		notInterestedDialog.showModal();
 	}
 
 	// The preview shows Web API details instead of loading item pages: one
@@ -931,10 +993,9 @@
 		previewParts.next.focus();
 	}
 
-	function movePreview(step) {
-		const position = review.position + step;
+	function previousPreview() {
 		previewFailed = false;
-		saveReview(position < review.items.length ? { ...review, position } : null);
+		saveReview({ ...review, position: review.position - 1 });
 	}
 
 	async function loadPreviewDetails() {
@@ -956,7 +1017,8 @@
 	}
 
 	async function subscribeFromPreview() {
-		const { id } = review.items[review.position];
+		const item = review.items[review.position];
+		const { id } = item;
 		previewSubscribes.set(id, 'busy');
 		updatePreview();
 		// The button is disabled now, which would drop the keyboard focus.
@@ -965,7 +1027,11 @@
 			await requestSubscribe({ id, appid: itemDetails.get(id).consumer_app_id }, steamSessionId());
 			markItemSubscribed({ id });
 			previewSubscribes.delete(id);
-			applyFilter();
+			if (notInterested.has(id)) setNotInterested(item, false);
+			else applyFilter();
+			// The user may have moved on while Steam answered.
+			syncReview();
+			if (review?.items[review.position].id === id) leaveItem(review.position);
 		} catch (error) {
 			console.error(`[HideSubscribed] subscribing to ${id} failed:`, error);
 			previewSubscribes.set(id, 'failed');
@@ -993,7 +1059,7 @@
 		const details = itemDetails.get(item.id);
 		if (details === undefined && !previewLoading && !previewFailed) loadPreviewDetails();
 
-		const { title, body, image, meta, description, previous, subscribe, next } = previewParts;
+		const { title, body, image, meta, description, previous, subscribe, reject, later, next } = previewParts;
 		const shown = `${item.id}:${details !== undefined || previewFailed}`;
 		if (preview.dataset.shown !== shown) {
 			preview.dataset.shown = shown;
@@ -1021,56 +1087,93 @@
 			? '✓ Subscribed'
 			: { busy: 'Subscribing…', failed: 'Subscribe Failed, Retry' }[state] || 'Subscribe';
 		subscribe.disabled = subscribed || state === 'busy' || !details;
+		const rejected = notInterested.has(item.id);
+		reject.textContent = rejected ? 'Undo Not Interested' : 'Not Interested';
+		reject.disabled = subscribed && !rejected;
+		later.disabled = position + 1 === items.length;
 		previous.disabled = position === 0;
 		next.textContent = `${position + 1 < items.length ? 'Next Item' : 'Finish Review'} (${position + 1}/${items.length})`;
 	}
 
+	function makeDialogButton(name, text, onClick) {
+		const control = document.createElement('button');
+		control.type = 'button';
+		if (name) control.id = `hide-subscribed-${name}`;
+		control.className = 'swh-review-button';
+		control.textContent = text;
+		control.addEventListener('click', onClick);
+		return control;
+	}
+
+	function makeDialog(name, heading, closeLabel) {
+		const dialog = document.createElement('dialog');
+		dialog.id = `hide-subscribed-${name}`;
+		dialog.className = 'swh-dialog';
+		// Keeps the panel's own tooltip from showing over the dialog.
+		dialog.title = '';
+		const title = document.createElement('strong');
+		title.id = `${dialog.id}-title`;
+		title.className = 'swh-dialog-title';
+		title.textContent = heading;
+		dialog.setAttribute('aria-labelledby', title.id);
+		const close = makeDialogButton(`${name}-close`, '', () => dialog.close());
+		close.append(icon('stop'));
+		setControlLabel(close, closeLabel);
+		const row = document.createElement('div');
+		row.className = 'swh-dialog-row';
+		row.append(title, close);
+		dialog.append(row);
+		return { dialog, title };
+	}
+
 	function createPreview() {
-		const makeButton = (name, text, onClick) => {
-			const control = document.createElement('button');
-			control.type = 'button';
-			control.id = `hide-subscribed-preview-${name}`;
-			control.className = 'swh-review-button';
-			control.textContent = text;
-			control.addEventListener('click', onClick);
-			return control;
-		};
 		const makePart = (tag, name) => {
 			const part = document.createElement(tag);
 			part.id = `hide-subscribed-preview-${name}`;
 			return part;
 		};
+		const { dialog, title } = makeDialog(
+			'preview',
+			'',
+			'Close the preview; Resume Review continues from this item',
+		);
+		preview = dialog;
 		previewParts = {
-			title: makePart('strong', 'title'),
-			close: makeButton('close', '', () => preview.close()),
+			title,
 			body: makePart('div', 'body'),
 			image: makePart('img', 'image'),
 			meta: makePart('div', 'meta'),
 			description: makePart('div', 'description'),
-			previous: makeButton('previous', 'Previous', () => movePreview(-1)),
-			subscribe: makeButton('subscribe', 'Subscribe', subscribeFromPreview),
-			page: makeButton('page', 'Full Page', () =>
+			previous: makeDialogButton('preview-previous', 'Previous', previousPreview),
+			subscribe: makeDialogButton('preview-subscribe', 'Subscribe', subscribeFromPreview),
+			reject: makeDialogButton('preview-reject', '', () => {
+				if (toggleNotInterested(review.position)) leaveItem(review.position);
+			}),
+			later: makeDialogButton('preview-later', 'Later', () => leaveItem(review.position, true)),
+			page: makeDialogButton('preview-page', 'Full Page', () =>
 				window.open(ITEM_URL_PREFIX + review.items[review.position].id, REVIEW_TAB),
 			),
-			next: makeButton('next', '', () => movePreview(1)),
+			next: makeDialogButton('preview-next', '', () => leaveItem(review.position)),
 		};
-		const { title, close, body, image, meta, description, previous, subscribe, page, next } = previewParts;
-		close.append(icon('stop'));
-		setControlLabel(close, 'Close the preview; Resume Review continues from this item');
-		subscribe.title = 'Subscribe to this item, without its required items';
+		const { body, image, meta, description, previous, subscribe, reject, later, page, next } = previewParts;
+		body.className = 'swh-dialog-body';
+		subscribe.title = 'Subscribe to this item, without its required items, and move on';
+		reject.title = 'Hide this item from every list until you restore it, and move on';
+		later.title = 'Move this item to the end of the review';
 		page.title = 'Open the item’s Steam page in the review tab, where the review can continue too';
 		image.alt = '';
-		const heading = makePart('div', 'heading');
-		heading.append(title, close);
 		body.append(image, meta, description);
-		const actions = makePart('div', 'actions');
-		actions.append(previous, subscribe, page, next);
-		preview = document.createElement('dialog');
-		preview.id = 'hide-subscribed-preview';
-		// Keeps the panel's own tooltip from showing over the dialog.
-		preview.title = '';
-		preview.setAttribute('aria-labelledby', title.id);
-		preview.append(heading, body, actions);
+		const actions = document.createElement('div');
+		actions.className = 'swh-dialog-row';
+		actions.append(previous, subscribe, reject, later, page, next);
+		preview.append(body, actions);
+	}
+
+	function createNotInterestedDialog() {
+		notInterestedDialog = makeDialog('not-interested-list', 'Not Interested', 'Close the list').dialog;
+		notInterestedList = document.createElement('div');
+		notInterestedList.className = 'swh-dialog-body';
+		notInterestedDialog.append(notInterestedList);
 	}
 
 	function webUrl(value) {
@@ -1335,6 +1438,8 @@
 		next: '<path d="m5 5 9 7-9 7zM19 5v14"/>',
 		finish: '<path d="m5 12 5 5 9-10"/>',
 		stop: '<path d="m6 6 12 12M18 6 6 18"/>',
+		reject: '<circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/>',
+		later: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>',
 		subscribe: '<path d="M6 3h12v18l-6-4-6 4z"/><path d="M9 8h6M12 5v6"/>',
 		subscribed: '<path d="M6 3h12v18l-6-4-6 4z"/><path d="m9 9 2 2 4-4"/>',
 		copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
@@ -1587,6 +1692,8 @@
 		setControlDisabled(railButtons.review, listedItems.length === 0);
 		setControlLabel(railButtons.resume, review ? resumeButton.textContent : 'No Review to Resume');
 		setControlDisabled(railButtons.resume, !review);
+		setControlLabel(railButtons.notInterested, notInterestedButton.textContent);
+		setControlDisabled(railButtons.notInterested, notInterested.size === 0);
 		setControlLabel(railButtons.subscribe, subscribeAllButton.textContent);
 		setControlDisabled(railButtons.subscribe, subscribeAllButton.disabled);
 		setControlLabel(railButtons.copy, copyButton.textContent);
@@ -1613,6 +1720,7 @@
 			makeRailButton('open', 'open', openListedItems),
 			makeRailButton('review', 'review', startReview),
 			makeRailButton('resume', 'resume', resumeReview),
+			makeRailButton('notInterested', 'reject', openNotInterested),
 			makeRailButton('subscribe', 'subscribe', subscribeToListedItems),
 			makeRailButton('copy', 'copy', copyListedItems),
 			makeRailButton('copyConfig', 'settings', (event) => openConfig(event.currentTarget, 'copy')),
@@ -1659,6 +1767,8 @@
 		reviewButton.style.display = listedItems.length === 0 ? 'none' : '';
 		if (review) resumeButton.textContent = `Resume Review (${review.items.length - review.position} Left)`;
 		resumeButton.style.display = review ? '' : 'none';
+		notInterestedButton.textContent = `Not Interested (${notInterested.size})`;
+		notInterestedButton.style.display = notInterested.size === 0 ? 'none' : '';
 		updateRailButtons();
 	}
 
@@ -1669,13 +1779,16 @@
 		const display = index < 0 ? 'none' : '';
 		if (reviewRow.style.display !== display) reviewRow.style.display = display;
 		if (index < 0) return false;
+		const item = review.items[index];
 		const next = review.items[index + 1];
+		const rejected = notInterested.has(item.id);
+		const subscribed = Boolean(document.querySelector(ITEM_SUBSCRIBE_SELECTOR)?.classList.contains('toggled'));
 		const progress = `${index + 1}/${review.items.length}`;
-		const state = `${panelMode}:${progress}:${next?.id}`;
+		const state = [panelMode, progress, next?.id, rejected, subscribed].join(':');
 		if (reviewRow.dataset.state !== state) {
 			reviewRow.dataset.state = state;
 			const isRail = panelMode === 'rail';
-			for (const control of [reviewNextButton, reviewStopButton]) {
+			for (const control of reviewRow.children) {
 				control.classList.toggle('swh-rail-button', isRail);
 				control.classList.toggle('swh-review-button', !isRail);
 			}
@@ -1689,6 +1802,15 @@
 				reviewNextButton,
 				next ? `Done here (${progress}); next: ${next.title || next.id}` : `Finish the review (${progress})`,
 			);
+			const rejectText = rejected ? 'Undo Not Interested' : 'Not Interested';
+			reviewRejectButton.replaceChildren(isRail ? icon('reject') : rejectText);
+			setControlLabel(
+				reviewRejectButton,
+				rejected ? rejectText : 'Not interested: hide this item from every list, and move on',
+			);
+			setControlDisabled(reviewRejectButton, subscribed && !rejected);
+			reviewLaterButton.replaceChildren(isRail ? icon('later') : 'Later');
+			setControlDisabled(reviewLaterButton, !next);
 		}
 		return true;
 	}
@@ -1741,6 +1863,8 @@
 		if (header.style.display !== headerDisplay) header.style.display = headerDisplay;
 		updateContent();
 		let text = itemCount === 0 ? 'no items found' : `${subscribedCount}/${itemCount} subscribed`;
+		const rejectedCount = knownItems.filter(isRejected).length;
+		if (rejectedCount > 0) text += `, ${rejectedCount} not interested`;
 		if (collectedPages > 0) text += ` on ${collectedPages + 1} pages`;
 		setText(status, text);
 		if (panel.title !== text) panel.title = text;
@@ -1932,6 +2056,11 @@
             gap: 4px;
         `;
 		reviewStartRow.append(reviewButton, resumeButton);
+		notInterestedButton = document.createElement('button');
+		notInterestedButton.id = 'hide-subscribed-not-interested';
+		notInterestedButton.title = 'Show the items hidden as not interesting, and restore them';
+		notInterestedButton.style.cssText = listButtonStyle;
+		notInterestedButton.addEventListener('click', openNotInterested);
 		updateReviewButtons();
 		subscribeAllButton = document.createElement('button');
 		subscribeAllButton.id = 'hide-subscribed-subscribe-all';
@@ -2109,6 +2238,7 @@
 			filterRow,
 			openButton,
 			reviewStartRow,
+			notInterestedButton,
 			subscribeAllButton,
 			copyRow,
 			detailsRow,
@@ -2132,15 +2262,25 @@
 		reviewNextButton = document.createElement('button');
 		reviewNextButton.id = 'hide-subscribed-review-next';
 		reviewNextButton.type = 'button';
-		reviewNextButton.addEventListener('click', reviewNext);
+		reviewNextButton.addEventListener('click', () => leavePage());
 		reviewStopButton = document.createElement('button');
 		reviewStopButton.id = 'hide-subscribed-review-stop';
 		reviewStopButton.type = 'button';
 		reviewStopButton.append(icon('stop'));
 		setControlLabel(reviewStopButton, 'Stop the review and forget its remaining items');
 		reviewStopButton.addEventListener('click', () => saveReview(null));
-		reviewRow.append(reviewNextButton, reviewStopButton);
+		reviewRejectButton = document.createElement('button');
+		reviewRejectButton.id = 'hide-subscribed-review-reject';
+		reviewRejectButton.type = 'button';
+		reviewRejectButton.addEventListener('click', rejectPage);
+		reviewLaterButton = document.createElement('button');
+		reviewLaterButton.id = 'hide-subscribed-review-later';
+		reviewLaterButton.type = 'button';
+		setControlLabel(reviewLaterButton, 'Later: move this item to the end of the review');
+		reviewLaterButton.addEventListener('click', () => leavePage(true));
+		reviewRow.append(reviewNextButton, reviewStopButton, reviewRejectButton, reviewLaterButton);
 		createPreview();
+		createNotInterestedDialog();
 
 		createRailPanel();
 		const style = document.createElement('style');
@@ -2221,12 +2361,15 @@
 				height: 16px;
 			}
 			#hide-subscribed-review {
-				display: flex;
+				display: grid;
+				grid-template-columns: 1fr auto;
 				gap: 4px;
 			}
 			#hide-subscribed-container[data-panel-mode="rail"] #hide-subscribed-review {
-				display: grid;
 				grid-template-columns: 42px 24px;
+			}
+			#hide-subscribed-review-stop {
+				justify-items: center;
 			}
 			#hide-subscribed-review .swh-icon {
 				width: 16px;
@@ -2246,14 +2389,11 @@
 				white-space: nowrap;
 				cursor: pointer;
 			}
-			#hide-subscribed-review-next {
-				flex: 1;
-			}
 			#hide-subscribed-container .swh-review-button:disabled {
 				opacity: 0.5;
 				cursor: default;
 			}
-			#hide-subscribed-preview {
+			#hide-subscribed-container .swh-dialog {
 				box-sizing: border-box;
 				width: min(860px, calc(100vw - 32px));
 				max-width: none;
@@ -2267,38 +2407,51 @@
 				font-size: 14px;
 				line-height: 1.45;
 			}
-			#hide-subscribed-preview[open] {
+			#hide-subscribed-container .swh-dialog[open] {
 				display: flex;
 				flex-direction: column;
 				gap: 10px;
 			}
-			#hide-subscribed-preview::backdrop {
+			#hide-subscribed-container .swh-dialog::backdrop {
 				background: rgba(0,0,0,0.65);
 			}
-			#hide-subscribed-preview-heading,
-			#hide-subscribed-preview-actions {
+			#hide-subscribed-container .swh-dialog-row {
 				display: flex;
 				align-items: center;
+				flex-wrap: wrap;
 				gap: 6px;
 			}
-			#hide-subscribed-preview-title {
+			#hide-subscribed-container .swh-dialog-title {
 				flex: 1;
 				color: #fff;
 				font-size: 18px;
 				overflow-wrap: anywhere;
 			}
-			#hide-subscribed-preview-actions {
-				flex-wrap: wrap;
-			}
 			#hide-subscribed-preview-next {
 				margin-left: auto;
 			}
-			#hide-subscribed-preview-body {
+			#hide-subscribed-container .swh-dialog-body {
 				flex: 1;
 				min-height: 0;
 				overflow-y: auto;
 				overscroll-behavior: contain;
 				scrollbar-width: thin;
+			}
+			#hide-subscribed-container #hide-subscribed-not-interested-list {
+				width: min(560px, calc(100vw - 32px));
+				height: fit-content;
+				max-height: calc(100vh - 32px);
+			}
+			#hide-subscribed-container .swh-list-row {
+				display: flex;
+				align-items: center;
+				justify-content: space-between;
+				gap: 12px;
+				padding: 4px 8px 4px 0;
+			}
+			#hide-subscribed-container .swh-list-row a {
+				color: #67c1f5;
+				overflow-wrap: anywhere;
 			}
 			#hide-subscribed-preview-image {
 				display: block;
@@ -2467,7 +2620,7 @@
 			}
 		`;
 
-		panel.append(header, itemSubscribeButton, reviewRow, content, rail, preview, style);
+		panel.append(header, itemSubscribeButton, reviewRow, content, rail, preview, notInterestedDialog, style);
 		document.body.appendChild(panel);
 		updatePanelLayout();
 	}

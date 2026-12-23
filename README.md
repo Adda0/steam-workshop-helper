@@ -25,24 +25,29 @@ A small panel in the bottom-left corner offers these actions:
   - **Only subscribed** does the opposite and hides everything you are _not_ subscribed to.
 
   Both settings are remembered across pages, and items you subscribe to while the filter is on are filtered right away.
-  The panel's header shows how many items on the page you are subscribed to (`3/30 subscribed`).
+  The panel's header shows how many items on the page you are subscribed to and how many are hidden as not interesting
+  (`3/30 subscribed, 2 not interested`).
 
 - **Open Listed Items (N)** opens the `N` items the filter keeps in new tabs: all items while it is off, otherwise the
   unsubscribed ones (or the subscribed ones in **Only subscribed** mode; dimmed items are not listed). Your browser may
   need you to allow multiple pop-ups for the site.
 - **Review One by One (N)** goes through the same `N` items one at a time instead of opening them all at once. Each item
   shows as a light preview over the list: image, last update, size, subscribers, tags and the full description.
-  - **Next Item (3/30)** moves on when you are done with an item; **Previous** goes back.
-  - **Subscribe** subscribes to the item without leaving the preview. Its required items are not subscribed.
+  - **Subscribe** subscribes to the item and moves on. Its required items are not subscribed.
+  - **Not Interested** hides the item from every list from now on, and moves on.
+  - **Later** moves the item to the end of the review.
+  - **Next Item (3/30)** moves on without deciding; **Previous** goes back, e.g. to undo **Not Interested**.
   - **Full Page** opens the item's Steam page, e.g. for screenshots, required items or comments. The page has its own
-    **Next Item** button, which loads the next one in the same tab, so you can also review on full pages throughout.
-    **✕** next to it stops the review and forgets the rest.
+    **Next Item**, **Not Interested** and **Later** buttons, which load the next one in the same tab, so you can also
+    review on full pages throughout. **✕** next to them stops the review and forgets the rest.
 
   Previews come from the Steam Web API, 100 items per request, so no item page loads unless you ask for it.
 
   Closing the preview (**✕** or **Escape**) keeps your place: **Resume Review (N Left)** continues from there on any
   list, even after a browser restart. There is one review at a time: starting another replaces it.
 
+- **Not Interested (N)** lists all `N` items you hid that way, on any page, and restores them one by one. Items you are
+  subscribed to are never hidden as not interesting.
 - **Subscribe to Listed (N)** subscribes to the `N` unsubscribed items among them, including items from collected
   pages, and skips those already subscribed. It requests one item at a time and reports progress and failures; retry
   after a failure to process the remaining items. Required items are not subscribed automatically. Successfully
