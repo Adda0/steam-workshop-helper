@@ -139,93 +139,6 @@
     return root;
   }
 
-  // src/cards.js
-  var ITEM_LINK_SELECTOR = 'a[href*="/sharedfiles/filedetails/"]:not(.bb_link)';
-  var CHECK_ICON_SELECTOR = "svg.SVGIcon_Check";
-  var LEGACY_SUBSCRIBED_SELECTOR = ".user_action_history_icon.subscribed";
-  var COLLECTION_SUBSCRIBED_SELECTOR = ".general_btn.subscribe.toggled";
-  var ITEM_ID_RE = /\/sharedfiles\/filedetails\/\?id=(\d+)/;
-  var MULTI = /* @__PURE__ */ Symbol("multiple items");
-  function itemId(anchor) {
-    const match = ITEM_ID_RE.exec(anchor.getAttribute("href") || "");
-    return match ? match[1] : null;
-  }
-  function cardTitle(card) {
-    for (const link of card.querySelectorAll(ITEM_LINK_SELECTOR)) {
-      const text = link.textContent.trim() || link.querySelector("img[alt]")?.alt.trim();
-      if (text) return text.replace(/\s+/g, " ");
-    }
-    return "";
-  }
-  function findCards(doc = document) {
-    const anchors = [];
-    const coverage = /* @__PURE__ */ new Map();
-    for (const anchor of doc.querySelectorAll(ITEM_LINK_SELECTOR)) {
-      const id = itemId(anchor);
-      if (!id) continue;
-      anchors.push([anchor, id]);
-      for (let el = anchor.parentElement; el && el !== doc.body; el = el.parentElement) {
-        const seen = coverage.get(el);
-        if (seen === void 0) coverage.set(el, id);
-        else if (seen !== id) coverage.set(el, MULTI);
-      }
-    }
-    const groups = /* @__PURE__ */ new Map();
-    for (const [anchor] of anchors) {
-      let card = null;
-      for (let el = anchor.parentElement; el && el !== doc.body; el = el.parentElement) {
-        if (coverage.get(el) === MULTI) break;
-        card = el;
-      }
-      if (!card || !card.parentElement || coverage.get(card.parentElement) !== MULTI) continue;
-      let siblings = groups.get(card.parentElement);
-      if (!siblings) groups.set(card.parentElement, siblings = /* @__PURE__ */ new Set());
-      siblings.add(card);
-    }
-    const cards = [];
-    for (const siblings of groups.values()) {
-      if (siblings.size < 2) continue;
-      for (const card of siblings) cards.push(card);
-    }
-    return cards;
-  }
-  function isNeutralBadge(color) {
-    const match = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)\s*(?:[,/]\s*([\d.]+))?/.exec(color || "");
-    if (!match) return false;
-    const alpha = match[4] === void 0 ? 1 : parseFloat(match[4]);
-    if (!(alpha > 0.5)) return false;
-    const rgb = [+match[1], +match[2], +match[3]];
-    const max = Math.max(...rgb);
-    return max <= 110 && max - Math.min(...rgb) <= 24;
-  }
-  function isSubscribed(card) {
-    const view = card.ownerDocument.defaultView;
-    for (const icon2 of card.querySelectorAll(CHECK_ICON_SELECTOR)) {
-      const badge = icon2.parentElement;
-      if (badge && isNeutralBadge(view.getComputedStyle(badge).backgroundColor)) return true;
-    }
-    for (const icon2 of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR)) {
-      if (view.getComputedStyle(icon2).display !== "none") return true;
-    }
-    return card.querySelector(COLLECTION_SUBSCRIBED_SELECTOR) !== null;
-  }
-  function sortCards(items, cardById) {
-    const groups = /* @__PURE__ */ new Map();
-    for (const item of items) {
-      const card = cardById.get(item.id);
-      if (!card || !card.parentElement) continue;
-      let group = groups.get(card.parentElement);
-      if (!group) groups.set(card.parentElement, group = []);
-      group.push(card);
-    }
-    for (const [parent, group] of groups) {
-      const members = new Set(group);
-      const current = [...parent.children].filter((child) => members.has(child));
-      if (current.every((card, index) => card === group[index])) continue;
-      for (const card of group) parent.appendChild(card);
-    }
-  }
-
   // src/steam.js
   var ITEM_URL_PREFIX = "https://steamcommunity.com/sharedfiles/filedetails/?id=";
 
@@ -386,7 +299,9 @@
   };
   var hooks = {
     applyFilter: nothing,
-    updatePreview: nothing
+    updatePreview: nothing,
+    updateVersionSelects: nothing,
+    setDetailsStatus: nothing
   };
   var applyScheduled = false;
   function scheduleApplyFilter() {
@@ -396,218 +311,6 @@
       applyScheduled = false;
       hooks.applyFilter();
     });
-  }
-
-  // src/number-formats.js
-  var COMPACT_NUMBER = new Intl.NumberFormat("en", { notation: "compact" });
-  var FULL_NUMBER = new Intl.NumberFormat("en");
-
-  // src/compare.js
-  var COMPARE_MAX = 3;
-  var compareSelection = /* @__PURE__ */ new Map();
-  var compareDialog = null;
-  var compareBody = null;
-  function toggleCompare(item) {
-    if (compareSelection.has(item.id)) compareSelection.delete(item.id);
-    else if (compareSelection.size < COMPARE_MAX) compareSelection.set(item.id, item);
-    hooks.applyFilter();
-    if (compareDialog?.open) renderCompare();
-  }
-  function compareRow(label, value) {
-    return { label, value };
-  }
-  function renderCompare(progress = "") {
-    const items = [...compareSelection.values()];
-    const rows = [
-      compareRow("Updated", (d) => d ? new Date(d.time_updated * 1e3).toLocaleDateString() : "?"),
-      compareRow("Size", (d) => d ? `${(Number(d.file_size) / 1e6).toFixed(1)} MB` : "?"),
-      compareRow("Subscribers", (d) => d ? FULL_NUMBER.format(d.subscriptions) : "?"),
-      compareRow(
-        "Share kept",
-        (d) => d && d.lifetime_subscriptions > 0 ? `${Math.floor(d.subscriptions / d.lifetime_subscriptions * 100)}%` : "?"
-      ),
-      compareRow("Favourites", (d) => d ? FULL_NUMBER.format(d.favorited) : "?"),
-      compareRow(
-        "Subscribers/day",
-        (d) => d && d.time_created ? Math.round(d.subscriptions / Math.max(1, (Date.now() / 1e3 - d.time_created) / 86400)).toString() : "?"
-      )
-    ];
-    const table = document.createElement("table");
-    table.className = "swh-compare-table";
-    const head = document.createElement("tr");
-    head.append(document.createElement("th"));
-    for (const item of items) {
-      const th = document.createElement("th");
-      const link = bbLink(ITEM_URL_PREFIX + item.id);
-      const d = itemDetails.get(item.id);
-      link.textContent = d?.title || item.title || item.id;
-      const remove = makeDialogButton("", "✕", () => toggleCompare(item));
-      setControlLabel(remove, `Remove ${d?.title || item.title || item.id} from the comparison`);
-      th.append(link, " ", remove);
-      head.append(th);
-    }
-    table.append(head);
-    for (const { label, value } of rows) {
-      const tr = document.createElement("tr");
-      const th = document.createElement("th");
-      th.textContent = label;
-      tr.append(th);
-      for (const item of items) {
-        const td = document.createElement("td");
-        td.textContent = value(itemDetails.get(item.id));
-        tr.append(td);
-      }
-      table.append(tr);
-    }
-    compareBody.replaceChildren(table);
-    if (progress) compareBody.append(progress);
-  }
-  async function openCompare() {
-    compareDialog.showModal();
-    try {
-      await fetchDetails([...compareSelection.values()], renderCompare);
-    } catch (error) {
-      console.error("[HideSubscribed] fetching comparison details failed:", error);
-    }
-    renderCompare();
-  }
-  function createCompareDialog() {
-    compareDialog = makeDialog("compare", "Compare Items", "Close the comparison").dialog;
-    compareBody = document.createElement("div");
-    compareBody.className = "swh-dialog-body";
-    compareDialog.append(compareBody);
-    return compareDialog;
-  }
-
-  // src/copy-formats.js
-  var lines = (strings) => strings.map((s) => s + "\n").join("");
-  var titled = (value, item, withTitles) => withTitles && item.title ? `${value}	${item.title}` : value;
-  var COPY_FORMATS = {
-    ids: {
-      label: "IDs",
-      noun: "IDs",
-      titles: true,
-      text: (items, withTitles) => lines(items.map((item) => titled(item.id, item, withTitles)))
-    },
-    idsComma: { label: "IDs, comma", noun: "IDs", text: (items) => items.map((item) => item.id).join(",") },
-    idsSemicolon: {
-      label: "IDs, semicolon",
-      noun: "IDs",
-      text: (items) => items.map((item) => item.id).join(";")
-    },
-    urls: {
-      label: "URLs",
-      noun: "URLs",
-      titles: true,
-      text: (items, withTitles) => lines(items.map((item) => titled(ITEM_URL_PREFIX + item.id, item, withTitles)))
-    },
-    steamcmd: {
-      label: "steamcmd",
-      noun: "Commands",
-      skips: (item) => !item.appid,
-      text: (items) => lines(items.filter((item) => item.appid).map((item) => `workshop_download_item ${item.appid} ${item.id}`))
-    },
-    csv: {
-      label: "CSV (details)",
-      noun: "CSV Rows",
-      details: true,
-      text: (items) => lines([
-        DETAILS_COLUMNS.join(","),
-        ...items.map((item) => {
-          const row = detailsRow(item);
-          return DETAILS_COLUMNS.map((column) => `"${String(row[column]).replaceAll('"', '""')}"`).join(",");
-        })
-      ])
-    },
-    json: {
-      label: "JSON (details)",
-      noun: "JSON Items",
-      details: true,
-      text: (items) => JSON.stringify(items.map(detailsRow), null, 2) + "\n"
-    }
-  };
-
-  // src/hide-rules.js
-  var HIDE_RULES_KEY = "hideRules";
-  var hideRules = GM_getValue(HIDE_RULES_KEY, []);
-  var hideRulesDialog = null;
-  var hideRulesList = null;
-  function matchesHideRule(item) {
-    if (hideRules.length === 0) return false;
-    const d = itemDetails.get(item.id);
-    const title = (d?.title || item.title || "").toLowerCase();
-    return hideRules.some((rule) => {
-      if (rule.type === "keyword") return title.includes(rule.value);
-      if (!d) return false;
-      if (rule.type === "description") return (d.description || "").toLowerCase().includes(rule.value);
-      if (rule.type === "author") return String(d.creator) === rule.value;
-      return false;
-    });
-  }
-  function addHideRule(rule) {
-    if (hideRules.some((other) => other.type === rule.type && other.value === rule.value)) return;
-    hideRules = [...hideRules, rule];
-    GM_setValue(HIDE_RULES_KEY, hideRules);
-    hooks.applyFilter();
-    if (hideRulesDialog?.open) renderHideRules();
-  }
-  function removeHideRule(index) {
-    hideRules = hideRules.filter((_, other) => other !== index);
-    GM_setValue(HIDE_RULES_KEY, hideRules);
-    hooks.applyFilter();
-    renderHideRules();
-  }
-  function renderHideRules() {
-    const rows = hideRules.map((rule, index) => {
-      const row = document.createElement("div");
-      row.className = "swh-list-row";
-      const text = document.createElement("span");
-      text.textContent = rule.label;
-      row.append(
-        text,
-        makeDialogButton("", "Remove", () => removeHideRule(index))
-      );
-      return row;
-    });
-    hideRulesList.replaceChildren(...rows);
-    if (rows.length === 0) hideRulesList.textContent = "No rules. Add one above, or use Hide Author in a preview.";
-  }
-  function openHideRules() {
-    renderHideRules();
-    hideRulesDialog.showModal();
-  }
-  function createHideRulesDialog() {
-    hideRulesDialog = makeDialog("hide-rules", "Hide Rules", "Close the rules").dialog;
-    const ruleValue = document.createElement("input");
-    ruleValue.id = "hide-subscribed-rule-value";
-    ruleValue.className = "swh-note-input";
-    ruleValue.placeholder = "keyword, or the author’s Steam ID";
-    const ruleType = document.createElement("select");
-    ruleType.id = "hide-subscribed-rule-type";
-    for (const [value, label] of [
-      ["keyword", "Title keyword"],
-      ["description", "Description keyword"],
-      ["author", "Author Steam ID"]
-    ])
-      ruleType.add(new Option(label, value));
-    const ruleAdd = makeDialogButton("rule-add", "Add Rule", () => {
-      const value = ruleValue.value.trim();
-      if (!value) return;
-      const label = `${ruleType.selectedOptions[0].textContent}: ${value}`;
-      addHideRule({
-        type: ruleType.value,
-        value: ruleType.value === "author" ? value : value.toLowerCase(),
-        label
-      });
-      ruleValue.value = "";
-    });
-    const ruleForm = document.createElement("div");
-    ruleForm.className = "swh-dialog-row";
-    ruleForm.append(ruleValue, ruleType, ruleAdd);
-    hideRulesList = document.createElement("div");
-    hideRulesList.className = "swh-dialog-body";
-    hideRulesDialog.append(ruleForm, hideRulesList);
-    return hideRulesDialog;
   }
 
   // src/item-notes.js
@@ -724,70 +427,57 @@
     return noteEditor;
   }
 
-  // src/item-page.js
-  var ANY_ITEM_ID_RE = /\/(?:sharedfiles|workshop)\/filedetails\/\?id=(\d+)/;
-  function parseItemPage(html) {
-    const page = new DOMParser().parseFromString(html, "text/html");
-    const required = [];
-    for (const link of page.querySelectorAll("#RequiredItems a[href]")) {
-      const match = ANY_ITEM_ID_RE.exec(link.getAttribute("href"));
-      const title = link.textContent.trim().replace(/\s+/g, " ");
-      if (match && title) required.push({ id: match[1], title, subscribed: link.dataset.subscribed === "1" });
+  // src/number-formats.js
+  var COMPACT_NUMBER = new Intl.NumberFormat("en", { notation: "compact" });
+  var FULL_NUMBER = new Intl.NumberFormat("en");
+
+  // src/copy-formats.js
+  var lines = (strings) => strings.map((s) => s + "\n").join("");
+  var titled = (value, item, withTitles) => withTitles && item.title ? `${value}	${item.title}` : value;
+  var COPY_FORMATS = {
+    ids: {
+      label: "IDs",
+      noun: "IDs",
+      titles: true,
+      text: (items, withTitles) => lines(items.map((item) => titled(item.id, item, withTitles)))
+    },
+    idsComma: { label: "IDs, comma", noun: "IDs", text: (items) => items.map((item) => item.id).join(",") },
+    idsSemicolon: {
+      label: "IDs, semicolon",
+      noun: "IDs",
+      text: (items) => items.map((item) => item.id).join(";")
+    },
+    urls: {
+      label: "URLs",
+      noun: "URLs",
+      titles: true,
+      text: (items, withTitles) => lines(items.map((item) => titled(ITEM_URL_PREFIX + item.id, item, withTitles)))
+    },
+    steamcmd: {
+      label: "steamcmd",
+      noun: "Commands",
+      skips: (item) => !item.appid,
+      text: (items) => lines(items.filter((item) => item.appid).map((item) => `workshop_download_item ${item.appid} ${item.id}`))
+    },
+    csv: {
+      label: "CSV (details)",
+      noun: "CSV Rows",
+      details: true,
+      text: (items) => lines([
+        DETAILS_COLUMNS.join(","),
+        ...items.map((item) => {
+          const row = detailsRow(item);
+          return DETAILS_COLUMNS.map((column) => `"${String(row[column]).replaceAll('"', '""')}"`).join(",");
+        })
+      ])
+    },
+    json: {
+      label: "JSON (details)",
+      noun: "JSON Items",
+      details: true,
+      text: (items) => JSON.stringify(items.map(detailsRow), null, 2) + "\n"
     }
-    return { required, shots: parseScreenshots(html) };
-  }
-  function parseScreenshots(html) {
-    const block = /rgFullScreenshotURLs\s*=\s*\[([\s\S]*?)\]/.exec(html);
-    const shots = [];
-    if (!block) return shots;
-    for (const match of block[1].matchAll(/'url'\s*:\s*'(https:[^']+)'/g)) {
-      const url = match[1].split("?")[0];
-      if (!shots.includes(url)) shots.push(url);
-    }
-    return shots;
-  }
-
-  // src/log.js
-  var debugMode = false;
-  function log(...args) {
-    if (debugMode) console.log("[HideSubscribed]", ...args);
-  }
-
-  // src/not-interested.js
-  var NOT_INTERESTED_KEY = "notInterested";
-  var notInterested = new Map(GM_getValue(NOT_INTERESTED_KEY, []));
-  function isRejected(item) {
-    return !item.subscribed && notInterested.has(item.id);
-  }
-  function syncNotInterested() {
-    notInterested = new Map(GM_getValue(NOT_INTERESTED_KEY, []));
-  }
-  function setNotInterested({ id, title }, rejected) {
-    syncNotInterested();
-    if (rejected) notInterested.set(id, title);
-    else notInterested.delete(id);
-    GM_setValue(NOT_INTERESTED_KEY, [...notInterested]);
-    hooks.applyFilter();
-    hooks.updatePreview();
-  }
-
-  // src/page.js
-  function pageAppId() {
-    const fromQuery = new URLSearchParams(location.search).get("appid");
-    if (fromQuery && fromQuery !== "0") return fromQuery;
-    const fromPath = /^\/app\/(\d+)\//.exec(location.pathname);
-    if (fromPath) return fromPath[1];
-    return document.querySelector("[data-appid]")?.dataset.appid ?? null;
-  }
-  function listingKey() {
-    const url = new URL(location.href);
-    url.searchParams.delete("p");
-    url.hash = "";
-    return url.href;
-  }
-  var IS_PAGED_LIST = /^\/workshop\/browse\/|\/myworkshopfiles/.test(location.pathname);
-  var IS_DETAILS_PAGE = /\/filedetails\/?$/.test(location.pathname);
-  var ITEM_SUBSCRIBE_SELECTOR = "#SubscribeItemBtn";
+  };
 
   // src/sorts.js
   var RATIO_MIN_SUBSCRIBERS = 100;
@@ -875,6 +565,451 @@
     GM_setValue(SETTINGS[name].key, value);
   }
 
+  // src/tracked-collections.js
+  var TRACKED_COLLECTIONS_KEY = "trackedCollections";
+  var trackedCollections = GM_getValue(TRACKED_COLLECTIONS_KEY, {});
+  var trackedIndex = null;
+  function trackedTitles(itemId2) {
+    if (!trackedIndex) {
+      trackedIndex = /* @__PURE__ */ new Map();
+      for (const collection of Object.values(trackedCollections)) {
+        for (const id of collection.ids) {
+          if (!trackedIndex.has(id)) trackedIndex.set(id, []);
+          trackedIndex.get(id).push(collection.title);
+        }
+      }
+    }
+    return trackedIndex.get(itemId2) ?? [];
+  }
+  function saveTrackedCollections() {
+    GM_setValue(TRACKED_COLLECTIONS_KEY, trackedCollections);
+    trackedIndex = null;
+  }
+
+  // src/versions.js
+  var VERSION_TAG_RE = /^(?:(?:build|version|v)\s*\d+(?:\.\d+)*|\d+(?:\.\d+)+)$/i;
+  var VERSIONS_KEY = "gameVersions";
+  var listingApp = null;
+  var version = "";
+  var knownVersions = [];
+  function itemVersions(details) {
+    return (details.tags ?? []).map(({ tag }) => tag).filter((tag) => VERSION_TAG_RE.test(tag)).sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
+  }
+  function selectListingApp(appid) {
+    if (listingApp !== null || appid === null) return;
+    listingApp = appid;
+    version = GM_getValue(VERSIONS_KEY, {})[listingApp] ?? "";
+  }
+  function forgetListingApp() {
+    listingApp = null;
+    version = "";
+  }
+  function saveVersion(value) {
+    version = value;
+    GM_setValue(VERSIONS_KEY, { ...GM_getValue(VERSIONS_KEY, {}), [listingApp]: version });
+  }
+  function updateKnownVersions(items) {
+    const ofListingApp = items.map((item) => itemDetails.get(item.id)).filter((d) => d && isOfListingApp(d));
+    knownVersions = itemVersions({ tags: ofListingApp.flatMap((d) => d.tags ?? []) }).filter(
+      (v, index, all) => v !== all[index - 1]
+    );
+  }
+  function isOfListingApp(details) {
+    return String(details.consumer_app_id) === listingApp;
+  }
+  function matchesVersion(item) {
+    if (!version) return true;
+    const d = itemDetails.get(item.id);
+    return Boolean(d) && (!isOfListingApp(d) || itemVersions(d).includes(version));
+  }
+
+  // src/card-info.js
+  var RELATIVE_TIME = new Intl.RelativeTimeFormat("en");
+  var AGE_UNITS = [
+    ["year", 365],
+    ["month", 30],
+    ["week", 7],
+    ["day", 1]
+  ];
+  function ago(seconds) {
+    const days = Math.floor((Date.now() / 1e3 - seconds) / 86400);
+    const unit = AGE_UNITS.find(([, length]) => days >= length);
+    return unit ? RELATIVE_TIME.format(-Math.floor(days / unit[1]), unit[0]) : "less than a day ago";
+  }
+  function infoLine(details) {
+    const versions = itemVersions(details);
+    const { subscriptions, lifetime_subscriptions: lifetime } = details;
+    const subs = `${COMPACT_NUMBER.format(subscriptions)} ${subscriptions === 1 ? "sub" : "subs"}`;
+    const text = [`updated ${ago(details.time_updated)}`, subs];
+    const title = [`Updated ${new Date(details.time_updated * 1e3).toLocaleDateString()}`];
+    if (versions.length > 0) {
+      const more = versions.length > 2 ? ` +${versions.length - 2}` : "";
+      text.unshift(versions.slice(0, 2).join(", ") + more);
+      title.unshift(`Tagged for ${versions.join(", ")}`);
+    }
+    if (lifetime > 0) {
+      text.push(`${Math.min(100, Math.floor(subscriptions / lifetime * 100))}% kept`);
+      title.push(
+        `${FULL_NUMBER.format(subscriptions)} current of ${FULL_NUMBER.format(lifetime)} lifetime subscribers`
+      );
+    }
+    return { className: "swh-note-info", parts: text, title: title.join("\n") };
+  }
+  var CONFLICT_PATTERN = /incompatib|not compatible|conflicts? with|doesn'?t work with|do not use with/i;
+  function conflictHint(description) {
+    if (!description || !CONFLICT_PATTERN.test(description)) return null;
+    const sentence = description.split(/(?<=[.!?\n])/).find((part) => CONFLICT_PATTERN.test(part));
+    return sentence?.trim().slice(0, 300) || null;
+  }
+  function noteLines(item) {
+    const d = itemDetails.get(item.id);
+    const lines2 = [];
+    if (settings.versionMode === "badge" && d !== void 0 && !matchesVersion(item)) {
+      const versions = d ? itemVersions(d) : [];
+      lines2.push({
+        className: "swh-note-badge",
+        text: d ? `Not Tagged ${version}` : "Version Unknown",
+        title: versions.length > 0 ? `Tagged for ${versions.join(", ")}` : "No game version tags"
+      });
+    }
+    if (settings.cardInfo && d) lines2.push(infoLine(d));
+    const conflict = d && conflictHint(d.description);
+    if (conflict) lines2.push({ className: "swh-note-badge", text: "Conflict Hint", title: conflict });
+    const collections = trackedTitles(item.id);
+    if (collections.length > 0) {
+      lines2.push({
+        className: "swh-note-info",
+        text: `In ${collections.length} tracked collection${collections.length === 1 ? "" : "s"}`,
+        title: collections.join("\n")
+      });
+    }
+    const note = itemNotes.get(item.id);
+    if (note) {
+      const tags = (note.tags ?? []).map((tag) => `#${tag}`).join(" ");
+      lines2.push({
+        className: "swh-note-info",
+        text: [note.note, tags].filter(Boolean).join(" "),
+        title: "Your private note"
+      });
+    }
+    return lines2;
+  }
+  function updateNote(card, item) {
+    const lines2 = noteLines(item);
+    const key = lines2.map(({ text, parts }) => text ?? parts.join(" · ")).join("\n");
+    const old = card.querySelector(".swh-note");
+    if ((old?.dataset.key ?? "") === key) return;
+    old?.remove();
+    if (!key) return;
+    const note = document.createElement("div");
+    note.className = "swh-note";
+    note.dataset.key = key;
+    for (const { className, text, parts, title } of lines2) {
+      const line = document.createElement("div");
+      line.className = className;
+      line.title = title;
+      if (text) line.textContent = text;
+      else
+        parts.forEach((part, index) => {
+          const span = document.createElement("span");
+          span.textContent = index === 0 ? part : `· ${part}`;
+          line.append(span, index < parts.length - 1 ? " " : "");
+        });
+      note.append(line);
+    }
+    const column = card.querySelector(".collectionItemDetails");
+    if (column) column.insertBefore(note, column.querySelector(":scope > .workshopItemShortDesc"));
+    else card.append(note);
+  }
+
+  // src/cards.js
+  var ITEM_LINK_SELECTOR = 'a[href*="/sharedfiles/filedetails/"]:not(.bb_link)';
+  var CHECK_ICON_SELECTOR = "svg.SVGIcon_Check";
+  var LEGACY_SUBSCRIBED_SELECTOR = ".user_action_history_icon.subscribed";
+  var COLLECTION_SUBSCRIBED_SELECTOR = ".general_btn.subscribe.toggled";
+  var ITEM_ID_RE = /\/sharedfiles\/filedetails\/\?id=(\d+)/;
+  var MULTI = /* @__PURE__ */ Symbol("multiple items");
+  function itemId(anchor) {
+    const match = ITEM_ID_RE.exec(anchor.getAttribute("href") || "");
+    return match ? match[1] : null;
+  }
+  function cardTitle(card) {
+    for (const link of card.querySelectorAll(ITEM_LINK_SELECTOR)) {
+      const text = link.textContent.trim() || link.querySelector("img[alt]")?.alt.trim();
+      if (text) return text.replace(/\s+/g, " ");
+    }
+    return "";
+  }
+  function findCards(doc = document) {
+    const anchors = [];
+    const coverage = /* @__PURE__ */ new Map();
+    for (const anchor of doc.querySelectorAll(ITEM_LINK_SELECTOR)) {
+      const id = itemId(anchor);
+      if (!id) continue;
+      anchors.push([anchor, id]);
+      for (let el = anchor.parentElement; el && el !== doc.body; el = el.parentElement) {
+        const seen = coverage.get(el);
+        if (seen === void 0) coverage.set(el, id);
+        else if (seen !== id) coverage.set(el, MULTI);
+      }
+    }
+    const groups = /* @__PURE__ */ new Map();
+    for (const [anchor] of anchors) {
+      let card = null;
+      for (let el = anchor.parentElement; el && el !== doc.body; el = el.parentElement) {
+        if (coverage.get(el) === MULTI) break;
+        card = el;
+      }
+      if (!card || !card.parentElement || coverage.get(card.parentElement) !== MULTI) continue;
+      let siblings = groups.get(card.parentElement);
+      if (!siblings) groups.set(card.parentElement, siblings = /* @__PURE__ */ new Set());
+      siblings.add(card);
+    }
+    const cards = [];
+    for (const siblings of groups.values()) {
+      if (siblings.size < 2) continue;
+      for (const card of siblings) cards.push(card);
+    }
+    return cards;
+  }
+  function isNeutralBadge(color) {
+    const match = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)\s*(?:[,/]\s*([\d.]+))?/.exec(color || "");
+    if (!match) return false;
+    const alpha = match[4] === void 0 ? 1 : parseFloat(match[4]);
+    if (!(alpha > 0.5)) return false;
+    const rgb = [+match[1], +match[2], +match[3]];
+    const max = Math.max(...rgb);
+    return max <= 110 && max - Math.min(...rgb) <= 24;
+  }
+  function isSubscribed(card) {
+    const view = card.ownerDocument.defaultView;
+    for (const icon2 of card.querySelectorAll(CHECK_ICON_SELECTOR)) {
+      const badge = icon2.parentElement;
+      if (badge && isNeutralBadge(view.getComputedStyle(badge).backgroundColor)) return true;
+    }
+    for (const icon2 of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR)) {
+      if (view.getComputedStyle(icon2).display !== "none") return true;
+    }
+    return card.querySelector(COLLECTION_SUBSCRIBED_SELECTOR) !== null;
+  }
+  function sortCards(items, cardById) {
+    const groups = /* @__PURE__ */ new Map();
+    for (const item of items) {
+      const card = cardById.get(item.id);
+      if (!card || !card.parentElement) continue;
+      let group = groups.get(card.parentElement);
+      if (!group) groups.set(card.parentElement, group = []);
+      group.push(card);
+    }
+    for (const [parent, group] of groups) {
+      const members = new Set(group);
+      const current = [...parent.children].filter((child) => members.has(child));
+      if (current.every((card, index) => card === group[index])) continue;
+      for (const card of group) parent.appendChild(card);
+    }
+  }
+
+  // src/compare.js
+  var COMPARE_MAX = 3;
+  var compareSelection = /* @__PURE__ */ new Map();
+  var compareDialog = null;
+  var compareBody = null;
+  function toggleCompare(item) {
+    if (compareSelection.has(item.id)) compareSelection.delete(item.id);
+    else if (compareSelection.size < COMPARE_MAX) compareSelection.set(item.id, item);
+    hooks.applyFilter();
+    if (compareDialog?.open) renderCompare();
+  }
+  function compareRow(label, value) {
+    return { label, value };
+  }
+  function renderCompare(progress = "") {
+    const items = [...compareSelection.values()];
+    const rows = [
+      compareRow("Updated", (d) => d ? new Date(d.time_updated * 1e3).toLocaleDateString() : "?"),
+      compareRow("Size", (d) => d ? `${(Number(d.file_size) / 1e6).toFixed(1)} MB` : "?"),
+      compareRow("Subscribers", (d) => d ? FULL_NUMBER.format(d.subscriptions) : "?"),
+      compareRow(
+        "Share kept",
+        (d) => d && d.lifetime_subscriptions > 0 ? `${Math.floor(d.subscriptions / d.lifetime_subscriptions * 100)}%` : "?"
+      ),
+      compareRow("Favourites", (d) => d ? FULL_NUMBER.format(d.favorited) : "?"),
+      compareRow(
+        "Subscribers/day",
+        (d) => d && d.time_created ? Math.round(d.subscriptions / Math.max(1, (Date.now() / 1e3 - d.time_created) / 86400)).toString() : "?"
+      )
+    ];
+    const table = document.createElement("table");
+    table.className = "swh-compare-table";
+    const head = document.createElement("tr");
+    head.append(document.createElement("th"));
+    for (const item of items) {
+      const th = document.createElement("th");
+      const link = bbLink(ITEM_URL_PREFIX + item.id);
+      const d = itemDetails.get(item.id);
+      link.textContent = d?.title || item.title || item.id;
+      const remove = makeDialogButton("", "✕", () => toggleCompare(item));
+      setControlLabel(remove, `Remove ${d?.title || item.title || item.id} from the comparison`);
+      th.append(link, " ", remove);
+      head.append(th);
+    }
+    table.append(head);
+    for (const { label, value } of rows) {
+      const tr = document.createElement("tr");
+      const th = document.createElement("th");
+      th.textContent = label;
+      tr.append(th);
+      for (const item of items) {
+        const td = document.createElement("td");
+        td.textContent = value(itemDetails.get(item.id));
+        tr.append(td);
+      }
+      table.append(tr);
+    }
+    compareBody.replaceChildren(table);
+    if (progress) compareBody.append(progress);
+  }
+  async function openCompare() {
+    compareDialog.showModal();
+    try {
+      await fetchDetails([...compareSelection.values()], renderCompare);
+    } catch (error) {
+      console.error("[HideSubscribed] fetching comparison details failed:", error);
+    }
+    renderCompare();
+  }
+  function createCompareDialog() {
+    compareDialog = makeDialog("compare", "Compare Items", "Close the comparison").dialog;
+    compareBody = document.createElement("div");
+    compareBody.className = "swh-dialog-body";
+    compareDialog.append(compareBody);
+    return compareDialog;
+  }
+
+  // src/hide-rules.js
+  var HIDE_RULES_KEY = "hideRules";
+  var hideRules = GM_getValue(HIDE_RULES_KEY, []);
+  var hideRulesDialog = null;
+  var hideRulesList = null;
+  function matchesHideRule(item) {
+    if (hideRules.length === 0) return false;
+    const d = itemDetails.get(item.id);
+    const title = (d?.title || item.title || "").toLowerCase();
+    return hideRules.some((rule) => {
+      if (rule.type === "keyword") return title.includes(rule.value);
+      if (!d) return false;
+      if (rule.type === "description") return (d.description || "").toLowerCase().includes(rule.value);
+      if (rule.type === "author") return String(d.creator) === rule.value;
+      return false;
+    });
+  }
+  function addHideRule(rule) {
+    if (hideRules.some((other) => other.type === rule.type && other.value === rule.value)) return;
+    hideRules = [...hideRules, rule];
+    GM_setValue(HIDE_RULES_KEY, hideRules);
+    hooks.applyFilter();
+    if (hideRulesDialog?.open) renderHideRules();
+  }
+  function removeHideRule(index) {
+    hideRules = hideRules.filter((_, other) => other !== index);
+    GM_setValue(HIDE_RULES_KEY, hideRules);
+    hooks.applyFilter();
+    renderHideRules();
+  }
+  function renderHideRules() {
+    const rows = hideRules.map((rule, index) => {
+      const row = document.createElement("div");
+      row.className = "swh-list-row";
+      const text = document.createElement("span");
+      text.textContent = rule.label;
+      row.append(
+        text,
+        makeDialogButton("", "Remove", () => removeHideRule(index))
+      );
+      return row;
+    });
+    hideRulesList.replaceChildren(...rows);
+    if (rows.length === 0) hideRulesList.textContent = "No rules. Add one above, or use Hide Author in a preview.";
+  }
+  function openHideRules() {
+    renderHideRules();
+    hideRulesDialog.showModal();
+  }
+  function createHideRulesDialog() {
+    hideRulesDialog = makeDialog("hide-rules", "Hide Rules", "Close the rules").dialog;
+    const ruleValue = document.createElement("input");
+    ruleValue.id = "hide-subscribed-rule-value";
+    ruleValue.className = "swh-note-input";
+    ruleValue.placeholder = "keyword, or the author’s Steam ID";
+    const ruleType = document.createElement("select");
+    ruleType.id = "hide-subscribed-rule-type";
+    for (const [value, label] of [
+      ["keyword", "Title keyword"],
+      ["description", "Description keyword"],
+      ["author", "Author Steam ID"]
+    ])
+      ruleType.add(new Option(label, value));
+    const ruleAdd = makeDialogButton("rule-add", "Add Rule", () => {
+      const value = ruleValue.value.trim();
+      if (!value) return;
+      const label = `${ruleType.selectedOptions[0].textContent}: ${value}`;
+      addHideRule({
+        type: ruleType.value,
+        value: ruleType.value === "author" ? value : value.toLowerCase(),
+        label
+      });
+      ruleValue.value = "";
+    });
+    const ruleForm = document.createElement("div");
+    ruleForm.className = "swh-dialog-row";
+    ruleForm.append(ruleValue, ruleType, ruleAdd);
+    hideRulesList = document.createElement("div");
+    hideRulesList.className = "swh-dialog-body";
+    hideRulesDialog.append(ruleForm, hideRulesList);
+    return hideRulesDialog;
+  }
+
+  // src/item-page.js
+  var ANY_ITEM_ID_RE = /\/(?:sharedfiles|workshop)\/filedetails\/\?id=(\d+)/;
+  function parseItemPage(html) {
+    const page = new DOMParser().parseFromString(html, "text/html");
+    const required = [];
+    for (const link of page.querySelectorAll("#RequiredItems a[href]")) {
+      const match = ANY_ITEM_ID_RE.exec(link.getAttribute("href"));
+      const title = link.textContent.trim().replace(/\s+/g, " ");
+      if (match && title) required.push({ id: match[1], title, subscribed: link.dataset.subscribed === "1" });
+    }
+    return { required, shots: parseScreenshots(html) };
+  }
+  function parseScreenshots(html) {
+    const block = /rgFullScreenshotURLs\s*=\s*\[([\s\S]*?)\]/.exec(html);
+    const shots = [];
+    if (!block) return shots;
+    for (const match of block[1].matchAll(/'url'\s*:\s*'(https:[^']+)'/g)) {
+      const url = match[1].split("?")[0];
+      if (!shots.includes(url)) shots.push(url);
+    }
+    return shots;
+  }
+
+  // src/not-interested.js
+  var NOT_INTERESTED_KEY = "notInterested";
+  var notInterested = new Map(GM_getValue(NOT_INTERESTED_KEY, []));
+  function isRejected(item) {
+    return !item.subscribed && notInterested.has(item.id);
+  }
+  function syncNotInterested() {
+    notInterested = new Map(GM_getValue(NOT_INTERESTED_KEY, []));
+  }
+  function setNotInterested({ id, title }, rejected) {
+    syncNotInterested();
+    if (rejected) notInterested.set(id, title);
+    else notInterested.delete(id);
+    GM_setValue(NOT_INTERESTED_KEY, [...notInterested]);
+    hooks.applyFilter();
+    hooks.updatePreview();
+  }
+
   // src/seen.js
   var SEEN_KEY = "seenItems";
   var SEEN_CAP = 5e3;
@@ -934,6 +1069,90 @@
       true
     );
   }
+
+  // src/item-view.js
+  function keeps(subscribed) {
+    return !settings.filterEnabled || settings.filterMode === "only" === subscribed;
+  }
+  function needsDetails() {
+    return AGE_FILTERS[settings.ageFilter].days > 0 || Boolean(SORTS[settings.sortOrder].key) || version !== "" || settings.cardInfo || hideRules.some((rule) => rule.type !== "keyword");
+  }
+  function ageKeep(item) {
+    const days = AGE_FILTERS[settings.ageFilter].days;
+    if (!days) return true;
+    const d = itemDetails.get(item.id);
+    return Boolean(d) && d.time_updated * 1e3 >= Date.now() - days * 864e5;
+  }
+  function itemView(item) {
+    if (isRejected(item) || !ageKeep(item) || matchesHideRule(item)) return "hide";
+    if (settings.seenMode === "new" && seenIds.has(item.id)) return "hide";
+    const views = [];
+    if (!keeps(item.subscribed)) views.push(settings.filterMode === "dim" ? "dim" : "hide");
+    if (settings.versionMode !== "badge" && !matchesVersion(item)) views.push(settings.versionMode);
+    return views.includes("hide") ? "hide" : views[0] ?? "show";
+  }
+
+  // src/listing.js
+  var collected = /* @__PURE__ */ new Map();
+  var listedItems = [];
+  var knownItems = [];
+  var subscribedItemIds = /* @__PURE__ */ new Set();
+  var cardsById = /* @__PURE__ */ new Map();
+  function setKnownItems(items, cards) {
+    knownItems = items;
+    cardsById = cards;
+  }
+  function setListedItems(items) {
+    listedItems = items;
+  }
+  function cardItem(card, appid) {
+    const link = card.querySelector(ITEM_LINK_SELECTOR);
+    const id = link && itemId(link);
+    return {
+      id,
+      // User workshop lists can mix apps; their cards carry their own.
+      appid: card.querySelector("[data-appid]")?.dataset.appid ?? appid,
+      title: cardTitle(card),
+      subscribed: isSubscribed(card) || subscribedItemIds.has(id)
+    };
+  }
+  function isKnownSubscribed(id) {
+    const card = cardsById.get(id);
+    return subscribedItemIds.has(id) || Boolean(collected.get(id)?.subscribed || card && isSubscribed(card));
+  }
+  function markItemSubscribed(item) {
+    subscribedItemIds.add(item.id);
+    const collectedItem = collected.get(item.id);
+    if (collectedItem) collected.set(item.id, { ...collectedItem, subscribed: true });
+    const card = cardsById.get(item.id);
+    if (!card) return;
+    for (const icon2 of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR)) icon2.style.display = "block";
+    card.querySelector(".general_btn.subscribe")?.classList.add("toggled");
+  }
+
+  // src/log.js
+  var debugMode = false;
+  function log(...args) {
+    if (debugMode) console.log("[HideSubscribed]", ...args);
+  }
+
+  // src/page.js
+  function pageAppId() {
+    const fromQuery = new URLSearchParams(location.search).get("appid");
+    if (fromQuery && fromQuery !== "0") return fromQuery;
+    const fromPath = /^\/app\/(\d+)\//.exec(location.pathname);
+    if (fromPath) return fromPath[1];
+    return document.querySelector("[data-appid]")?.dataset.appid ?? null;
+  }
+  function listingKey() {
+    const url = new URL(location.href);
+    url.searchParams.delete("p");
+    url.hash = "";
+    return url.href;
+  }
+  var IS_PAGED_LIST = /^\/workshop\/browse\/|\/myworkshopfiles/.test(location.pathname);
+  var IS_DETAILS_PAGE = /\/filedetails\/?$/.test(location.pathname);
+  var ITEM_SUBSCRIBE_SELECTOR = "#SubscribeItemBtn";
 
   // src/steam-requests.js
   var COLLECTION_API_URL = "https://api.steampowered.com/ISteamRemoteStorage/GetCollectionDetails/v1/";
@@ -1034,41 +1253,66 @@ ${text}`;
     if (Number(data.success) !== 1) throw new Error(`Steam answered success ${data.success}`);
   }
 
-  // src/tracked-collections.js
-  var TRACKED_COLLECTIONS_KEY = "trackedCollections";
-  var trackedCollections = GM_getValue(TRACKED_COLLECTIONS_KEY, {});
-  var trackedIndex = null;
-  function trackedTitles(itemId2) {
-    if (!trackedIndex) {
-      trackedIndex = /* @__PURE__ */ new Map();
-      for (const collection of Object.values(trackedCollections)) {
-        for (const id of collection.ids) {
-          if (!trackedIndex.has(id)) trackedIndex.set(id, []);
-          trackedIndex.get(id).push(collection.title);
-        }
-      }
+  // src/view-details.js
+  var FIND_VERSIONS = "find";
+  var detailsBusy = false;
+  var detailsFailed = false;
+  async function loadViewDetails() {
+    detailsBusy = true;
+    try {
+      await fetchDetails(knownItems, hooks.setDetailsStatus);
+      hooks.setDetailsStatus("");
+    } catch (error) {
+      console.error("[HideSubscribed] fetching details failed:", error);
+      detailsFailed = true;
+      hooks.setDetailsStatus("Details Fetch Failed");
+    } finally {
+      detailsBusy = false;
     }
-    return trackedIndex.get(itemId2) ?? [];
+    hooks.applyFilter();
   }
-  function saveTrackedCollections() {
-    GM_setValue(TRACKED_COLLECTIONS_KEY, trackedCollections);
-    trackedIndex = null;
+  function loadMissingDetails() {
+    if (!detailsBusy && !detailsFailed && knownItems.some((item) => !itemDetails.has(item.id))) loadViewDetails();
+  }
+  function allowDetailsRetry() {
+    detailsFailed = false;
+  }
+  function viewDetailsChanged() {
+    allowDetailsRetry();
+    hooks.applyFilter();
+  }
+  async function findVersions() {
+    if (detailsBusy) return;
+    detailsFailed = false;
+    await loadViewDetails();
+    if (detailsFailed) return;
+    hooks.setDetailsStatus(
+      knownVersions.length > 0 ? `${knownVersions.length} Versions Found` : "No Version Tags Found"
+    );
+  }
+  function changeVersion(value) {
+    if (value === FIND_VERSIONS) {
+      hooks.updateVersionSelects();
+      findVersions();
+      return;
+    }
+    saveVersion(value);
+    if (!detailsBusy) hooks.setDetailsStatus("");
+    viewDetailsChanged();
+  }
+  function changeVersionMode(value) {
+    saveSetting("versionMode", value);
+    viewDetailsChanged();
+  }
+  function changeCardInfo(enabled) {
+    saveSetting("cardInfo", enabled);
+    viewDetailsChanged();
   }
 
   // src/main.js
   var DIM_OPACITY = "0.3";
   var EMPTY_PAGE_GRACE_MS = 4e3;
   var PAGE_LOAD_TIMEOUT_MS = 3e4;
-  var VERSION_TAG_RE = /^(?:(?:build|version|v)\s*\d+(?:\.\d+)*|\d+(?:\.\d+)+)$/i;
-  var VERSIONS_KEY = "gameVersions";
-  var FIND_VERSIONS = "find";
-  var RELATIVE_TIME = new Intl.RelativeTimeFormat("en");
-  var AGE_UNITS = [
-    ["year", 365],
-    ["month", 30],
-    ["week", 7],
-    ["day", 1]
-  ];
   var panel = null;
   var button = null;
   var openButton = null;
@@ -1142,17 +1386,12 @@ ${text}`;
   var SNAPSHOTS_KEY = "subscriptionSnapshots";
   var snapshots = GM_getValue(SNAPSHOTS_KEY, {});
   var itemPages = /* @__PURE__ */ new Map();
-  var collected = /* @__PURE__ */ new Map();
   var collectedPages = 0;
   var lastCollectedPage = 0;
   var collectKey = null;
   var collecting = false;
   var collectRun = 0;
   var collectNotice = "";
-  var listedItems = [];
-  var listingApp = null;
-  var version = "";
-  var knownVersions = [];
   var versionSelect = null;
   var versionModeSelect = null;
   var railVersionSelect = null;
@@ -1160,16 +1399,11 @@ ${text}`;
   var sortSelect = null;
   var ageSelect = null;
   var detailsStatus = null;
-  var detailsBusy = false;
-  var detailsFailed = false;
-  var knownItems = [];
   var subscribeAllButton = null;
   var subscribing = false;
   var subscribeProgress = "";
   var subscribeNotice = "";
   var subscribeRun = 0;
-  var subscribedItemIds = /* @__PURE__ */ new Set();
-  var cardsById = /* @__PURE__ */ new Map();
   var rail = null;
   var collapseButton = null;
   var layoutButton = null;
@@ -1183,29 +1417,6 @@ ${text}`;
   var railFilterCount = null;
   var collectCountInput = null;
   var railButtons = {};
-  function keeps(subscribed) {
-    return !settings.filterEnabled || settings.filterMode === "only" === subscribed;
-  }
-  function needsDetails() {
-    return AGE_FILTERS[settings.ageFilter].days > 0 || Boolean(SORTS[settings.sortOrder].key) || version !== "" || settings.cardInfo || hideRules.some((rule) => rule.type !== "keyword");
-  }
-  function ageKeep(item) {
-    const days = AGE_FILTERS[settings.ageFilter].days;
-    if (!days) return true;
-    const d = itemDetails.get(item.id);
-    return Boolean(d) && d.time_updated * 1e3 >= Date.now() - days * 864e5;
-  }
-  function itemVersions(details) {
-    return (details.tags ?? []).map(({ tag }) => tag).filter((tag) => VERSION_TAG_RE.test(tag)).sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
-  }
-  function isOfListingApp(details) {
-    return String(details.consumer_app_id) === listingApp;
-  }
-  function matchesVersion(item) {
-    if (!version) return true;
-    const d = itemDetails.get(item.id);
-    return Boolean(d) && (!isOfListingApp(d) || itemVersions(d).includes(version));
-  }
   function openCollection() {
     collectionBody.replaceChildren();
     const items = knownItems;
@@ -1328,104 +1539,6 @@ ${text}`;
     collectionBody.append(trackButton, trackedList);
     collectionDialog.showModal();
   }
-  function itemView(item) {
-    if (isRejected(item) || !ageKeep(item) || matchesHideRule(item)) return "hide";
-    if (settings.seenMode === "new" && seenIds.has(item.id)) return "hide";
-    const views = [];
-    if (!keeps(item.subscribed)) views.push(settings.filterMode === "dim" ? "dim" : "hide");
-    if (settings.versionMode !== "badge" && !matchesVersion(item)) views.push(settings.versionMode);
-    return views.includes("hide") ? "hide" : views[0] ?? "show";
-  }
-  function ago(seconds) {
-    const days = Math.floor((Date.now() / 1e3 - seconds) / 86400);
-    const unit = AGE_UNITS.find(([, length]) => days >= length);
-    return unit ? RELATIVE_TIME.format(-Math.floor(days / unit[1]), unit[0]) : "less than a day ago";
-  }
-  function infoLine(details) {
-    const versions = itemVersions(details);
-    const { subscriptions, lifetime_subscriptions: lifetime } = details;
-    const subs = `${COMPACT_NUMBER.format(subscriptions)} ${subscriptions === 1 ? "sub" : "subs"}`;
-    const text = [`updated ${ago(details.time_updated)}`, subs];
-    const title = [`Updated ${new Date(details.time_updated * 1e3).toLocaleDateString()}`];
-    if (versions.length > 0) {
-      const more = versions.length > 2 ? ` +${versions.length - 2}` : "";
-      text.unshift(versions.slice(0, 2).join(", ") + more);
-      title.unshift(`Tagged for ${versions.join(", ")}`);
-    }
-    if (lifetime > 0) {
-      text.push(`${Math.min(100, Math.floor(subscriptions / lifetime * 100))}% kept`);
-      title.push(
-        `${FULL_NUMBER.format(subscriptions)} current of ${FULL_NUMBER.format(lifetime)} lifetime subscribers`
-      );
-    }
-    return { className: "swh-note-info", parts: text, title: title.join("\n") };
-  }
-  var CONFLICT_PATTERN = /incompatib|not compatible|conflicts? with|doesn'?t work with|do not use with/i;
-  function conflictHint(description) {
-    if (!description || !CONFLICT_PATTERN.test(description)) return null;
-    const sentence = description.split(/(?<=[.!?\n])/).find((part) => CONFLICT_PATTERN.test(part));
-    return sentence?.trim().slice(0, 300) || null;
-  }
-  function noteLines(item) {
-    const d = itemDetails.get(item.id);
-    const lines2 = [];
-    if (settings.versionMode === "badge" && d !== void 0 && !matchesVersion(item)) {
-      const versions = d ? itemVersions(d) : [];
-      lines2.push({
-        className: "swh-note-badge",
-        text: d ? `Not Tagged ${version}` : "Version Unknown",
-        title: versions.length > 0 ? `Tagged for ${versions.join(", ")}` : "No game version tags"
-      });
-    }
-    if (settings.cardInfo && d) lines2.push(infoLine(d));
-    const conflict = d && conflictHint(d.description);
-    if (conflict) lines2.push({ className: "swh-note-badge", text: "Conflict Hint", title: conflict });
-    const collections = trackedTitles(item.id);
-    if (collections.length > 0) {
-      lines2.push({
-        className: "swh-note-info",
-        text: `In ${collections.length} tracked collection${collections.length === 1 ? "" : "s"}`,
-        title: collections.join("\n")
-      });
-    }
-    const note = itemNotes.get(item.id);
-    if (note) {
-      const tags = (note.tags ?? []).map((tag) => `#${tag}`).join(" ");
-      lines2.push({
-        className: "swh-note-info",
-        text: [note.note, tags].filter(Boolean).join(" "),
-        title: "Your private note"
-      });
-    }
-    return lines2;
-  }
-  function updateNote(card, item) {
-    const lines2 = noteLines(item);
-    const key = lines2.map(({ text, parts }) => text ?? parts.join(" · ")).join("\n");
-    const old = card.querySelector(".swh-note");
-    if ((old?.dataset.key ?? "") === key) return;
-    old?.remove();
-    if (!key) return;
-    const note = document.createElement("div");
-    note.className = "swh-note";
-    note.dataset.key = key;
-    for (const { className, text, parts, title } of lines2) {
-      const line = document.createElement("div");
-      line.className = className;
-      line.title = title;
-      if (text) line.textContent = text;
-      else
-        parts.forEach((part, index) => {
-          const span = document.createElement("span");
-          span.textContent = index === 0 ? part : `· ${part}`;
-          line.append(span, index < parts.length - 1 ? " " : "");
-        });
-      note.append(line);
-    }
-    const column = card.querySelector(".collectionItemDetails");
-    if (column) column.insertBefore(note, column.querySelector(":scope > .workshopItemShortDesc"));
-    else card.append(note);
-  }
   function cardAction(name, iconName, title, onClick) {
     const control = document.createElement("button");
     control.type = "button";
@@ -1483,50 +1596,6 @@ ${text}`;
     setControlDisabled(compare, !selected && compareSelection.size >= COMPARE_MAX);
     actions.querySelector('[data-action="note"]').classList.toggle("swh-active", itemNotes.has(item.id));
   }
-  async function loadViewDetails() {
-    detailsBusy = true;
-    try {
-      await fetchDetails(knownItems, setDetailsStatus);
-      setDetailsStatus("");
-    } catch (error) {
-      console.error("[HideSubscribed] fetching details failed:", error);
-      detailsFailed = true;
-      setDetailsStatus("Details Fetch Failed");
-    } finally {
-      detailsBusy = false;
-    }
-    applyFilter();
-  }
-  function viewDetailsChanged() {
-    detailsFailed = false;
-    applyFilter();
-  }
-  async function findVersions() {
-    if (detailsBusy) return;
-    detailsFailed = false;
-    await loadViewDetails();
-    if (detailsFailed) return;
-    setDetailsStatus(knownVersions.length > 0 ? `${knownVersions.length} Versions Found` : "No Version Tags Found");
-  }
-  function changeVersion(value) {
-    if (value === FIND_VERSIONS) {
-      updateVersionSelects();
-      findVersions();
-      return;
-    }
-    version = value;
-    GM_setValue(VERSIONS_KEY, { ...GM_getValue(VERSIONS_KEY, {}), [listingApp]: version });
-    if (!detailsBusy) setDetailsStatus("");
-    viewDetailsChanged();
-  }
-  function changeVersionMode(value) {
-    saveSetting("versionMode", value);
-    viewDetailsChanged();
-  }
-  function changeCardInfo(enabled) {
-    saveSetting("cardInfo", enabled);
-    viewDetailsChanged();
-  }
   function updateVersionSelects() {
     const entries = [["", "Any Game Version"], ...knownVersions.map((v) => [v, `For ${v}`])];
     if (version && !knownVersions.includes(version)) entries.push([version, `For ${version}`]);
@@ -1541,32 +1610,18 @@ ${text}`;
       select.value = version;
     }
   }
-  function cardItem(card, appid) {
-    const link = card.querySelector(ITEM_LINK_SELECTOR);
-    const id = link && itemId(link);
-    return {
-      id,
-      // User workshop lists can mix apps; their cards carry their own.
-      appid: card.querySelector("[data-appid]")?.dataset.appid ?? appid,
-      title: cardTitle(card),
-      subscribed: isSubscribed(card) || subscribedItemIds.has(id)
-    };
-  }
   function applyFilter() {
     forgetOtherListing();
     const cards = findCards();
     const appid = pageAppId();
-    if (listingApp === null && appid !== null) {
-      listingApp = appid;
-      version = GM_getValue(VERSIONS_KEY, {})[listingApp] ?? "";
-    }
+    selectListingApp(appid);
     const known = /* @__PURE__ */ new Map();
-    cardsById = /* @__PURE__ */ new Map();
+    const cardsById2 = /* @__PURE__ */ new Map();
     for (const card of cards) {
       const item = cardItem(card, appid);
       if (item.id) {
         known.set(item.id, item);
-        cardsById.set(item.id, card);
+        cardsById2.set(item.id, card);
       }
       const view = itemView(item);
       const display = view === "hide" ? "none" : "";
@@ -1580,18 +1635,15 @@ ${text}`;
     }
     for (const [id, item] of collected) if (!known.has(id)) known.set(id, item);
     const items = [...known.values()];
-    knownItems = items;
-    const ofListingApp = items.map((item) => itemDetails.get(item.id)).filter((d) => d && isOfListingApp(d));
-    knownVersions = itemVersions({ tags: ofListingApp.flatMap((d) => d.tags ?? []) }).filter(
-      (v, index, all) => v !== all[index - 1]
-    );
+    setKnownItems(items, cardsById2);
+    updateKnownVersions(items);
     updateVersionSelects();
     if (settings.sortOrder !== "page") {
       items.sort(sortComparator(settings.sortOrder));
-      sortCards(items, cardsById);
+      sortCards(items, cardsById2);
     }
     const subscribedCount = items.filter((item) => item.subscribed).length;
-    listedItems = items.filter((item) => itemView(item) === "show");
+    setListedItems(items.filter((item) => itemView(item) === "show"));
     updateOpenButton();
     updateReviewButtons();
     updateSubscribeAllButton();
@@ -1599,8 +1651,7 @@ ${text}`;
     updateCollectButtons();
     updateButton();
     updateStatus(cards.length, subscribedCount, items.length);
-    if (needsDetails() && !detailsBusy && !detailsFailed && items.some((item) => !itemDetails.has(item.id)))
-      loadViewDetails();
+    if (needsDetails()) loadMissingDetails();
     log(`processed ${items.length} items, ${subscribedCount} subscribed`);
     return { cards: cards.length, subscribed: subscribedCount };
   }
@@ -1608,9 +1659,8 @@ ${text}`;
     const key = listingKey();
     if (key === collectKey) return;
     collectKey = key;
-    detailsFailed = false;
-    listingApp = null;
-    version = "";
+    allowDetailsRetry();
+    forgetListingApp();
     collected.clear();
     collectedPages = 0;
     lastCollectedPage = 0;
@@ -2265,10 +2315,6 @@ ${text}`;
     previewLoading = false;
     updatePreview();
   }
-  function isKnownSubscribed(id) {
-    const card = cardsById.get(id);
-    return subscribedItemIds.has(id) || Boolean(collected.get(id)?.subscribed || card && isSubscribed(card));
-  }
   async function loadItemPage(id) {
     itemPages.set(id, false);
     try {
@@ -2625,15 +2671,6 @@ ${text}`;
     });
     endlessLabel.append(endlessCheckbox, " Endless: load the next pages when the queue runs out");
     reviewChoice.append(reviewChoiceText, actions, endlessLabel);
-  }
-  function markItemSubscribed(item) {
-    subscribedItemIds.add(item.id);
-    const collectedItem = collected.get(item.id);
-    if (collectedItem) collected.set(item.id, { ...collectedItem, subscribed: true });
-    const card = cardsById.get(item.id);
-    if (!card) return;
-    for (const icon2 of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR)) icon2.style.display = "block";
-    card.querySelector(".general_btn.subscribe")?.classList.add("toggled");
   }
   function showSubscribeNotice(text) {
     subscribeNotice = text;
@@ -4028,7 +4065,7 @@ ${text}`;
     });
     log("script initialized");
   }
-  Object.assign(hooks, { applyFilter, updatePreview });
+  Object.assign(hooks, { applyFilter, updatePreview, updateVersionSelects, setDetailsStatus });
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);
   } else {

@@ -1,13 +1,6 @@
 import { bbLink, renderBBCode } from './bbcode.js';
-import {
-	cardTitle,
-	findCards,
-	isSubscribed,
-	ITEM_LINK_SELECTOR,
-	itemId,
-	LEGACY_SUBSCRIBED_SELECTOR,
-	sortCards,
-} from './cards.js';
+import { updateNote } from './card-info.js';
+import { findCards, sortCards } from './cards.js';
 import { COMPARE_MAX, compareSelection, createCompareDialog, openCompare, toggleCompare } from './compare.js';
 import { COPY_FORMATS } from './copy-formats.js';
 import { DETAILS_BATCH, fetchDetails, itemDetails } from './details.js';
@@ -17,9 +10,19 @@ import { hooks, scheduleApplyFilter } from './hooks.js';
 import { icon } from './icons.js';
 import { createNoteEditor, createNotesDialog, itemNotes, openNoteEditor, openNotes } from './item-notes.js';
 import { parseItemPage } from './item-page.js';
+import { itemView, needsDetails } from './item-view.js';
+import {
+	cardItem,
+	collected,
+	isKnownSubscribed,
+	knownItems,
+	listedItems,
+	markItemSubscribed,
+	setKnownItems,
+	setListedItems,
+} from './listing.js';
 import { log } from './log.js';
 import { isRejected, notInterested, setNotInterested, syncNotInterested } from './not-interested.js';
-import { COMPACT_NUMBER, FULL_NUMBER } from './number-formats.js';
 import { IS_DETAILS_PAGE, IS_PAGED_LIST, ITEM_SUBSCRIBE_SELECTOR, listingKey, pageAppId } from './page.js';
 import { changeSeenMode, clearSeen, seenIds, startSeenTracking, watchSeen } from './seen.js';
 import { AGE_FILTERS, FILTER_MODES, saveSetting, SEEN_MODES, settings, VERSION_MODES } from './settings.js';
@@ -33,25 +36,22 @@ import {
 	steamSessionId,
 } from './steam-requests.js';
 import { ITEM_URL_PREFIX } from './steam.js';
-import { saveTrackedCollections, trackedCollections, trackedTitles } from './tracked-collections.js';
+import { saveTrackedCollections, trackedCollections } from './tracked-collections.js';
+import { forgetListingApp, knownVersions, selectListingApp, updateKnownVersions, version } from './versions.js';
+import {
+	allowDetailsRetry,
+	changeCardInfo,
+	changeVersion,
+	changeVersionMode,
+	FIND_VERSIONS,
+	loadMissingDetails,
+	viewDetailsChanged,
+} from './view-details.js';
 
 const DIM_OPACITY = '0.3';
 // A page that loads but shows no cards for this long is past the end.
 const EMPTY_PAGE_GRACE_MS = 4000;
 const PAGE_LOAD_TIMEOUT_MS = 30000;
-// Steam has no version field: games that care use tags such as "1.7" or
-// "Build 42". A bare number needs a prefix, it could mean anything.
-const VERSION_TAG_RE = /^(?:(?:build|version|v)\s*\d+(?:\.\d+)*|\d+(?:\.\d+)+)$/i;
-// Chosen version by app ID.
-const VERSIONS_KEY = 'gameVersions';
-const FIND_VERSIONS = 'find';
-const RELATIVE_TIME = new Intl.RelativeTimeFormat('en');
-const AGE_UNITS = [
-	['year', 365],
-	['month', 30],
-	['week', 7],
-	['day', 1],
-];
 let panel = null;
 let button = null;
 let openButton = null;
@@ -141,8 +141,6 @@ let snapshots = GM_getValue(SNAPSHOTS_KEY, {});
 // Item IDs the preview fetched the page of: -> the parsed page, or null when
 // it did not load, so a broken page is not retried on every render.
 const itemPages = new Map();
-// Items of other pages of the same listing, by ID, for open and copy.
-const collected = new Map();
 let collectedPages = 0;
 let lastCollectedPage = 0;
 let collectKey = null;
@@ -151,12 +149,6 @@ let collecting = false;
 let collectRun = 0;
 // Shown on the collect button for a moment after a run ends early.
 let collectNotice = '';
-let listedItems = [];
-// The listing's app, its chosen version ('' for any) and the versions its
-// items are tagged with, newest first.
-let listingApp = null;
-let version = '';
-let knownVersions = [];
 let versionSelect = null;
 let versionModeSelect = null;
 let railVersionSelect = null;
@@ -164,19 +156,11 @@ let cardInfoToggle = null;
 let sortSelect = null;
 let ageSelect = null;
 let detailsStatus = null;
-let detailsBusy = false;
-// Set after a failed fetch, so passes do not retry it in a loop.
-let detailsFailed = false;
-// Every item of the page and the collected pages, listed or not.
-let knownItems = [];
 let subscribeAllButton = null;
 let subscribing = false;
 let subscribeProgress = '';
 let subscribeNotice = '';
 let subscribeRun = 0;
-// Steam's list endpoints do not add a React badge after subscribing.
-const subscribedItemIds = new Set();
-let cardsById = new Map();
 let rail = null;
 let collapseButton = null;
 let layoutButton = null;
@@ -190,46 +174,6 @@ let railForgetButton = null;
 let railFilterCount = null;
 let collectCountInput = null;
 const railButtons = {};
-
-function keeps(subscribed) {
-	return !settings.filterEnabled || (settings.filterMode === 'only') === subscribed;
-}
-
-function needsDetails() {
-	return (
-		AGE_FILTERS[settings.ageFilter].days > 0 ||
-		Boolean(SORTS[settings.sortOrder].key) ||
-		version !== '' ||
-		settings.cardInfo ||
-		hideRules.some((rule) => rule.type !== 'keyword')
-	);
-}
-
-// Items whose update date is unknown are hidden while an age filter is on.
-function ageKeep(item) {
-	const days = AGE_FILTERS[settings.ageFilter].days;
-	if (!days) return true;
-	const d = itemDetails.get(item.id);
-	return Boolean(d) && d.time_updated * 1000 >= Date.now() - days * 86400000;
-}
-
-function itemVersions(details) {
-	return (details.tags ?? [])
-		.map(({ tag }) => tag)
-		.filter((tag) => VERSION_TAG_RE.test(tag))
-		.sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
-}
-
-function isOfListingApp(details) {
-	return String(details.consumer_app_id) === listingApp;
-}
-
-// Lists mixing apps: the version is the listing app's, others are exempt.
-function matchesVersion(item) {
-	if (!version) return true;
-	const d = itemDetails.get(item.id);
-	return Boolean(d) && (!isOfListingApp(d) || itemVersions(d).includes(version));
-}
 
 function openCollection() {
 	collectionBody.replaceChildren();
@@ -360,122 +304,6 @@ function openCollection() {
 	collectionDialog.showModal();
 }
 
-// What the filters do with an item: 'show', 'dim' or 'hide'. Only shown items
-// count as "listed" for open, copy and subscribe. The age filter always hides.
-function itemView(item) {
-	if (isRejected(item) || !ageKeep(item) || matchesHideRule(item)) return 'hide';
-	if (settings.seenMode === 'new' && seenIds.has(item.id)) return 'hide';
-	const views = [];
-	if (!keeps(item.subscribed)) views.push(settings.filterMode === 'dim' ? 'dim' : 'hide');
-	if (settings.versionMode !== 'badge' && !matchesVersion(item)) views.push(settings.versionMode);
-	return views.includes('hide') ? 'hide' : (views[0] ?? 'show');
-}
-
-function ago(seconds) {
-	const days = Math.floor((Date.now() / 1000 - seconds) / 86400);
-	const unit = AGE_UNITS.find(([, length]) => days >= length);
-	return unit ? RELATIVE_TIME.format(-Math.floor(days / unit[1]), unit[0]) : 'less than a day ago';
-}
-
-function infoLine(details) {
-	const versions = itemVersions(details);
-	const { subscriptions, lifetime_subscriptions: lifetime } = details;
-	const subs = `${COMPACT_NUMBER.format(subscriptions)} ${subscriptions === 1 ? 'sub' : 'subs'}`;
-	const text = [`updated ${ago(details.time_updated)}`, subs];
-	const title = [`Updated ${new Date(details.time_updated * 1000).toLocaleDateString()}`];
-	if (versions.length > 0) {
-		const more = versions.length > 2 ? ` +${versions.length - 2}` : '';
-		text.unshift(versions.slice(0, 2).join(', ') + more);
-		title.unshift(`Tagged for ${versions.join(', ')}`);
-	}
-	if (lifetime > 0) {
-		// Rounded down, so 100% means that nobody left.
-		text.push(`${Math.min(100, Math.floor((subscriptions / lifetime) * 100))}% kept`);
-		title.push(
-			`${FULL_NUMBER.format(subscriptions)} current of ${FULL_NUMBER.format(lifetime)} lifetime subscribers`,
-		);
-	}
-	return { className: 'swh-note-info', parts: text, title: title.join('\n') };
-}
-
-// The lines this script adds to a card.
-// Authors often warn about conflicts in the description. Surface the
-// sentence as a badge only; a heuristic must never hide an item.
-const CONFLICT_PATTERN = /incompatib|not compatible|conflicts? with|doesn'?t work with|do not use with/i;
-function conflictHint(description) {
-	if (!description || !CONFLICT_PATTERN.test(description)) return null;
-	const sentence = description.split(/(?<=[.!?\n])/).find((part) => CONFLICT_PATTERN.test(part));
-	return sentence?.trim().slice(0, 300) || null;
-}
-
-function noteLines(item) {
-	const d = itemDetails.get(item.id);
-	const lines = [];
-	// undefined: details still loading, so nothing is known yet.
-	if (settings.versionMode === 'badge' && d !== undefined && !matchesVersion(item)) {
-		const versions = d ? itemVersions(d) : [];
-		lines.push({
-			className: 'swh-note-badge',
-			text: d ? `Not Tagged ${version}` : 'Version Unknown',
-			title: versions.length > 0 ? `Tagged for ${versions.join(', ')}` : 'No game version tags',
-		});
-	}
-	if (settings.cardInfo && d) lines.push(infoLine(d));
-	const conflict = d && conflictHint(d.description);
-	if (conflict) lines.push({ className: 'swh-note-badge', text: 'Conflict Hint', title: conflict });
-	const collections = trackedTitles(item.id);
-	if (collections.length > 0) {
-		lines.push({
-			className: 'swh-note-info',
-			text: `In ${collections.length} tracked collection${collections.length === 1 ? '' : 's'}`,
-			title: collections.join('\n'),
-		});
-	}
-	const note = itemNotes.get(item.id);
-	if (note) {
-		const tags = (note.tags ?? []).map((tag) => `#${tag}`).join(' ');
-		lines.push({
-			className: 'swh-note-info',
-			text: [note.note, tags].filter(Boolean).join(' '),
-			title: 'Your private note',
-		});
-	}
-	return lines;
-}
-
-// Untouched while its text stays the same, so the mutation observer settles.
-function updateNote(card, item) {
-	const lines = noteLines(item);
-	const key = lines.map(({ text, parts }) => text ?? parts.join(' · ')).join('\n');
-	const old = card.querySelector('.swh-note');
-	if ((old?.dataset.key ?? '') === key) return;
-	old?.remove();
-	if (!key) return;
-	const note = document.createElement('div');
-	note.className = 'swh-note';
-	note.dataset.key = key;
-	for (const { className, text, parts, title } of lines) {
-		const line = document.createElement('div');
-		line.className = className;
-		line.title = title;
-		if (text) line.textContent = text;
-		// A narrow card wraps between the parts, never inside one. No
-		// parts.entries(): Prototype.js on old pages replaces it.
-		else
-			parts.forEach((part, index) => {
-				const span = document.createElement('span');
-				span.textContent = index === 0 ? part : `· ${part}`;
-				line.append(span, index < parts.length - 1 ? ' ' : '');
-			});
-		note.append(line);
-	}
-	// Collection rows are laid out sideways: use their text column, above the
-	// description that fills the rest of it.
-	const column = card.querySelector('.collectionItemDetails');
-	if (column) column.insertBefore(note, column.querySelector(':scope > .workshopItemShortDesc'));
-	else card.append(note);
-}
-
 // Small buttons in the card's corner, revealed on hover or keyboard focus.
 // The click must not reach the card's own link.
 function cardAction(name, iconName, title, onClick) {
@@ -530,59 +358,6 @@ function updateCardActions(card, item) {
 	actions.querySelector('[data-action="note"]').classList.toggle('swh-active', itemNotes.has(item.id));
 }
 
-// Fetch details for every known item, then re-apply. Sorting and the age
-// filter are only as good as full data.
-async function loadViewDetails() {
-	detailsBusy = true;
-	try {
-		await fetchDetails(knownItems, setDetailsStatus);
-		setDetailsStatus('');
-	} catch (error) {
-		console.error('[HideSubscribed] fetching details failed:', error);
-		detailsFailed = true;
-		setDetailsStatus('Details Fetch Failed');
-	} finally {
-		detailsBusy = false;
-	}
-	applyFilter();
-}
-
-function viewDetailsChanged() {
-	detailsFailed = false;
-	applyFilter();
-}
-
-async function findVersions() {
-	if (detailsBusy) return;
-	detailsFailed = false;
-	await loadViewDetails();
-	if (detailsFailed) return;
-	setDetailsStatus(knownVersions.length > 0 ? `${knownVersions.length} Versions Found` : 'No Version Tags Found');
-}
-
-function changeVersion(value) {
-	if (value === FIND_VERSIONS) {
-		updateVersionSelects();
-		findVersions();
-		return;
-	}
-	version = value;
-	// Read again: another tab may have stored another game's version.
-	GM_setValue(VERSIONS_KEY, { ...GM_getValue(VERSIONS_KEY, {}), [listingApp]: version });
-	if (!detailsBusy) setDetailsStatus('');
-	viewDetailsChanged();
-}
-
-function changeVersionMode(value) {
-	saveSetting('versionMode', value);
-	viewDetailsChanged();
-}
-
-function changeCardInfo(enabled) {
-	saveSetting('cardInfo', enabled);
-	viewDetailsChanged();
-}
-
 function updateVersionSelects() {
 	const entries = [['', 'Any Game Version'], ...knownVersions.map((v) => [v, `For ${v}`])];
 	if (version && !knownVersions.includes(version)) entries.push([version, `For ${version}`]);
@@ -599,28 +374,13 @@ function updateVersionSelects() {
 	}
 }
 
-function cardItem(card, appid) {
-	const link = card.querySelector(ITEM_LINK_SELECTOR);
-	const id = link && itemId(link);
-	return {
-		id,
-		// User workshop lists can mix apps; their cards carry their own.
-		appid: card.querySelector('[data-appid]')?.dataset.appid ?? appid,
-		title: cardTitle(card),
-		subscribed: isSubscribed(card) || subscribedItemIds.has(id),
-	};
-}
-
 function applyFilter() {
 	forgetOtherListing();
 	const cards = findCards();
 	const appid = pageAppId();
-	if (listingApp === null && appid !== null) {
-		listingApp = appid;
-		version = GM_getValue(VERSIONS_KEY, {})[listingApp] ?? '';
-	}
+	selectListingApp(appid);
 	const known = new Map();
-	cardsById = new Map();
+	const cardsById = new Map();
 
 	for (const card of cards) {
 		const item = cardItem(card, appid);
@@ -643,18 +403,15 @@ function applyFilter() {
 	for (const [id, item] of collected) if (!known.has(id)) known.set(id, item);
 
 	const items = [...known.values()];
-	knownItems = items;
-	const ofListingApp = items.map((item) => itemDetails.get(item.id)).filter((d) => d && isOfListingApp(d));
-	knownVersions = itemVersions({ tags: ofListingApp.flatMap((d) => d.tags ?? []) }).filter(
-		(v, index, all) => v !== all[index - 1],
-	);
+	setKnownItems(items, cardsById);
+	updateKnownVersions(items);
 	updateVersionSelects();
 	if (settings.sortOrder !== 'page') {
 		items.sort(sortComparator(settings.sortOrder));
 		sortCards(items, cardsById);
 	}
 	const subscribedCount = items.filter((item) => item.subscribed).length;
-	listedItems = items.filter((item) => itemView(item) === 'show');
+	setListedItems(items.filter((item) => itemView(item) === 'show'));
 	updateOpenButton();
 	updateReviewButtons();
 	updateSubscribeAllButton();
@@ -663,8 +420,7 @@ function applyFilter() {
 	updateButton();
 	updateStatus(cards.length, subscribedCount, items.length);
 	// Items can appear at any time: collected pages, React navigation.
-	if (needsDetails() && !detailsBusy && !detailsFailed && items.some((item) => !itemDetails.has(item.id)))
-		loadViewDetails();
+	if (needsDetails()) loadMissingDetails();
 	log(`processed ${items.length} items, ${subscribedCount} subscribed`);
 	return { cards: cards.length, subscribed: subscribedCount };
 }
@@ -673,11 +429,8 @@ function forgetOtherListing() {
 	const key = listingKey();
 	if (key === collectKey) return;
 	collectKey = key;
-	detailsFailed = false;
-	// Set by the next pass that knows the app, and kept: in a list mixing apps
-	// the page's first card, and so pageAppId(), changes with the sort order.
-	listingApp = null;
-	version = '';
+	allowDetailsRetry();
+	forgetListingApp();
 	collected.clear();
 	collectedPages = 0;
 	lastCollectedPage = 0;
@@ -1388,11 +1141,6 @@ async function loadPreviewDetails() {
 	updatePreview();
 }
 
-function isKnownSubscribed(id) {
-	const card = cardsById.get(id);
-	return subscribedItemIds.has(id) || Boolean(collected.get(id)?.subscribed || (card && isSubscribed(card)));
-}
-
 // Required items are on no list and in no API answer: they are only in the
 // item's own page. Fetching its HTML costs one request, as fetch loads
 // neither images nor scripts.
@@ -1792,16 +1540,6 @@ function createReviewChoice() {
 	});
 	endlessLabel.append(endlessCheckbox, ' Endless: load the next pages when the queue runs out');
 	reviewChoice.append(reviewChoiceText, actions, endlessLabel);
-}
-
-function markItemSubscribed(item) {
-	subscribedItemIds.add(item.id);
-	const collectedItem = collected.get(item.id);
-	if (collectedItem) collected.set(item.id, { ...collectedItem, subscribed: true });
-	const card = cardsById.get(item.id);
-	if (!card) return;
-	for (const icon of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR)) icon.style.display = 'block';
-	card.querySelector('.general_btn.subscribe')?.classList.add('toggled');
 }
 
 function showSubscribeNotice(text) {
@@ -3290,7 +3028,7 @@ function init() {
 	log('script initialized');
 }
 
-Object.assign(hooks, { applyFilter, updatePreview });
+Object.assign(hooks, { applyFilter, updatePreview, updateVersionSelects, setDetailsStatus });
 
 if (document.readyState === 'loading') {
 	document.addEventListener('DOMContentLoaded', init);

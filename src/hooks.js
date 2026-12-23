@@ -7,6 +7,8 @@ const nothing = () => {};
 export const hooks = {
 	applyFilter: nothing,
 	updatePreview: nothing,
+	updateVersionSelects: nothing,
+	setDetailsStatus: nothing,
 };
 
 let applyScheduled = false;
