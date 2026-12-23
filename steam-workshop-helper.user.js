@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.6.0
-// @description  Hides, dims or singles out Steam Workshop items you're subscribed to on browse pages, user workshop lists and collections; opens or copies all listed items, across pages too; shows a subscribe button on item pages
+// @version      2.7.0
+// @description  Hides, dims or singles out Steam Workshop items you're subscribed to on browse pages, user workshop lists and collections; opens or copies all listed items, across pages too; copies item details as CSV/JSON via the Steam Web API; shows a subscribe button on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
 // @homepageURL  https://github.com/Adda0/steam-workshop-helper
@@ -115,7 +115,81 @@
 					items.filter((item) => item.appid).map((item) => `workshop_download_item ${item.appid} ${item.id}`),
 				),
 		},
+		csv: {
+			label: 'CSV (details)',
+			noun: 'CSV Rows',
+			details: true,
+			text: (items) =>
+				lines([
+					DETAILS_COLUMNS.join(','),
+					...items.map((item) => {
+						const row = detailsRow(item);
+						return DETAILS_COLUMNS.map((column) => `"${String(row[column]).replaceAll('"', '""')}"`).join(
+							',',
+						);
+					}),
+				]),
+		},
+		json: {
+			label: 'JSON (details)',
+			noun: 'JSON Items',
+			details: true,
+			text: (items) => JSON.stringify(items.map(detailsRow), null, 2) + '\n',
+		},
 	};
+
+	// ISteamRemoteStorage/GetPublishedFileDetails needs no API key and allows
+	// CORS from steamcommunity.com. Unavailable items stay null (blank fields).
+	const DETAILS_API_URL = 'https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/';
+	const DETAILS_BATCH = 100;
+	const DETAILS_COLUMNS = [
+		'id',
+		'appid',
+		'title',
+		'updated',
+		'size_bytes',
+		'subscriptions',
+		'favorites',
+		'tags',
+		'url',
+	];
+	const itemDetails = new Map();
+
+	function detailsRow(item) {
+		const d = itemDetails.get(item.id);
+		return {
+			id: item.id,
+			appid: d ? d.consumer_app_id : (item.appid ?? ''),
+			title: d ? d.title : (item.title ?? ''),
+			updated: d ? new Date(d.time_updated * 1000).toISOString() : '',
+			size_bytes: d ? Number(d.file_size) : '',
+			subscriptions: d ? d.subscriptions : '',
+			favorites: d ? d.favorited : '',
+			tags: d ? d.tags.map((tag) => tag.tag).join(',') : '',
+			url: ITEM_URL_PREFIX + item.id,
+		};
+	}
+
+	async function fetchDetails(items) {
+		const missing = items.filter((item) => !itemDetails.has(item.id));
+		for (let start = 0; start < missing.length; start += DETAILS_BATCH) {
+			const batch = missing.slice(start, start + DETAILS_BATCH);
+			const body = new URLSearchParams({ itemcount: String(batch.length) });
+			batch.forEach((item, index) => body.set(`publishedfileids[${index}]`, item.id));
+			const response = await fetch(DETAILS_API_URL, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+				body,
+			});
+			if (!response.ok) throw new Error(`Steam Web API answered HTTP ${response.status}`);
+			const { response: data } = await response.json();
+			for (const item of batch) itemDetails.set(item.id, null);
+			for (const d of data.publishedfiledetails) {
+				if (d.result === 1) itemDetails.set(d.publishedfileid, d);
+			}
+			copyButton.textContent = `Fetching Details ${Math.min(start + batch.length, missing.length)}/${missing.length}`;
+		}
+	}
 
 	let filterEnabled = GM_getValue(STORAGE_KEY, false);
 	let filterMode = GM_getValue(FILTER_MODE_KEY, 'hide');
@@ -439,12 +513,19 @@
 		const skipped = format.skips ? listedItems.filter(format.skips).length : 0;
 		const count = listedItems.length - skipped;
 		try {
+			if (format.details) {
+				copyButton.disabled = true;
+				copyButton.textContent = 'Fetching Details…';
+				await fetchDetails(listedItems);
+			}
 			await navigator.clipboard.writeText(format.text(listedItems, copyTitles));
 			// Skipped: steamcmd lines for items whose app ID the page did not show.
 			copyButton.textContent = `Copied ${count} ${format.noun}` + (skipped ? `, ${skipped} Skipped` : '');
 		} catch (error) {
 			console.error('[HideSubscribed] copying to the clipboard failed:', error);
 			copyButton.textContent = 'Copy Failed';
+		} finally {
+			copyButton.disabled = false;
 		}
 		setTimeout(updateCopyButton, skipped ? 4000 : 1500);
 	}
