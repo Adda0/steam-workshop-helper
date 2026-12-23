@@ -10,10 +10,10 @@ The header offers three layouts, remembered across pages:
 - **Collapsed** leaves only the status line and layout controls.
 - **Icon side panel** is a tall, slim rail of one-click actions with explanatory mouse-over tooltips. The filter shows
   the subscribed/total count under its icon, and filter/copy settings sit in smaller buttons beside their actions.
-  Other actions span the full row. Filter mode, copy options, sorting/update age and page collection open in small
-  popovers beside the rail instead of taking space in it. Press **Escape** or click elsewhere to close a popover.
-  Unavailable actions stay in place but are disabled, and the rail scrolls when the viewport is too short for every
-  icon.
+  Other actions span the full row. Filter mode, copy options, sorting/filtering by details and page collection open in
+  small popovers beside the rail instead of taking space in it. Press **Escape** or click elsewhere to close a
+  popover. Unavailable actions stay in place but are disabled, and the rail scrolls when the viewport is too short for
+  every icon.
 
 ## List actions
 
@@ -47,6 +47,16 @@ A small panel in the bottom-left corner offers these actions:
   count or file size (either direction), or by title. The drop-down next to it shows only items updated within the
   last 30 days, 6 months or year. Both fetch the Steam Web API details on demand and are remembered across pages;
   items whose details are unavailable sort last and are hidden while an age filter is on.
+- **Any Game Version** drop-down looks for items tagged for one game version, such as `1.7` or `Build 42`. **Find
+  Versions…** loads the versions the listed items are tagged with. The chosen version is remembered per game. The
+  drop-down next to it picks what happens to the other items:
+  - **Hide Others** hides them.
+  - **Dim Others** keeps them in place but fades them out. Like hidden items, they are not opened, copied or
+    subscribed to.
+  - **Badge Others** only marks them with a **Not Tagged …** badge; they still count as listed.
+
+  Not every game tags versions, and a missing tag does not prove that an item is incompatible.
+
 - **Add Next N Pages** (browse pages and user workshop lists) loads the following `N` pages of the same list in the
   background, so the subscribed count, **Open Listed Items** and **Copy Listed …** cover them too; the filter applies
   to them the same way. Set `N` in the box next to it. Clicking again continues where the last run stopped, and

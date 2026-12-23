@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.11.1
+// @version      2.12.0
 // @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, copy or subscribe to listed items across pages; copy Web API details and sort/filter by them; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -212,6 +212,18 @@
 		months6: { label: 'Updated ≤6 Months', days: 183 },
 		year: { label: 'Updated ≤1 Year', days: 365 },
 	};
+	// Steam has no version field: games that care use tags such as "1.7" or
+	// "Build 42". A bare number needs a prefix, it could mean anything.
+	const VERSION_TAG_RE = /^(?:(?:build|version|v)\s*\d+(?:\.\d+)*|\d+(?:\.\d+)+)$/i;
+	// Chosen version by app ID.
+	const VERSIONS_KEY = 'gameVersions';
+	const VERSION_MODE_KEY = 'versionMode';
+	const VERSION_MODES = {
+		hide: { label: 'Hide Others' },
+		dim: { label: 'Dim Others' },
+		badge: { label: 'Badge Others' },
+	};
+	const FIND_VERSIONS = 'find';
 
 	let filterEnabled = GM_getValue(STORAGE_KEY, false);
 	let filterMode = GM_getValue(FILTER_MODE_KEY, 'hide');
@@ -256,6 +268,16 @@
 	if (!Object.hasOwn(SORTS, sortOrder)) sortOrder = 'page';
 	let ageFilter = GM_getValue(AGE_FILTER_KEY, 'any');
 	if (!Object.hasOwn(AGE_FILTERS, ageFilter)) ageFilter = 'any';
+	let versionMode = GM_getValue(VERSION_MODE_KEY, 'hide');
+	if (!Object.hasOwn(VERSION_MODES, versionMode)) versionMode = 'hide';
+	// The listing's app, its chosen version ('' for any) and the versions its
+	// items are tagged with, newest first.
+	let listingApp = null;
+	let version = '';
+	let knownVersions = [];
+	let versionSelect = null;
+	let versionModeSelect = null;
+	let railVersionSelect = null;
 	let sortSelect = null;
 	let ageSelect = null;
 	let detailsStatus = null;
@@ -389,7 +411,7 @@
 	}
 
 	function needsDetails() {
-		return AGE_FILTERS[ageFilter].days > 0 || Boolean(SORTS[sortOrder].key);
+		return AGE_FILTERS[ageFilter].days > 0 || Boolean(SORTS[sortOrder].key) || version !== '';
 	}
 
 	// Items whose update date is unknown are hidden while an age filter is on.
@@ -398,6 +420,75 @@
 		if (!days) return true;
 		const d = itemDetails.get(item.id);
 		return Boolean(d) && d.time_updated * 1000 >= Date.now() - days * 86400000;
+	}
+
+	function itemVersions(details) {
+		return (details.tags ?? [])
+			.map(({ tag }) => tag)
+			.filter((tag) => VERSION_TAG_RE.test(tag))
+			.sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+	}
+
+	function isOfListingApp(details) {
+		return String(details.consumer_app_id) === listingApp;
+	}
+
+	// Lists mixing apps: the version is the listing app's, others are exempt.
+	function matchesVersion(item) {
+		if (!version) return true;
+		const d = itemDetails.get(item.id);
+		return Boolean(d) && (!isOfListingApp(d) || itemVersions(d).includes(version));
+	}
+
+	// What the filters do with an item: 'show', 'dim' or 'hide'. Only shown items
+	// count as "listed" for open, copy and subscribe. The age filter always hides.
+	function itemView(item) {
+		if (!ageKeep(item)) return 'hide';
+		const views = [];
+		if (!keeps(item.subscribed)) views.push(filterMode === 'dim' ? 'dim' : 'hide');
+		if (versionMode !== 'badge' && !matchesVersion(item)) views.push(versionMode);
+		return views.includes('hide') ? 'hide' : (views[0] ?? 'show');
+	}
+
+	// The lines this script adds to a card.
+	function noteLines(item) {
+		const d = itemDetails.get(item.id);
+		const lines = [];
+		// undefined: details still loading, so nothing is known yet.
+		if (versionMode === 'badge' && d !== undefined && !matchesVersion(item)) {
+			const versions = d ? itemVersions(d) : [];
+			lines.push({
+				className: 'swh-note-badge',
+				text: d ? `Not Tagged ${version}` : 'Version Unknown',
+				title: versions.length > 0 ? `Tagged for ${versions.join(', ')}` : 'No game version tags',
+			});
+		}
+		return lines;
+	}
+
+	// Untouched while its text stays the same, so the mutation observer settles.
+	function updateNote(card, item) {
+		const lines = noteLines(item);
+		const key = lines.map(({ text }) => text).join('\n');
+		const old = card.querySelector('.swh-note');
+		if ((old?.dataset.key ?? '') === key) return;
+		old?.remove();
+		if (!key) return;
+		const note = document.createElement('div');
+		note.className = 'swh-note';
+		note.dataset.key = key;
+		for (const { className, text, title } of lines) {
+			const line = document.createElement('div');
+			line.className = className;
+			line.textContent = text;
+			line.title = title;
+			note.append(line);
+		}
+		// Collection rows are laid out sideways: use their text column, above the
+		// description that fills the rest of it.
+		const column = card.querySelector('.collectionItemDetails');
+		if (column) column.insertBefore(note, column.querySelector(':scope > .workshopItemShortDesc'));
+		else card.append(note);
 	}
 
 	function compareItems(a, b) {
@@ -432,6 +523,49 @@
 		applyFilter();
 	}
 
+	async function findVersions() {
+		if (detailsBusy) return;
+		detailsFailed = false;
+		await loadViewDetails();
+		if (detailsFailed) return;
+		setDetailsStatus(knownVersions.length > 0 ? `${knownVersions.length} Versions Found` : 'No Version Tags Found');
+	}
+
+	function changeVersion(value) {
+		if (value === FIND_VERSIONS) {
+			updateVersionSelects();
+			findVersions();
+			return;
+		}
+		version = value;
+		// Read again: another tab may have stored another game's version.
+		GM_setValue(VERSIONS_KEY, { ...GM_getValue(VERSIONS_KEY, {}), [listingApp]: version });
+		if (!detailsBusy) setDetailsStatus('');
+		viewDetailsChanged();
+	}
+
+	function changeVersionMode(value) {
+		versionMode = value;
+		GM_setValue(VERSION_MODE_KEY, versionMode);
+		viewDetailsChanged();
+	}
+
+	function updateVersionSelects() {
+		const entries = [['', 'Any Game Version'], ...knownVersions.map((v) => [v, `For ${v}`])];
+		if (version && !knownVersions.includes(version)) entries.push([version, `For ${version}`]);
+		if (knownItems.some((item) => !itemDetails.has(item.id))) entries.push([FIND_VERSIONS, 'Find Versions…']);
+		const key = JSON.stringify(entries);
+		for (const select of [versionSelect, railVersionSelect]) {
+			if (!select) continue;
+			// Replacing the options would close a drop-down the user has open.
+			if (select.dataset.key !== key) {
+				select.dataset.key = key;
+				select.replaceChildren(...entries.map(([value, label]) => new Option(label, value)));
+			}
+			select.value = version;
+		}
+	}
+
 	function cardItem(card, appid) {
 		const link = card.querySelector(ITEM_LINK_SELECTOR);
 		const id = link && itemId(link);
@@ -448,6 +582,10 @@
 		forgetOtherListing();
 		const cards = findCards();
 		const appid = pageAppId();
+		if (listingApp === null && appid !== null) {
+			listingApp = appid;
+			version = GM_getValue(VERSIONS_KEY, {})[listingApp] ?? '';
+		}
 		const known = new Map();
 		const cardById = new Map();
 
@@ -458,28 +596,29 @@
 				cardsById.set(item.id, card);
 			}
 
-			// Kept items are the ones the filter is after: all of them while it is
-			// off, otherwise the unsubscribed ones (hide, dim) or the subscribed
-			// ones (only). Only kept items count as "listed" for open and copy.
-			// The age filter narrows this further and hides outright, never dims.
-			const inAge = ageKeep(item);
-			const keep = keeps(item.subscribed) && inAge;
-			const display = keep || (filterMode === 'dim' && inAge) ? '' : 'none';
-			const opacity = keep || filterMode !== 'dim' ? '' : DIM_OPACITY;
+			const view = itemView(item);
+			const display = view === 'hide' ? 'none' : '';
+			const opacity = view === 'dim' ? DIM_OPACITY : '';
 			if (card.style.display !== display) card.style.display = display;
 			if (card.style.opacity !== opacity) card.style.opacity = opacity;
+			updateNote(card, item);
 		}
 		// The page's own state wins: it is live, collected pages are snapshots.
 		for (const [id, item] of collected) if (!known.has(id)) known.set(id, item);
 
 		const items = [...known.values()];
 		knownItems = items;
+		const ofListingApp = items.map((item) => itemDetails.get(item.id)).filter((d) => d && isOfListingApp(d));
+		knownVersions = itemVersions({ tags: ofListingApp.flatMap((d) => d.tags ?? []) }).filter(
+			(v, index, all) => v !== all[index - 1],
+		);
+		updateVersionSelects();
 		if (sortOrder !== 'page') {
 			items.sort(compareItems);
 			sortCards(items, cardById);
 		}
 		const subscribedCount = items.filter((item) => item.subscribed).length;
-		listedItems = items.filter((item) => keeps(item.subscribed) && ageKeep(item));
+		listedItems = items.filter((item) => itemView(item) === 'show');
 		updateOpenButton();
 		updateSubscribeAllButton();
 		updateCopyButton();
@@ -506,6 +645,10 @@
 		if (key === collectKey) return;
 		collectKey = key;
 		detailsFailed = false;
+		// Set by the next pass that knows the app, and kept: in a list mixing apps
+		// the page's first card, and so pageAppId(), changes with the sort order.
+		listingApp = null;
+		version = '';
 		collected.clear();
 		collectedPages = 0;
 		lastCollectedPage = 0;
@@ -831,6 +974,7 @@
 		configAnchor = null;
 		configKind = null;
 		railDetailsStatus = null;
+		railVersionSelect = null;
 		railCollectButton = null;
 		railCollectInput = null;
 		railForgetButton = null;
@@ -916,7 +1060,9 @@
 				configRow('Include titles', titles),
 			);
 		} else if (kind === 'view') {
-			title.textContent = 'Sort and update age';
+			title.textContent = 'Sort and filter by details';
+			railVersionSelect = configSelect({}, '', changeVersion);
+			updateVersionSelects();
 			railDetailsStatus = document.createElement('div');
 			railDetailsStatus.className = 'swh-config-status';
 			railDetailsStatus.textContent = detailsStatus.textContent;
@@ -937,6 +1083,8 @@
 						viewDetailsChanged();
 					}),
 				),
+				configRow('Game version', railVersionSelect),
+				configRow('Other versions', configSelect(VERSION_MODES, versionMode, changeVersionMode)),
 				railDetailsStatus,
 			);
 		} else if (kind === 'pages') {
@@ -1002,6 +1150,7 @@
 		if (!rail || !openButton || !copyButton) return;
 		sortSelect.value = sortOrder;
 		ageSelect.value = ageFilter;
+		versionModeSelect.value = versionMode;
 		rail.style.display =
 			panelMode === 'rail' && (hasList || itemSubscribeButton.style.display !== 'none') ? 'grid' : 'none';
 		for (const control of Object.values(railButtons)) control.style.display = hasList ? '' : 'none';
@@ -1018,10 +1167,10 @@
 			railButtons.copyConfig,
 			`Copy options: ${COPY_FORMATS[copyFormat].label}${copyTitles ? ', with titles' : ''}`,
 		);
-		setControlLabel(
-			railButtons.viewConfig,
-			`Sort and update age: ${SORTS[sortOrder].label}, ${AGE_FILTERS[ageFilter].label}`,
-		);
+		const viewLabels = [SORTS[sortOrder].label, AGE_FILTERS[ageFilter].label];
+		if (version) viewLabels.push(`For ${version} (${VERSION_MODES[versionMode].label})`);
+		if (detailsStatus.textContent) viewLabels.push(detailsStatus.textContent);
+		setControlLabel(railButtons.viewConfig, `Sort and filter by details: ${viewLabels.join(', ')}`);
 		railButtons.collectConfig.style.display = IS_PAGED_LIST && hasList ? '' : 'none';
 		setControlLabel(railButtons.collectConfig, `Page collection: ${collectButton.textContent}`);
 		if (railCollectButton) railCollectButton.textContent = collectButton.textContent;
@@ -1417,12 +1566,37 @@
 
 		detailsRow.append(sortSelect, ageSelect, detailsStatus);
 
+		const versionRow = document.createElement('div');
+		versionRow.style.cssText = `
+            display: flex;
+            align-items: center;
+            gap: 4px;
+        `;
+
+		versionSelect = document.createElement('select');
+		versionSelect.id = 'hide-subscribed-version';
+		versionSelect.title = 'Game version the items should be tagged for, remembered per game';
+		versionSelect.style.cssText = selectStyle;
+		versionSelect.addEventListener('change', () => changeVersion(versionSelect.value));
+		updateVersionSelects();
+
+		versionModeSelect = document.createElement('select');
+		versionModeSelect.id = 'hide-subscribed-version-mode';
+		versionModeSelect.title = 'What to do with items not tagged for the chosen game version';
+		versionModeSelect.style.cssText = selectStyle;
+		for (const [value, { label }] of Object.entries(VERSION_MODES)) {
+			versionModeSelect.add(new Option(label, value, false, value === versionMode));
+		}
+		versionModeSelect.addEventListener('change', () => changeVersionMode(versionModeSelect.value));
+
+		versionRow.append(versionSelect, versionModeSelect);
+
 		content = document.createElement('div');
 		content.style.cssText = `
             flex-direction: column;
             gap: 4px;
         `;
-		content.append(filterRow, openButton, subscribeAllButton, copyRow, detailsRow, collectRow);
+		content.append(filterRow, openButton, subscribeAllButton, copyRow, detailsRow, versionRow, collectRow);
 
 		// Outside the collapsible content: it is the point of the panel on a
 		// single item page, and stays visible while the panel is collapsed.
@@ -1582,6 +1756,23 @@
 			#hide-subscribed-config .swh-config-status {
 				color: #8f98a0;
 				font-size: 11px;
+			}
+			.swh-note {
+				padding: 4px 10px;
+				font-family: "Motiva Sans", Arial, sans-serif;
+				font-size: 11px;
+				line-height: 15px;
+			}
+			.collectionItemDetails > .swh-note {
+				padding: 2px 0;
+			}
+			.swh-note-badge {
+				width: fit-content;
+				padding: 0 6px;
+				color: #1b2838;
+				background: #e5b143;
+				border-radius: 2px;
+				font-weight: bold;
 			}
 		`;
 
