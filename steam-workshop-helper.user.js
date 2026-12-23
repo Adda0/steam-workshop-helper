@@ -1,9 +1,14 @@
 // ==UserScript==
-// @name         Steam Workshop - Hide Subscribed Items
-// @namespace    https://github.com/yourname
-// @version      2.2.0
+// @name         Steam Workshop Helper
+// @namespace    https://github.com/Adda0/steam-workshop-helper
+// @version      2.3.0
 // @description  Adds a toggle button to hide items you're already subscribed to on Steam Workshop browse pages, user workshop lists and collections
-// @author       you
+// @author       David Chocholatý
+// @license      GPL-3.0-or-later
+// @homepageURL  https://github.com/Adda0/steam-workshop-helper
+// @supportURL   https://github.com/Adda0/steam-workshop-helper/issues
+// @downloadURL  https://raw.githubusercontent.com/Adda0/steam-workshop-helper/HEAD/steam-workshop-helper.user.js
+// @updateURL    https://raw.githubusercontent.com/Adda0/steam-workshop-helper/HEAD/steam-workshop-helper.user.js
 // @match        https://steamcommunity.com/workshop/browse/*
 // @match        https://steamcommunity.com/app/*/workshop/*
 // @match        https://steamcommunity.com/id/*/myworkshopfiles*
@@ -14,6 +19,8 @@
 // @grant        GM_getValue
 // @run-at       document-idle
 // ==/UserScript==
+
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 (function () {
     'use strict';
