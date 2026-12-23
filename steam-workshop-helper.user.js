@@ -139,6 +139,319 @@
     return root;
   }
 
+  // src/hooks.js
+  var nothing = () => {
+  };
+  var hooks = {
+    applyFilter: nothing,
+    updatePreview: nothing,
+    updateReviewButtons: nothing,
+    updateSubscribeAllButton: nothing,
+    updateCollectButtons: nothing,
+    updateVersionSelects: nothing,
+    setDetailsStatus: nothing
+  };
+  var applyScheduled = false;
+  function scheduleApplyFilter() {
+    if (applyScheduled) return;
+    applyScheduled = true;
+    requestAnimationFrame(() => {
+      applyScheduled = false;
+      hooks.applyFilter();
+    });
+  }
+
+  // src/cards.js
+  var ITEM_LINK_SELECTOR = 'a[href*="/sharedfiles/filedetails/"]:not(.bb_link)';
+  var CHECK_ICON_SELECTOR = "svg.SVGIcon_Check";
+  var LEGACY_SUBSCRIBED_SELECTOR = ".user_action_history_icon.subscribed";
+  var COLLECTION_SUBSCRIBED_SELECTOR = ".general_btn.subscribe.toggled";
+  var ITEM_ID_RE = /\/sharedfiles\/filedetails\/\?id=(\d+)/;
+  var MULTI = /* @__PURE__ */ Symbol("multiple items");
+  function itemId(anchor) {
+    const match = ITEM_ID_RE.exec(anchor.getAttribute("href") || "");
+    return match ? match[1] : null;
+  }
+  function cardTitle(card) {
+    for (const link of card.querySelectorAll(ITEM_LINK_SELECTOR)) {
+      const text = link.textContent.trim() || link.querySelector("img[alt]")?.alt.trim();
+      if (text) return text.replace(/\s+/g, " ");
+    }
+    return "";
+  }
+  function findCards(doc = document) {
+    const anchors = [];
+    const coverage = /* @__PURE__ */ new Map();
+    for (const anchor of doc.querySelectorAll(ITEM_LINK_SELECTOR)) {
+      const id = itemId(anchor);
+      if (!id) continue;
+      anchors.push([anchor, id]);
+      for (let el = anchor.parentElement; el && el !== doc.body; el = el.parentElement) {
+        const seen = coverage.get(el);
+        if (seen === void 0) coverage.set(el, id);
+        else if (seen !== id) coverage.set(el, MULTI);
+      }
+    }
+    const groups = /* @__PURE__ */ new Map();
+    for (const [anchor] of anchors) {
+      let card = null;
+      for (let el = anchor.parentElement; el && el !== doc.body; el = el.parentElement) {
+        if (coverage.get(el) === MULTI) break;
+        card = el;
+      }
+      if (!card || !card.parentElement || coverage.get(card.parentElement) !== MULTI) continue;
+      let siblings = groups.get(card.parentElement);
+      if (!siblings) groups.set(card.parentElement, siblings = /* @__PURE__ */ new Set());
+      siblings.add(card);
+    }
+    const cards = [];
+    for (const siblings of groups.values()) {
+      if (siblings.size < 2) continue;
+      for (const card of siblings) cards.push(card);
+    }
+    return cards;
+  }
+  function isNeutralBadge(color) {
+    const match = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)\s*(?:[,/]\s*([\d.]+))?/.exec(color || "");
+    if (!match) return false;
+    const alpha = match[4] === void 0 ? 1 : parseFloat(match[4]);
+    if (!(alpha > 0.5)) return false;
+    const rgb = [+match[1], +match[2], +match[3]];
+    const max = Math.max(...rgb);
+    return max <= 110 && max - Math.min(...rgb) <= 24;
+  }
+  function isSubscribed(card) {
+    const view = card.ownerDocument.defaultView;
+    for (const icon2 of card.querySelectorAll(CHECK_ICON_SELECTOR)) {
+      const badge = icon2.parentElement;
+      if (badge && isNeutralBadge(view.getComputedStyle(badge).backgroundColor)) return true;
+    }
+    for (const icon2 of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR)) {
+      if (view.getComputedStyle(icon2).display !== "none") return true;
+    }
+    return card.querySelector(COLLECTION_SUBSCRIBED_SELECTOR) !== null;
+  }
+  function sortCards(items, cardById) {
+    const groups = /* @__PURE__ */ new Map();
+    for (const item of items) {
+      const card = cardById.get(item.id);
+      if (!card || !card.parentElement) continue;
+      let group = groups.get(card.parentElement);
+      if (!group) groups.set(card.parentElement, group = []);
+      group.push(card);
+    }
+    for (const [parent, group] of groups) {
+      const members = new Set(group);
+      const current = [...parent.children].filter((child) => members.has(child));
+      if (current.every((card, index) => card === group[index])) continue;
+      for (const card of group) parent.appendChild(card);
+    }
+  }
+
+  // src/listing.js
+  var collected = /* @__PURE__ */ new Map();
+  var listedItems = [];
+  var knownItems = [];
+  var subscribedItemIds = /* @__PURE__ */ new Set();
+  var cardsById = /* @__PURE__ */ new Map();
+  function setKnownItems(items, cards) {
+    knownItems = items;
+    cardsById = cards;
+  }
+  function setListedItems(items) {
+    listedItems = items;
+  }
+  function cardItem(card, appid) {
+    const link = card.querySelector(ITEM_LINK_SELECTOR);
+    const id = link && itemId(link);
+    return {
+      id,
+      // User workshop lists can mix apps; their cards carry their own.
+      appid: card.querySelector("[data-appid]")?.dataset.appid ?? appid,
+      title: cardTitle(card),
+      subscribed: isSubscribed(card) || subscribedItemIds.has(id)
+    };
+  }
+  function isKnownSubscribed(id) {
+    const card = cardsById.get(id);
+    return subscribedItemIds.has(id) || Boolean(collected.get(id)?.subscribed || card && isSubscribed(card));
+  }
+  function markItemSubscribed(item) {
+    subscribedItemIds.add(item.id);
+    const collectedItem = collected.get(item.id);
+    if (collectedItem) collected.set(item.id, { ...collectedItem, subscribed: true });
+    const card = cardsById.get(item.id);
+    if (!card) return;
+    for (const icon2 of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR)) icon2.style.display = "block";
+    card.querySelector(".general_btn.subscribe")?.classList.add("toggled");
+  }
+
+  // src/steam-requests.js
+  var COLLECTION_API_URL = "https://api.steampowered.com/ISteamRemoteStorage/GetCollectionDetails/v1/";
+  async function fetchCollectionIds(id, depth = 0) {
+    const body = new URLSearchParams({ collectioncount: "1", "publishedfileids[0]": id });
+    const response = await fetch(COLLECTION_API_URL, { method: "POST", body });
+    if (!response.ok) throw new Error(`GetCollectionDetails answered HTTP ${response.status}`);
+    const data = await response.json();
+    const children = data.response?.collectiondetails?.[0]?.children ?? [];
+    const ids = [];
+    for (const child of children) {
+      if (child.filetype === 2 && depth < 3)
+        ids.push(...await fetchCollectionIds(child.publishedfileid, depth + 1));
+      else ids.push(child.publishedfileid);
+    }
+    return [...new Set(ids)];
+  }
+  async function loadMySubscriptions(report) {
+    const items = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (let page = 1; page <= 100; page++) {
+      report(`Loading subscribed items, page ${page}…`);
+      const response = await fetch(
+        `https://steamcommunity.com/my/myworkshopfiles/?browsefilter=mysubscriptions&p=${page}`,
+        {
+          credentials: "same-origin"
+        }
+      );
+      if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
+      if (response.url && new URL(response.url).pathname.startsWith("/login"))
+        throw new Error("Log into Steam in this browser first.");
+      const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+      const cards = doc.querySelectorAll(".workshopItem, .workshopItemSubscription");
+      let added = 0;
+      for (const card of cards) {
+        const link = card.querySelector("a.ugc[data-publishedfileid]");
+        const id = link?.dataset.publishedfileid;
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        items.push({
+          id,
+          title: card.querySelector(".workshopItemTitle")?.textContent.trim() || id,
+          appid: link.dataset.appid || ""
+        });
+        added++;
+      }
+      if (added === 0) break;
+    }
+    return items;
+  }
+  async function fetchChangelog(id) {
+    const response = await fetch(`https://steamcommunity.com/sharedfiles/filedetails/changelog/${id}`);
+    if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
+    const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+    return [...doc.querySelectorAll(".changeLogCtn")].slice(0, 3).map((entry) => {
+      const date = entry.querySelector(".headline")?.textContent.trim() || "";
+      const text = entry.querySelector("p")?.textContent.trim() || entry.textContent.trim();
+      return `${date}
+${text}`;
+    });
+  }
+  function steamSessionId() {
+    for (const script of document.scripts) {
+      const match = /\bg_sessionID\s*=\s*"([0-9a-f]+)"/.exec(script.textContent);
+      if (match) return match[1];
+    }
+    return null;
+  }
+  async function requestSubscribe(item, sessionid, includeDependencies = false) {
+    if (!item.appid) throw new Error("item has no app ID");
+    if (!sessionid) throw new Error("Steam session not found");
+    const response = await fetch("https://steamcommunity.com/sharedfiles/subscribe", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        id: item.id,
+        appid: item.appid,
+        include_dependencies: String(includeDependencies),
+        sessionid
+      })
+    });
+    if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
+    const data = await response.json();
+    if (Number(data.success) !== 1) throw new Error(`Steam answered success ${data.success}`);
+  }
+  async function requestUnsubscribe(item, sessionid) {
+    if (!item.appid) throw new Error("item has no app ID");
+    if (!sessionid) throw new Error("Steam session not found");
+    const response = await fetch("https://steamcommunity.com/sharedfiles/unsubscribe", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ id: item.id, appid: item.appid, sessionid })
+    });
+    if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
+    const data = await response.json();
+    if (Number(data.success) !== 1) throw new Error(`Steam answered success ${data.success}`);
+  }
+
+  // src/bulk-subscribe.js
+  var BULK_UNDO_KEY = "lastBulkSubscribe";
+  var lastBulk = GM_getValue(BULK_UNDO_KEY, null);
+  var subscribing = false;
+  var subscribeProgress = "";
+  var subscribeNotice = "";
+  var subscribeRun = 0;
+  function saveLastBulk(value) {
+    lastBulk = value;
+    GM_setValue(BULK_UNDO_KEY, lastBulk);
+  }
+  function abandonBulkSubscribe() {
+    subscribeRun++;
+    subscribing = false;
+    subscribeNotice = "";
+  }
+  function showSubscribeNotice(text) {
+    subscribeNotice = text;
+    hooks.updateSubscribeAllButton();
+    const run = subscribeRun;
+    setTimeout(() => {
+      if (run !== subscribeRun) return;
+      subscribeNotice = "";
+      hooks.updateSubscribeAllButton();
+    }, 4e3);
+  }
+  async function subscribeToListedItems() {
+    if (subscribing) return;
+    const items = listedItems.filter((item) => !item.subscribed);
+    if (items.length === 0) return;
+    const sessionid = steamSessionId();
+    if (!sessionid) {
+      showSubscribeNotice("Steam Session Not Found; Reload the Page");
+      return;
+    }
+    subscribing = true;
+    subscribeNotice = "";
+    const run = ++subscribeRun;
+    let subscribed = 0;
+    let failed = 0;
+    const doneItems = [];
+    for (let index = 0; index < items.length; index++) {
+      const item = items[index];
+      subscribeProgress = `Subscribing ${index + 1}/${items.length}`;
+      hooks.updateSubscribeAllButton();
+      try {
+        await requestSubscribe(item, sessionid);
+        if (run !== subscribeRun) return;
+        markItemSubscribed(item);
+        doneItems.push(item);
+        subscribed++;
+      } catch (error) {
+        if (run !== subscribeRun) return;
+        failed++;
+        console.error(`[HideSubscribed] subscribing to ${item.id} failed:`, error);
+      }
+      hooks.applyFilter();
+    }
+    if (run !== subscribeRun) return;
+    subscribing = false;
+    if (doneItems.length > 0) {
+      saveLastBulk({ at: Date.now(), items: doneItems.map(({ id, title, appid }) => ({ id, title, appid })) });
+    }
+    hooks.applyFilter();
+    showSubscribeNotice(`Subscribed ${subscribed}` + (failed ? `, ${failed} Failed` : ""));
+  }
+
   // src/steam.js
   var ITEM_URL_PREFIX = "https://steamcommunity.com/sharedfiles/filedetails/?id=";
 
@@ -292,25 +605,6 @@
   }
   function setTitle(element, title) {
     if (element.title !== title) element.title = title;
-  }
-
-  // src/hooks.js
-  var nothing = () => {
-  };
-  var hooks = {
-    applyFilter: nothing,
-    updatePreview: nothing,
-    updateVersionSelects: nothing,
-    setDetailsStatus: nothing
-  };
-  var applyScheduled = false;
-  function scheduleApplyFilter() {
-    if (applyScheduled) return;
-    applyScheduled = true;
-    requestAnimationFrame(() => {
-      applyScheduled = false;
-      hooks.applyFilter();
-    });
   }
 
   // src/item-notes.js
@@ -722,91 +1016,273 @@
     else card.append(note);
   }
 
-  // src/cards.js
-  var ITEM_LINK_SELECTOR = 'a[href*="/sharedfiles/filedetails/"]:not(.bb_link)';
-  var CHECK_ICON_SELECTOR = "svg.SVGIcon_Check";
-  var LEGACY_SUBSCRIBED_SELECTOR = ".user_action_history_icon.subscribed";
-  var COLLECTION_SUBSCRIBED_SELECTOR = ".general_btn.subscribe.toggled";
-  var ITEM_ID_RE = /\/sharedfiles\/filedetails\/\?id=(\d+)/;
-  var MULTI = /* @__PURE__ */ Symbol("multiple items");
-  function itemId(anchor) {
-    const match = ITEM_ID_RE.exec(anchor.getAttribute("href") || "");
-    return match ? match[1] : null;
+  // src/page.js
+  function pageAppId() {
+    const fromQuery = new URLSearchParams(location.search).get("appid");
+    if (fromQuery && fromQuery !== "0") return fromQuery;
+    const fromPath = /^\/app\/(\d+)\//.exec(location.pathname);
+    if (fromPath) return fromPath[1];
+    return document.querySelector("[data-appid]")?.dataset.appid ?? null;
   }
-  function cardTitle(card) {
-    for (const link of card.querySelectorAll(ITEM_LINK_SELECTOR)) {
-      const text = link.textContent.trim() || link.querySelector("img[alt]")?.alt.trim();
-      if (text) return text.replace(/\s+/g, " ");
+  function listingKey() {
+    const url = new URL(location.href);
+    url.searchParams.delete("p");
+    url.hash = "";
+    return url.href;
+  }
+  var IS_PAGED_LIST = /^\/workshop\/browse\/|\/myworkshopfiles/.test(location.pathname);
+  var IS_DETAILS_PAGE = /\/filedetails\/?$/.test(location.pathname);
+  var ITEM_SUBSCRIBE_SELECTOR = "#SubscribeItemBtn";
+
+  // src/collect.js
+  var EMPTY_PAGE_GRACE_MS = 4e3;
+  var PAGE_LOAD_TIMEOUT_MS = 3e4;
+  var collectedPages = 0;
+  var lastCollectedPage = 0;
+  var collecting = false;
+  var collectRun = 0;
+  var collectNotice = "";
+  var collectProgress = "";
+  function stopCollecting() {
+    collecting = false;
+    collectRun++;
+  }
+  function loadPageItems(page, appid) {
+    const url = new URL(location.href);
+    url.searchParams.set("p", page);
+    url.hash = "";
+    return new Promise((resolve) => {
+      const frame = document.createElement("iframe");
+      frame.setAttribute("aria-hidden", "true");
+      frame.tabIndex = -1;
+      frame.style.cssText = `
+                position: fixed;
+                left: -10000px;
+                top: 0;
+                width: 1280px;
+                height: 900px;
+                pointer-events: none;
+            `;
+      const timeout = setTimeout(() => finish(null), PAGE_LOAD_TIMEOUT_MS);
+      function finish(items) {
+        clearTimeout(timeout);
+        frame.remove();
+        resolve(items);
+      }
+      frame.addEventListener("load", () => {
+        const start = Date.now();
+        let lastCount = -1;
+        const poll = () => {
+          const doc = frame.contentDocument;
+          if (!doc) return finish(null);
+          const cards = findCards(doc);
+          if (cards.length > 0 && cards.length === lastCount) {
+            return finish(cards.map((card) => cardItem(card, appid)).filter((item) => item.id));
+          }
+          if (cards.length === 0 && Date.now() - start > EMPTY_PAGE_GRACE_MS) return finish([]);
+          lastCount = cards.length;
+          setTimeout(poll, 300);
+        };
+        poll();
+      });
+      frame.src = url.href;
+      document.body.appendChild(frame);
+    });
+  }
+  function lastLoadedPage() {
+    return Math.max(Number(new URLSearchParams(location.search).get("p")) || 1, lastCollectedPage);
+  }
+  function markPageLoaded(page) {
+    lastCollectedPage = page;
+  }
+  async function collectPages() {
+    if (collecting) {
+      stopCollecting();
+      hooks.applyFilter();
+      return;
     }
-    return "";
+    collecting = true;
+    const run = ++collectRun;
+    const appid = pageAppId();
+    let page = lastLoadedPage();
+    let outcome = "";
+    for (let done = 0; done < settings.collectCount; done++) {
+      page++;
+      collectProgress = `Stop (${done + 1}/${settings.collectCount})`;
+      hooks.updateCollectButtons();
+      const items = await loadPageItems(page, appid);
+      if (run !== collectRun) return;
+      if (items === null) {
+        outcome = `Page ${page} Failed to Load`;
+        break;
+      }
+      let added = 0;
+      for (const item of items) {
+        if (collected.has(item.id)) continue;
+        collected.set(item.id, item);
+        added++;
+      }
+      if (added === 0) {
+        outcome = "No More Pages";
+        break;
+      }
+      collectedPages++;
+      lastCollectedPage = page;
+      hooks.applyFilter();
+    }
+    collecting = false;
+    hooks.applyFilter();
+    if (outcome) {
+      collectNotice = outcome;
+      hooks.updateCollectButtons();
+      setTimeout(() => {
+        collectNotice = "";
+        hooks.updateCollectButtons();
+      }, 2500);
+    }
   }
-  function findCards(doc = document) {
-    const anchors = [];
-    const coverage = /* @__PURE__ */ new Map();
-    for (const anchor of doc.querySelectorAll(ITEM_LINK_SELECTOR)) {
-      const id = itemId(anchor);
-      if (!id) continue;
-      anchors.push([anchor, id]);
-      for (let el = anchor.parentElement; el && el !== doc.body; el = el.parentElement) {
-        const seen = coverage.get(el);
-        if (seen === void 0) coverage.set(el, id);
-        else if (seen !== id) coverage.set(el, MULTI);
+  function resetCollected() {
+    collected.clear();
+    collectedPages = 0;
+    lastCollectedPage = 0;
+    stopCollecting();
+  }
+  function forgetCollected() {
+    resetCollected();
+    hooks.applyFilter();
+  }
+
+  // src/collection-tools.js
+  var collectionDialog = null;
+  var collectionBody = null;
+  function openCollection() {
+    collectionBody.replaceChildren();
+    const items = knownItems;
+    const missing = items.filter((item) => !item.subscribed);
+    const summary = document.createElement("div");
+    summary.textContent = `You have ${items.length - missing.length} of ${items.length} items in this collection.`;
+    const sizeText = document.createElement("div");
+    const sizeButton = makeDialogButton("collection-size", "Compute Missing Size", async () => {
+      sizeButton.disabled = true;
+      try {
+        await fetchDetails(knownItems, (text) => setText(sizeText, text));
+        const bytes = missing.reduce((sum, item) => sum + Number(itemDetails.get(item.id)?.file_size || 0), 0);
+        const unknown = missing.filter((item) => !itemDetails.get(item.id)).length;
+        setText(
+          sizeText,
+          `The ${missing.length} items you do not have take about ${(bytes / 1e9).toFixed(2)} GB, an estimate; downloads may be compressed.` + (unknown > 0 ? ` ${unknown} of them are unavailable, so their size is unknown.` : "")
+        );
+      } catch (error) {
+        console.error("[HideSubscribed] fetching collection details failed:", error);
+        setText(sizeText, "Fetching the details failed; try again.");
+      } finally {
+        sizeButton.disabled = false;
+      }
+    });
+    const healthText = document.createElement("div");
+    const healthButton = makeDialogButton("collection-health", "Check Health", async () => {
+      healthButton.disabled = true;
+      try {
+        await fetchDetails(knownItems, (text) => setText(healthText, text));
+        const gone = [];
+        const banned = [];
+        const stale = [];
+        const cutoff = Date.now() / 1e3 - 365 * 86400;
+        for (const item of knownItems) {
+          const d = itemDetails.get(item.id);
+          if (!d) gone.push([item.id, item.title, ""]);
+          else if (d.banned === 1) banned.push([item.id, d.title, d.ban_reason || "banned"]);
+          else if (d.time_updated < cutoff)
+            stale.push([
+              item.id,
+              d.title,
+              `last updated ${new Date(d.time_updated * 1e3).toLocaleDateString()}`
+            ]);
+        }
+        healthText.replaceChildren();
+        if (gone.length + banned.length + stale.length === 0) {
+          setText(healthText, "Nothing removed, banned or untouched for over a year.");
+          return;
+        }
+        for (const [label, entries] of [
+          ["Removed from the Workshop", gone],
+          ["Banned", banned],
+          ["Not updated for over a year", stale]
+        ]) {
+          if (entries.length === 0) continue;
+          const heading = document.createElement("strong");
+          heading.textContent = `${label} (${entries.length})`;
+          const section = document.createElement("div");
+          section.append(heading);
+          for (const [id, title, extra] of entries) {
+            const link = document.createElement("a");
+            link.href = `https://steamcommunity.com/sharedfiles/filedetails/?id=${id}`;
+            link.target = "_blank";
+            link.textContent = `${title || id}${extra ? ` — ${extra}` : ""}`;
+            section.append(document.createElement("br"), link);
+          }
+          healthText.append(section);
+        }
+      } catch (error) {
+        console.error("[HideSubscribed] collection health check failed:", error);
+        setText(healthText, "Fetching the details failed; try again.");
+      } finally {
+        healthButton.disabled = false;
+      }
+    });
+    collectionBody.append(summary, sizeButton, sizeText, healthButton, healthText);
+    const collectionId = new URLSearchParams(location.search).get("id");
+    const trackedList = document.createElement("div");
+    function renderTracked() {
+      trackedList.replaceChildren();
+      for (const [id, collection] of Object.entries(trackedCollections)) {
+        const row = document.createElement("div");
+        const label = document.createElement("span");
+        label.textContent = `${collection.title} (${collection.ids.length} items, saved ${new Date(collection.savedAt).toLocaleDateString()}) `;
+        const refresh = makeDialogButton(null, "Refresh", async () => {
+          refresh.disabled = true;
+          try {
+            collection.ids = await fetchCollectionIds(id);
+            collection.savedAt = Date.now();
+            saveTrackedCollections();
+            hooks.applyFilter();
+          } catch (error) {
+            console.error("[HideSubscribed] refreshing a tracked collection failed:", error);
+            label.textContent = `${collection.title}: refresh failed, kept the old list. `;
+          } finally {
+            renderTracked();
+          }
+        });
+        const remove = makeDialogButton(null, "Remove", () => {
+          delete trackedCollections[id];
+          saveTrackedCollections();
+          hooks.applyFilter();
+          renderTracked();
+        });
+        row.append(label, refresh, remove);
+        trackedList.append(row);
       }
     }
-    const groups = /* @__PURE__ */ new Map();
-    for (const [anchor] of anchors) {
-      let card = null;
-      for (let el = anchor.parentElement; el && el !== doc.body; el = el.parentElement) {
-        if (coverage.get(el) === MULTI) break;
-        card = el;
-      }
-      if (!card || !card.parentElement || coverage.get(card.parentElement) !== MULTI) continue;
-      let siblings = groups.get(card.parentElement);
-      if (!siblings) groups.set(card.parentElement, siblings = /* @__PURE__ */ new Set());
-      siblings.add(card);
-    }
-    const cards = [];
-    for (const siblings of groups.values()) {
-      if (siblings.size < 2) continue;
-      for (const card of siblings) cards.push(card);
-    }
-    return cards;
+    const trackButton = makeDialogButton("collection-track", "Track This Collection", () => {
+      trackedCollections[collectionId] = {
+        title: document.querySelector(".workshopItemTitle")?.textContent.trim() || document.title.split("::")[0].trim() || `Collection ${collectionId}`,
+        ids: knownItems.map((item) => item.id),
+        savedAt: Date.now()
+      };
+      saveTrackedCollections();
+      hooks.applyFilter();
+      renderTracked();
+    });
+    renderTracked();
+    collectionBody.append(trackButton, trackedList);
+    collectionDialog.showModal();
   }
-  function isNeutralBadge(color) {
-    const match = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)\s*(?:[,/]\s*([\d.]+))?/.exec(color || "");
-    if (!match) return false;
-    const alpha = match[4] === void 0 ? 1 : parseFloat(match[4]);
-    if (!(alpha > 0.5)) return false;
-    const rgb = [+match[1], +match[2], +match[3]];
-    const max = Math.max(...rgb);
-    return max <= 110 && max - Math.min(...rgb) <= 24;
-  }
-  function isSubscribed(card) {
-    const view = card.ownerDocument.defaultView;
-    for (const icon2 of card.querySelectorAll(CHECK_ICON_SELECTOR)) {
-      const badge = icon2.parentElement;
-      if (badge && isNeutralBadge(view.getComputedStyle(badge).backgroundColor)) return true;
-    }
-    for (const icon2 of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR)) {
-      if (view.getComputedStyle(icon2).display !== "none") return true;
-    }
-    return card.querySelector(COLLECTION_SUBSCRIBED_SELECTOR) !== null;
-  }
-  function sortCards(items, cardById) {
-    const groups = /* @__PURE__ */ new Map();
-    for (const item of items) {
-      const card = cardById.get(item.id);
-      if (!card || !card.parentElement) continue;
-      let group = groups.get(card.parentElement);
-      if (!group) groups.set(card.parentElement, group = []);
-      group.push(card);
-    }
-    for (const [parent, group] of groups) {
-      const members = new Set(group);
-      const current = [...parent.children].filter((child) => members.has(child));
-      if (current.every((card, index) => card === group[index])) continue;
-      for (const card of group) parent.appendChild(card);
-    }
+  function createCollectionDialog() {
+    collectionDialog = makeDialog("collection-tools", "Collection Tools", "Close the collection tools").dialog;
+    collectionBody = document.createElement("div");
+    collectionBody.className = "swh-dialog-body";
+    collectionDialog.append(collectionBody);
+    return collectionDialog;
   }
 
   // src/compare.js
@@ -1092,165 +1568,334 @@
     return views.includes("hide") ? "hide" : views[0] ?? "show";
   }
 
-  // src/listing.js
-  var collected = /* @__PURE__ */ new Map();
-  var listedItems = [];
-  var knownItems = [];
-  var subscribedItemIds = /* @__PURE__ */ new Set();
-  var cardsById = /* @__PURE__ */ new Map();
-  function setKnownItems(items, cards) {
-    knownItems = items;
-    cardsById = cards;
-  }
-  function setListedItems(items) {
-    listedItems = items;
-  }
-  function cardItem(card, appid) {
-    const link = card.querySelector(ITEM_LINK_SELECTOR);
-    const id = link && itemId(link);
-    return {
-      id,
-      // User workshop lists can mix apps; their cards carry their own.
-      appid: card.querySelector("[data-appid]")?.dataset.appid ?? appid,
-      title: cardTitle(card),
-      subscribed: isSubscribed(card) || subscribedItemIds.has(id)
-    };
-  }
-  function isKnownSubscribed(id) {
-    const card = cardsById.get(id);
-    return subscribedItemIds.has(id) || Boolean(collected.get(id)?.subscribed || card && isSubscribed(card));
-  }
-  function markItemSubscribed(item) {
-    subscribedItemIds.add(item.id);
-    const collectedItem = collected.get(item.id);
-    if (collectedItem) collected.set(item.id, { ...collectedItem, subscribed: true });
-    const card = cardsById.get(item.id);
-    if (!card) return;
-    for (const icon2 of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR)) icon2.style.display = "block";
-    card.querySelector(".general_btn.subscribe")?.classList.add("toggled");
-  }
-
   // src/log.js
   var debugMode = false;
   function log(...args) {
     if (debugMode) console.log("[HideSubscribed]", ...args);
   }
 
-  // src/page.js
-  function pageAppId() {
-    const fromQuery = new URLSearchParams(location.search).get("appid");
-    if (fromQuery && fromQuery !== "0") return fromQuery;
-    const fromPath = /^\/app\/(\d+)\//.exec(location.pathname);
-    if (fromPath) return fromPath[1];
-    return document.querySelector("[data-appid]")?.dataset.appid ?? null;
+  // src/subscriptions.js
+  var subsDialog = null;
+  var subsBody = null;
+  var SUBS_KEY = "mySubscriptions";
+  var mySubs = GM_getValue(SUBS_KEY, null);
+  var UPDATES_KEY = "subscriptionUpdateTimes";
+  var updateTimes = GM_getValue(UPDATES_KEY, {});
+  var SNAPSHOTS_KEY = "subscriptionSnapshots";
+  var snapshots = GM_getValue(SNAPSHOTS_KEY, {});
+  function saveMySubscriptions(items) {
+    mySubs = { fetchedAt: Date.now(), items };
+    GM_setValue(SUBS_KEY, mySubs);
+    hooks.updateReviewButtons();
   }
-  function listingKey() {
-    const url = new URL(location.href);
-    url.searchParams.delete("p");
-    url.hash = "";
-    return url.href;
-  }
-  var IS_PAGED_LIST = /^\/workshop\/browse\/|\/myworkshopfiles/.test(location.pathname);
-  var IS_DETAILS_PAGE = /\/filedetails\/?$/.test(location.pathname);
-  var ITEM_SUBSCRIBE_SELECTOR = "#SubscribeItemBtn";
-
-  // src/steam-requests.js
-  var COLLECTION_API_URL = "https://api.steampowered.com/ISteamRemoteStorage/GetCollectionDetails/v1/";
-  async function fetchCollectionIds(id, depth = 0) {
-    const body = new URLSearchParams({ collectioncount: "1", "publishedfileids[0]": id });
-    const response = await fetch(COLLECTION_API_URL, { method: "POST", body });
-    if (!response.ok) throw new Error(`GetCollectionDetails answered HTTP ${response.status}`);
-    const data = await response.json();
-    const children = data.response?.collectiondetails?.[0]?.children ?? [];
-    const ids = [];
-    for (const child of children) {
-      if (child.filetype === 2 && depth < 3)
-        ids.push(...await fetchCollectionIds(child.publishedfileid, depth + 1));
-      else ids.push(child.publishedfileid);
-    }
-    return [...new Set(ids)];
-  }
-  async function loadMySubscriptions(report) {
-    const items = [];
-    const seen = /* @__PURE__ */ new Set();
-    for (let page = 1; page <= 100; page++) {
-      report(`Loading subscribed items, page ${page}…`);
-      const response = await fetch(
-        `https://steamcommunity.com/my/myworkshopfiles/?browsefilter=mysubscriptions&p=${page}`,
-        {
-          credentials: "same-origin"
-        }
-      );
-      if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
-      if (response.url && new URL(response.url).pathname.startsWith("/login"))
-        throw new Error("Log into Steam in this browser first.");
-      const doc = new DOMParser().parseFromString(await response.text(), "text/html");
-      const cards = doc.querySelectorAll(".workshopItem, .workshopItemSubscription");
-      let added = 0;
-      for (const card of cards) {
-        const link = card.querySelector("a.ugc[data-publishedfileid]");
-        const id = link?.dataset.publishedfileid;
-        if (!id || seen.has(id)) continue;
-        seen.add(id);
-        items.push({
-          id,
-          title: card.querySelector(".workshopItemTitle")?.textContent.trim() || id,
-          appid: link.dataset.appid || ""
-        });
-        added++;
+  function renderSubscriptions(status2 = "") {
+    subsBody.replaceChildren();
+    const summary = document.createElement("div");
+    summary.textContent = mySubs ? `${mySubs.items.length} subscribed items, loaded ${new Date(mySubs.fetchedAt).toLocaleString()}.` : "Your subscribed items have not been loaded yet.";
+    const refresh = makeDialogButton("subs-refresh", mySubs ? "Reload From Steam" : "Load From Steam", async () => {
+      refresh.disabled = true;
+      try {
+        const items = await loadMySubscriptions((text) => setText(statusText, text));
+        saveMySubscriptions(items);
+        renderSubscriptions();
+      } catch (error) {
+        console.error("[HideSubscribed] loading subscriptions failed:", error);
+        setText(
+          statusText,
+          error.message.includes("Log into") ? error.message : `Loading failed: ${error.message}`
+        );
+        refresh.disabled = false;
       }
-      if (added === 0) break;
+    });
+    const statusText = document.createElement("div");
+    setText(statusText, status2);
+    subsBody.append(summary, refresh, statusText);
+    if (lastBulk?.items.length > 0) {
+      const undoRow = document.createElement("div");
+      const undoLabel = document.createElement("span");
+      undoLabel.textContent = `Last bulk subscribe: ${lastBulk.items.length} items at ${new Date(lastBulk.at).toLocaleString()}. `;
+      const undoButton = makeDialogButton("subs-undo-bulk", "Undo Bulk Subscribe", async () => {
+        undoButton.disabled = true;
+        const sessionid = steamSessionId();
+        if (!sessionid) {
+          setText(statusText, "Steam session not found; reload the page.");
+          undoButton.disabled = false;
+          return;
+        }
+        const remaining = [];
+        let undone = 0;
+        for (let index = 0; index < lastBulk.items.length; index++) {
+          const item = lastBulk.items[index];
+          setText(statusText, `Unsubscribing ${index + 1}/${lastBulk.items.length}…`);
+          try {
+            await requestUnsubscribe(item, sessionid);
+            undone++;
+            if (mySubs) {
+              mySubs = { ...mySubs, items: mySubs.items.filter((other) => other.id !== item.id) };
+              GM_setValue(SUBS_KEY, mySubs);
+            }
+          } catch (error) {
+            console.error(`[HideSubscribed] undoing the subscription to ${item.id} failed:`, error);
+            remaining.push(item);
+          }
+        }
+        saveLastBulk(remaining.length > 0 ? { ...lastBulk, items: remaining } : null);
+        hooks.updateReviewButtons();
+        renderSubscriptions(
+          `Undone ${undone}` + (remaining.length > 0 ? `, ${remaining.length} failed; undo again to retry.` : ".")
+        );
+      });
+      undoRow.append(undoLabel, undoButton);
+      subsBody.append(undoRow);
     }
-    return items;
-  }
-  async function fetchChangelog(id) {
-    const response = await fetch(`https://steamcommunity.com/sharedfiles/filedetails/changelog/${id}`);
-    if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
-    const doc = new DOMParser().parseFromString(await response.text(), "text/html");
-    return [...doc.querySelectorAll(".changeLogCtn")].slice(0, 3).map((entry) => {
-      const date = entry.querySelector(".headline")?.textContent.trim() || "";
-      const text = entry.querySelector("p")?.textContent.trim() || entry.textContent.trim();
-      return `${date}
-${text}`;
+    const updatesBox = document.createElement("div");
+    const checkUpdates = makeDialogButton("subs-check-updates", "What Changed?", async () => {
+      if (!mySubs) {
+        setText(statusText, "Load your subscriptions from Steam first.");
+        return;
+      }
+      checkUpdates.disabled = true;
+      updatesBox.replaceChildren();
+      try {
+        await fetchDetails(mySubs.items, (text) => setText(statusText, text));
+        const known = mySubs.items.filter((item) => itemDetails.get(item.id));
+        const hasBaseline = known.some((item) => updateTimes[item.id] !== void 0);
+        if (!hasBaseline) {
+          for (const item of known) updateTimes[item.id] = itemDetails.get(item.id).time_updated;
+          GM_setValue(UPDATES_KEY, updateTimes);
+          setText(statusText, `Baseline saved for ${known.length} items; check again after mods update.`);
+          return;
+        }
+        const changed = known.filter((item) => {
+          const seen = updateTimes[item.id];
+          return seen !== void 0 && itemDetails.get(item.id).time_updated > seen;
+        });
+        if (changed.length === 0) {
+          setText(statusText, "No updates since the last check.");
+          return;
+        }
+        setText(statusText, `${changed.length} items updated since the last check.`);
+        for (const item of changed) {
+          const details = itemDetails.get(item.id);
+          const row = document.createElement("div");
+          row.className = "swh-list-row";
+          const link = document.createElement("a");
+          link.href = ITEM_URL_PREFIX + item.id;
+          link.target = "_blank";
+          link.textContent = `${details.title || item.title} — updated ${new Date(details.time_updated * 1e3).toLocaleDateString()}`;
+          const logBox = document.createElement("div");
+          const logButton = makeDialogButton(null, "Changelog", async () => {
+            logButton.disabled = true;
+            try {
+              const entries = await fetchChangelog(item.id);
+              logBox.textContent = entries.length > 0 ? entries.join("\n\n") : "No changelog entries.";
+            } catch (error) {
+              console.error(`[HideSubscribed] loading the changelog of ${item.id} failed:`, error);
+              logBox.textContent = "Changelog failed to load.";
+            }
+          });
+          row.append(link, logButton, logBox);
+          updatesBox.append(row);
+        }
+        const markSeen2 = makeDialogButton("subs-mark-seen", "Mark All Seen", () => {
+          for (const item of known) updateTimes[item.id] = itemDetails.get(item.id).time_updated;
+          GM_setValue(UPDATES_KEY, updateTimes);
+          updatesBox.replaceChildren();
+          setText(statusText, "All current versions marked as seen.");
+        });
+        updatesBox.append(markSeen2);
+      } catch (error) {
+        console.error("[HideSubscribed] checking for updates failed:", error);
+        setText(statusText, "Checking for updates failed; try again.");
+      } finally {
+        checkUpdates.disabled = false;
+      }
     });
-  }
-  function steamSessionId() {
-    for (const script of document.scripts) {
-      const match = /\bg_sessionID\s*=\s*"([0-9a-f]+)"/.exec(script.textContent);
-      if (match) return match[1];
+    subsBody.append(checkUpdates, updatesBox);
+    const vanishedBox = document.createElement("div");
+    const findVanished = makeDialogButton("subs-find-vanished", "Find Vanished Mods", async () => {
+      if (!mySubs) {
+        setText(statusText, "Load your subscriptions from Steam first.");
+        return;
+      }
+      findVanished.disabled = true;
+      vanishedBox.replaceChildren();
+      try {
+        await fetchDetails(mySubs.items, (text) => setText(statusText, text));
+        const vanished = mySubs.items.filter((item) => !itemDetails.get(item.id));
+        if (vanished.length === 0) {
+          setText(statusText, "Every subscribed item is still on the Workshop.");
+          return;
+        }
+        setText(statusText, `${vanished.length} subscribed items are gone from the Workshop.`);
+        for (const item of vanished) {
+          const row = document.createElement("div");
+          row.className = "swh-list-row";
+          const label = document.createElement("span");
+          label.textContent = `${item.title} (${item.id}) — removed or hidden `;
+          const unsubscribe = makeDialogButton(null, "Unsubscribe", async () => {
+            unsubscribe.disabled = true;
+            try {
+              const sessionid = steamSessionId();
+              if (!sessionid) throw new Error("Steam session not found; reload the page.");
+              await requestUnsubscribe(item, sessionid);
+              mySubs = { ...mySubs, items: mySubs.items.filter((other) => other.id !== item.id) };
+              GM_setValue(SUBS_KEY, mySubs);
+              hooks.updateReviewButtons();
+              row.replaceChildren(`${item.title} — Unsubscribed ✓`);
+            } catch (error) {
+              console.error(`[HideSubscribed] unsubscribing from ${item.id} failed:`, error);
+              unsubscribe.disabled = false;
+              unsubscribe.textContent = "Failed, Retry";
+            }
+          });
+          row.append(label, unsubscribe);
+          vanishedBox.append(row);
+        }
+      } catch (error) {
+        console.error("[HideSubscribed] finding vanished mods failed:", error);
+        setText(statusText, "Checking for vanished mods failed; try again.");
+      } finally {
+        findVanished.disabled = false;
+      }
+    });
+    subsBody.append(findVanished, vanishedBox);
+    const snapshotBox = document.createElement("div");
+    const snapshotName = document.createElement("input");
+    snapshotName.id = "hide-subscribed-snapshot-name";
+    snapshotName.placeholder = "Snapshot name…";
+    const saveSnapshot = makeDialogButton("subs-save-snapshot", "Save Snapshot", () => {
+      if (!mySubs) {
+        setText(statusText, "Load your subscriptions from Steam first.");
+        return;
+      }
+      const name = snapshotName.value.trim() || `Snapshot ${Object.keys(snapshots).length + 1}`;
+      snapshots[name] = { at: Date.now(), items: mySubs.items };
+      GM_setValue(SNAPSHOTS_KEY, snapshots);
+      renderSubscriptions(`Saved “${name}” with ${mySubs.items.length} items.`);
+    });
+    subsBody.append(snapshotName, saveSnapshot, snapshotBox);
+    for (const [name, snapshot] of Object.entries(snapshots)) {
+      const row = document.createElement("div");
+      row.className = "swh-list-row";
+      const label = document.createElement("span");
+      label.textContent = `${name}: ${snapshot.items.length} items, ${new Date(snapshot.at).toLocaleDateString()} `;
+      const compareBox = document.createElement("div");
+      const compare = makeDialogButton(null, "Compare", () => {
+        if (!mySubs) {
+          setText(statusText, "Load your subscriptions from Steam first.");
+          return;
+        }
+        const current = new Set(mySubs.items.map((item) => item.id));
+        const inSnapshot = new Set(snapshot.items.map((item) => item.id));
+        const added = mySubs.items.filter((item) => !inSnapshot.has(item.id));
+        const removed = snapshot.items.filter((item) => !current.has(item.id));
+        compareBox.textContent = `Since “${name}”: ${added.length} new, ${removed.length} gone.
+` + (added.length > 0 ? `New: ${added.map((item) => item.title).join(", ")}
+` : "") + (removed.length > 0 ? `Gone: ${removed.map((item) => item.title).join(", ")}` : "");
+      });
+      const restore = makeDialogButton(null, "Restore Missing", async () => {
+        if (!mySubs) {
+          setText(statusText, "Load your subscriptions from Steam first.");
+          return;
+        }
+        const sessionid = steamSessionId();
+        if (!sessionid) {
+          setText(statusText, "Steam session not found; reload the page.");
+          return;
+        }
+        const current = new Set(mySubs.items.map((item) => item.id));
+        const missing = snapshot.items.filter((item) => !current.has(item.id));
+        if (missing.length === 0) {
+          setText(statusText, "Nothing to restore; the snapshot is fully subscribed.");
+          return;
+        }
+        restore.disabled = true;
+        let restored = 0;
+        let failed = 0;
+        for (let index = 0; index < missing.length; index++) {
+          const item = missing[index];
+          setText(statusText, `Restoring ${index + 1}/${missing.length}…`);
+          try {
+            await requestSubscribe(item, sessionid);
+            mySubs = { ...mySubs, items: [...mySubs.items, item] };
+            restored++;
+          } catch (error) {
+            console.error(`[HideSubscribed] restoring ${item.id} failed:`, error);
+            failed++;
+          }
+        }
+        GM_setValue(SUBS_KEY, mySubs);
+        hooks.updateReviewButtons();
+        renderSubscriptions(`Restored ${restored}` + (failed > 0 ? `, ${failed} failed.` : "."));
+      });
+      const exportButton = makeDialogButton(null, "Export", async () => {
+        try {
+          await navigator.clipboard.writeText(JSON.stringify({ name, ...snapshot }, null, 2));
+          exportButton.textContent = "Copied";
+        } catch (error) {
+          console.error("[HideSubscribed] exporting a snapshot failed:", error);
+          exportButton.textContent = "Copy failed";
+        }
+      });
+      const remove = makeDialogButton(null, "Delete", () => {
+        delete snapshots[name];
+        GM_setValue(SNAPSHOTS_KEY, snapshots);
+        renderSubscriptions(`Deleted “${name}”.`);
+      });
+      row.append(label, compare, restore, exportButton, remove, compareBox);
+      snapshotBox.append(row);
     }
-    return null;
+    if (mySubs) {
+      const filter = document.createElement("input");
+      filter.id = "hide-subscribed-subs-filter";
+      filter.placeholder = "Filter by title…";
+      const list = document.createElement("div");
+      const rows = [];
+      for (const item of mySubs.items) {
+        const row = document.createElement("div");
+        row.className = "swh-list-row";
+        const link = document.createElement("a");
+        link.href = ITEM_URL_PREFIX + item.id;
+        link.target = "_blank";
+        link.textContent = item.title;
+        const unsubscribe = makeDialogButton(null, "Unsubscribe", async () => {
+          unsubscribe.disabled = true;
+          try {
+            const sessionid = steamSessionId();
+            if (!sessionid) throw new Error("Steam session not found; reload the page.");
+            await requestUnsubscribe(item, sessionid);
+            mySubs = { ...mySubs, items: mySubs.items.filter((other) => other.id !== item.id) };
+            GM_setValue(SUBS_KEY, mySubs);
+            hooks.updateReviewButtons();
+            row.replaceChildren("Unsubscribed ✓");
+          } catch (error) {
+            console.error(`[HideSubscribed] unsubscribing from ${item.id} failed:`, error);
+            unsubscribe.disabled = false;
+            unsubscribe.textContent = "Failed, Retry";
+          }
+        });
+        row.append(link, unsubscribe);
+        rows.push({ row, title: item.title.toLowerCase() });
+        list.append(row);
+      }
+      filter.addEventListener("input", () => {
+        const query = filter.value.trim().toLowerCase();
+        for (const { row, title } of rows) row.style.display = title.includes(query) ? "" : "none";
+      });
+      subsBody.append(filter, list);
+    }
   }
-  async function requestSubscribe(item, sessionid, includeDependencies = false) {
-    if (!item.appid) throw new Error("item has no app ID");
-    if (!sessionid) throw new Error("Steam session not found");
-    const response = await fetch("https://steamcommunity.com/sharedfiles/subscribe", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        id: item.id,
-        appid: item.appid,
-        include_dependencies: String(includeDependencies),
-        sessionid
-      })
-    });
-    if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
-    const data = await response.json();
-    if (Number(data.success) !== 1) throw new Error(`Steam answered success ${data.success}`);
+  function openSubscriptions() {
+    renderSubscriptions();
+    subsDialog.showModal();
   }
-  async function requestUnsubscribe(item, sessionid) {
-    if (!item.appid) throw new Error("item has no app ID");
-    if (!sessionid) throw new Error("Steam session not found");
-    const response = await fetch("https://steamcommunity.com/sharedfiles/unsubscribe", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ id: item.id, appid: item.appid, sessionid })
-    });
-    if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
-    const data = await response.json();
-    if (Number(data.success) !== 1) throw new Error(`Steam answered success ${data.success}`);
+  function createSubscriptionsDialog() {
+    subsDialog = makeDialog("subscriptions", "My Subscriptions", "Close subscriptions").dialog;
+    subsBody = document.createElement("div");
+    subsBody.className = "swh-dialog-body";
+    subsDialog.append(subsBody);
+    return subsDialog;
   }
 
   // src/view-details.js
@@ -1311,8 +1956,6 @@ ${text}`;
 
   // src/main.js
   var DIM_OPACITY = "0.3";
-  var EMPTY_PAGE_GRACE_MS = 4e3;
-  var PAGE_LOAD_TIMEOUT_MS = 3e4;
   var panel = null;
   var button = null;
   var openButton = null;
@@ -1364,8 +2007,6 @@ ${text}`;
   var seenSelect = null;
   var seenClearButton = null;
   var collectionButton = null;
-  var collectionDialog = null;
-  var collectionBody = null;
   var reviewSummaryDialog = null;
   var reviewSummaryBody = null;
   var lastFinishedReview = null;
@@ -1375,23 +2016,8 @@ ${text}`;
   var pasteStatus = null;
   var endlessCheckbox = null;
   var subsButton = null;
-  var subsDialog = null;
-  var subsBody = null;
-  var SUBS_KEY = "mySubscriptions";
-  var mySubs = GM_getValue(SUBS_KEY, null);
-  var BULK_UNDO_KEY = "lastBulkSubscribe";
-  var lastBulk = GM_getValue(BULK_UNDO_KEY, null);
-  var UPDATES_KEY = "subscriptionUpdateTimes";
-  var updateTimes = GM_getValue(UPDATES_KEY, {});
-  var SNAPSHOTS_KEY = "subscriptionSnapshots";
-  var snapshots = GM_getValue(SNAPSHOTS_KEY, {});
   var itemPages = /* @__PURE__ */ new Map();
-  var collectedPages = 0;
-  var lastCollectedPage = 0;
   var collectKey = null;
-  var collecting = false;
-  var collectRun = 0;
-  var collectNotice = "";
   var versionSelect = null;
   var versionModeSelect = null;
   var railVersionSelect = null;
@@ -1400,10 +2026,6 @@ ${text}`;
   var ageSelect = null;
   var detailsStatus = null;
   var subscribeAllButton = null;
-  var subscribing = false;
-  var subscribeProgress = "";
-  var subscribeNotice = "";
-  var subscribeRun = 0;
   var rail = null;
   var collapseButton = null;
   var layoutButton = null;
@@ -1417,128 +2039,6 @@ ${text}`;
   var railFilterCount = null;
   var collectCountInput = null;
   var railButtons = {};
-  function openCollection() {
-    collectionBody.replaceChildren();
-    const items = knownItems;
-    const missing = items.filter((item) => !item.subscribed);
-    const summary = document.createElement("div");
-    summary.textContent = `You have ${items.length - missing.length} of ${items.length} items in this collection.`;
-    const sizeText = document.createElement("div");
-    const sizeButton = makeDialogButton("collection-size", "Compute Missing Size", async () => {
-      sizeButton.disabled = true;
-      try {
-        await fetchDetails(knownItems, (text) => setText(sizeText, text));
-        const bytes = missing.reduce((sum, item) => sum + Number(itemDetails.get(item.id)?.file_size || 0), 0);
-        const unknown = missing.filter((item) => !itemDetails.get(item.id)).length;
-        setText(
-          sizeText,
-          `The ${missing.length} items you do not have take about ${(bytes / 1e9).toFixed(2)} GB, an estimate; downloads may be compressed.` + (unknown > 0 ? ` ${unknown} of them are unavailable, so their size is unknown.` : "")
-        );
-      } catch (error) {
-        console.error("[HideSubscribed] fetching collection details failed:", error);
-        setText(sizeText, "Fetching the details failed; try again.");
-      } finally {
-        sizeButton.disabled = false;
-      }
-    });
-    const healthText = document.createElement("div");
-    const healthButton = makeDialogButton("collection-health", "Check Health", async () => {
-      healthButton.disabled = true;
-      try {
-        await fetchDetails(knownItems, (text) => setText(healthText, text));
-        const gone = [];
-        const banned = [];
-        const stale = [];
-        const cutoff = Date.now() / 1e3 - 365 * 86400;
-        for (const item of knownItems) {
-          const d = itemDetails.get(item.id);
-          if (!d) gone.push([item.id, item.title, ""]);
-          else if (d.banned === 1) banned.push([item.id, d.title, d.ban_reason || "banned"]);
-          else if (d.time_updated < cutoff)
-            stale.push([
-              item.id,
-              d.title,
-              `last updated ${new Date(d.time_updated * 1e3).toLocaleDateString()}`
-            ]);
-        }
-        healthText.replaceChildren();
-        if (gone.length + banned.length + stale.length === 0) {
-          setText(healthText, "Nothing removed, banned or untouched for over a year.");
-          return;
-        }
-        for (const [label, entries] of [
-          ["Removed from the Workshop", gone],
-          ["Banned", banned],
-          ["Not updated for over a year", stale]
-        ]) {
-          if (entries.length === 0) continue;
-          const heading = document.createElement("strong");
-          heading.textContent = `${label} (${entries.length})`;
-          const section = document.createElement("div");
-          section.append(heading);
-          for (const [id, title, extra] of entries) {
-            const link = document.createElement("a");
-            link.href = `https://steamcommunity.com/sharedfiles/filedetails/?id=${id}`;
-            link.target = "_blank";
-            link.textContent = `${title || id}${extra ? ` — ${extra}` : ""}`;
-            section.append(document.createElement("br"), link);
-          }
-          healthText.append(section);
-        }
-      } catch (error) {
-        console.error("[HideSubscribed] collection health check failed:", error);
-        setText(healthText, "Fetching the details failed; try again.");
-      } finally {
-        healthButton.disabled = false;
-      }
-    });
-    collectionBody.append(summary, sizeButton, sizeText, healthButton, healthText);
-    const collectionId = new URLSearchParams(location.search).get("id");
-    const trackedList = document.createElement("div");
-    function renderTracked() {
-      trackedList.replaceChildren();
-      for (const [id, collection] of Object.entries(trackedCollections)) {
-        const row = document.createElement("div");
-        const label = document.createElement("span");
-        label.textContent = `${collection.title} (${collection.ids.length} items, saved ${new Date(collection.savedAt).toLocaleDateString()}) `;
-        const refresh = makeDialogButton(null, "Refresh", async () => {
-          refresh.disabled = true;
-          try {
-            collection.ids = await fetchCollectionIds(id);
-            collection.savedAt = Date.now();
-            saveTrackedCollections();
-            applyFilter();
-          } catch (error) {
-            console.error("[HideSubscribed] refreshing a tracked collection failed:", error);
-            label.textContent = `${collection.title}: refresh failed, kept the old list. `;
-          } finally {
-            renderTracked();
-          }
-        });
-        const remove = makeDialogButton(null, "Remove", () => {
-          delete trackedCollections[id];
-          saveTrackedCollections();
-          applyFilter();
-          renderTracked();
-        });
-        row.append(label, refresh, remove);
-        trackedList.append(row);
-      }
-    }
-    const trackButton = makeDialogButton("collection-track", "Track This Collection", () => {
-      trackedCollections[collectionId] = {
-        title: document.querySelector(".workshopItemTitle")?.textContent.trim() || document.title.split("::")[0].trim() || `Collection ${collectionId}`,
-        ids: knownItems.map((item) => item.id),
-        savedAt: Date.now()
-      };
-      saveTrackedCollections();
-      applyFilter();
-      renderTracked();
-    });
-    renderTracked();
-    collectionBody.append(trackButton, trackedList);
-    collectionDialog.showModal();
-  }
   function cardAction(name, iconName, title, onClick) {
     const control = document.createElement("button");
     control.type = "button";
@@ -1661,59 +2161,8 @@ ${text}`;
     collectKey = key;
     allowDetailsRetry();
     forgetListingApp();
-    collected.clear();
-    collectedPages = 0;
-    lastCollectedPage = 0;
-    stopCollecting();
-    subscribeRun++;
-    subscribing = false;
-    subscribeNotice = "";
-  }
-  function stopCollecting() {
-    collecting = false;
-    collectRun++;
-  }
-  function loadPageItems(page, appid) {
-    const url = new URL(location.href);
-    url.searchParams.set("p", page);
-    url.hash = "";
-    return new Promise((resolve) => {
-      const frame = document.createElement("iframe");
-      frame.setAttribute("aria-hidden", "true");
-      frame.tabIndex = -1;
-      frame.style.cssText = `
-                position: fixed;
-                left: -10000px;
-                top: 0;
-                width: 1280px;
-                height: 900px;
-                pointer-events: none;
-            `;
-      const timeout = setTimeout(() => finish(null), PAGE_LOAD_TIMEOUT_MS);
-      function finish(items) {
-        clearTimeout(timeout);
-        frame.remove();
-        resolve(items);
-      }
-      frame.addEventListener("load", () => {
-        const start = Date.now();
-        let lastCount = -1;
-        const poll = () => {
-          const doc = frame.contentDocument;
-          if (!doc) return finish(null);
-          const cards = findCards(doc);
-          if (cards.length > 0 && cards.length === lastCount) {
-            return finish(cards.map((card) => cardItem(card, appid)).filter((item) => item.id));
-          }
-          if (cards.length === 0 && Date.now() - start > EMPTY_PAGE_GRACE_MS) return finish([]);
-          lastCount = cards.length;
-          setTimeout(poll, 300);
-        };
-        poll();
-      });
-      frame.src = url.href;
-      document.body.appendChild(frame);
-    });
+    resetCollected();
+    abandonBulkSubscribe();
   }
   function changeCollectCount(value) {
     const count = Math.round(Number(value));
@@ -1723,60 +2172,6 @@ ${text}`;
     if (collectCountInput) collectCountInput.value = settings.collectCount;
     if (railCollectInput) railCollectInput.value = settings.collectCount;
     updateCollectButtons();
-  }
-  async function collectPages() {
-    if (collecting) {
-      stopCollecting();
-      applyFilter();
-      return;
-    }
-    collecting = true;
-    const run = ++collectRun;
-    const appid = pageAppId();
-    const currentPage = Number(new URLSearchParams(location.search).get("p")) || 1;
-    let page = Math.max(currentPage, lastCollectedPage);
-    let outcome = "";
-    for (let done = 0; done < settings.collectCount; done++) {
-      page++;
-      collectButton.textContent = `Stop (${done + 1}/${settings.collectCount})`;
-      updateRailButtons();
-      const items = await loadPageItems(page, appid);
-      if (run !== collectRun) return;
-      if (items === null) {
-        outcome = `Page ${page} Failed to Load`;
-        break;
-      }
-      let added = 0;
-      for (const item of items) {
-        if (collected.has(item.id)) continue;
-        collected.set(item.id, item);
-        added++;
-      }
-      if (added === 0) {
-        outcome = "No More Pages";
-        break;
-      }
-      collectedPages++;
-      lastCollectedPage = page;
-      applyFilter();
-    }
-    collecting = false;
-    applyFilter();
-    if (outcome) {
-      collectNotice = outcome;
-      updateCollectButtons();
-      setTimeout(() => {
-        collectNotice = "";
-        updateCollectButtons();
-      }, 2500);
-    }
-  }
-  function forgetCollected() {
-    collected.clear();
-    collectedPages = 0;
-    lastCollectedPage = 0;
-    stopCollecting();
-    applyFilter();
   }
   function openListedItems() {
     if (listedItems.length === 0) return;
@@ -1852,7 +2247,7 @@ ${text}`;
   }
   async function extendReviewEndless(items) {
     const appid = pageAppId();
-    let page = Math.max(Number(new URLSearchParams(location.search).get("p")) || 1, lastCollectedPage);
+    let page = lastLoadedPage();
     const queued = new Set(items.map((item) => item.id));
     for (let tries = 0; tries < 5; tries++) {
       page++;
@@ -1864,7 +2259,7 @@ ${text}`;
         break;
       }
       if (loaded === null || loaded.length === 0) break;
-      lastCollectedPage = page;
+      markPageLoaded(page);
       const fresh = loaded.filter((item) => !queued.has(item.id) && !notInterested.has(item.id));
       if (fresh.length === 0) continue;
       saveReview({ items: [...items, ...toReviewItems(fresh)], position: items.length });
@@ -1872,314 +2267,6 @@ ${text}`;
     }
     saveReview(null);
     showReviewSummary(items);
-  }
-  function saveMySubscriptions(items) {
-    mySubs = { fetchedAt: Date.now(), items };
-    GM_setValue(SUBS_KEY, mySubs);
-    updateReviewButtons();
-  }
-  function renderSubscriptions(status2 = "") {
-    subsBody.replaceChildren();
-    const summary = document.createElement("div");
-    summary.textContent = mySubs ? `${mySubs.items.length} subscribed items, loaded ${new Date(mySubs.fetchedAt).toLocaleString()}.` : "Your subscribed items have not been loaded yet.";
-    const refresh = makeDialogButton("subs-refresh", mySubs ? "Reload From Steam" : "Load From Steam", async () => {
-      refresh.disabled = true;
-      try {
-        const items = await loadMySubscriptions((text) => setText(statusText, text));
-        saveMySubscriptions(items);
-        renderSubscriptions();
-      } catch (error) {
-        console.error("[HideSubscribed] loading subscriptions failed:", error);
-        setText(
-          statusText,
-          error.message.includes("Log into") ? error.message : `Loading failed: ${error.message}`
-        );
-        refresh.disabled = false;
-      }
-    });
-    const statusText = document.createElement("div");
-    setText(statusText, status2);
-    subsBody.append(summary, refresh, statusText);
-    if (lastBulk?.items.length > 0) {
-      const undoRow = document.createElement("div");
-      const undoLabel = document.createElement("span");
-      undoLabel.textContent = `Last bulk subscribe: ${lastBulk.items.length} items at ${new Date(lastBulk.at).toLocaleString()}. `;
-      const undoButton = makeDialogButton("subs-undo-bulk", "Undo Bulk Subscribe", async () => {
-        undoButton.disabled = true;
-        const sessionid = steamSessionId();
-        if (!sessionid) {
-          setText(statusText, "Steam session not found; reload the page.");
-          undoButton.disabled = false;
-          return;
-        }
-        const remaining = [];
-        let undone = 0;
-        for (let index = 0; index < lastBulk.items.length; index++) {
-          const item = lastBulk.items[index];
-          setText(statusText, `Unsubscribing ${index + 1}/${lastBulk.items.length}…`);
-          try {
-            await requestUnsubscribe(item, sessionid);
-            undone++;
-            if (mySubs) {
-              mySubs = { ...mySubs, items: mySubs.items.filter((other) => other.id !== item.id) };
-              GM_setValue(SUBS_KEY, mySubs);
-            }
-          } catch (error) {
-            console.error(`[HideSubscribed] undoing the subscription to ${item.id} failed:`, error);
-            remaining.push(item);
-          }
-        }
-        lastBulk = remaining.length > 0 ? { ...lastBulk, items: remaining } : null;
-        GM_setValue(BULK_UNDO_KEY, lastBulk);
-        updateReviewButtons();
-        renderSubscriptions(
-          `Undone ${undone}` + (remaining.length > 0 ? `, ${remaining.length} failed; undo again to retry.` : ".")
-        );
-      });
-      undoRow.append(undoLabel, undoButton);
-      subsBody.append(undoRow);
-    }
-    const updatesBox = document.createElement("div");
-    const checkUpdates = makeDialogButton("subs-check-updates", "What Changed?", async () => {
-      if (!mySubs) {
-        setText(statusText, "Load your subscriptions from Steam first.");
-        return;
-      }
-      checkUpdates.disabled = true;
-      updatesBox.replaceChildren();
-      try {
-        await fetchDetails(mySubs.items, (text) => setText(statusText, text));
-        const known = mySubs.items.filter((item) => itemDetails.get(item.id));
-        const hasBaseline = known.some((item) => updateTimes[item.id] !== void 0);
-        if (!hasBaseline) {
-          for (const item of known) updateTimes[item.id] = itemDetails.get(item.id).time_updated;
-          GM_setValue(UPDATES_KEY, updateTimes);
-          setText(statusText, `Baseline saved for ${known.length} items; check again after mods update.`);
-          return;
-        }
-        const changed = known.filter((item) => {
-          const seen = updateTimes[item.id];
-          return seen !== void 0 && itemDetails.get(item.id).time_updated > seen;
-        });
-        if (changed.length === 0) {
-          setText(statusText, "No updates since the last check.");
-          return;
-        }
-        setText(statusText, `${changed.length} items updated since the last check.`);
-        for (const item of changed) {
-          const details = itemDetails.get(item.id);
-          const row = document.createElement("div");
-          row.className = "swh-list-row";
-          const link = document.createElement("a");
-          link.href = ITEM_URL_PREFIX + item.id;
-          link.target = "_blank";
-          link.textContent = `${details.title || item.title} — updated ${new Date(details.time_updated * 1e3).toLocaleDateString()}`;
-          const logBox = document.createElement("div");
-          const logButton = makeDialogButton(null, "Changelog", async () => {
-            logButton.disabled = true;
-            try {
-              const entries = await fetchChangelog(item.id);
-              logBox.textContent = entries.length > 0 ? entries.join("\n\n") : "No changelog entries.";
-            } catch (error) {
-              console.error(`[HideSubscribed] loading the changelog of ${item.id} failed:`, error);
-              logBox.textContent = "Changelog failed to load.";
-            }
-          });
-          row.append(link, logButton, logBox);
-          updatesBox.append(row);
-        }
-        const markSeen2 = makeDialogButton("subs-mark-seen", "Mark All Seen", () => {
-          for (const item of known) updateTimes[item.id] = itemDetails.get(item.id).time_updated;
-          GM_setValue(UPDATES_KEY, updateTimes);
-          updatesBox.replaceChildren();
-          setText(statusText, "All current versions marked as seen.");
-        });
-        updatesBox.append(markSeen2);
-      } catch (error) {
-        console.error("[HideSubscribed] checking for updates failed:", error);
-        setText(statusText, "Checking for updates failed; try again.");
-      } finally {
-        checkUpdates.disabled = false;
-      }
-    });
-    subsBody.append(checkUpdates, updatesBox);
-    const vanishedBox = document.createElement("div");
-    const findVanished = makeDialogButton("subs-find-vanished", "Find Vanished Mods", async () => {
-      if (!mySubs) {
-        setText(statusText, "Load your subscriptions from Steam first.");
-        return;
-      }
-      findVanished.disabled = true;
-      vanishedBox.replaceChildren();
-      try {
-        await fetchDetails(mySubs.items, (text) => setText(statusText, text));
-        const vanished = mySubs.items.filter((item) => !itemDetails.get(item.id));
-        if (vanished.length === 0) {
-          setText(statusText, "Every subscribed item is still on the Workshop.");
-          return;
-        }
-        setText(statusText, `${vanished.length} subscribed items are gone from the Workshop.`);
-        for (const item of vanished) {
-          const row = document.createElement("div");
-          row.className = "swh-list-row";
-          const label = document.createElement("span");
-          label.textContent = `${item.title} (${item.id}) — removed or hidden `;
-          const unsubscribe = makeDialogButton(null, "Unsubscribe", async () => {
-            unsubscribe.disabled = true;
-            try {
-              const sessionid = steamSessionId();
-              if (!sessionid) throw new Error("Steam session not found; reload the page.");
-              await requestUnsubscribe(item, sessionid);
-              mySubs = { ...mySubs, items: mySubs.items.filter((other) => other.id !== item.id) };
-              GM_setValue(SUBS_KEY, mySubs);
-              updateReviewButtons();
-              row.replaceChildren(`${item.title} — Unsubscribed ✓`);
-            } catch (error) {
-              console.error(`[HideSubscribed] unsubscribing from ${item.id} failed:`, error);
-              unsubscribe.disabled = false;
-              unsubscribe.textContent = "Failed, Retry";
-            }
-          });
-          row.append(label, unsubscribe);
-          vanishedBox.append(row);
-        }
-      } catch (error) {
-        console.error("[HideSubscribed] finding vanished mods failed:", error);
-        setText(statusText, "Checking for vanished mods failed; try again.");
-      } finally {
-        findVanished.disabled = false;
-      }
-    });
-    subsBody.append(findVanished, vanishedBox);
-    const snapshotBox = document.createElement("div");
-    const snapshotName = document.createElement("input");
-    snapshotName.id = "hide-subscribed-snapshot-name";
-    snapshotName.placeholder = "Snapshot name…";
-    const saveSnapshot = makeDialogButton("subs-save-snapshot", "Save Snapshot", () => {
-      if (!mySubs) {
-        setText(statusText, "Load your subscriptions from Steam first.");
-        return;
-      }
-      const name = snapshotName.value.trim() || `Snapshot ${Object.keys(snapshots).length + 1}`;
-      snapshots[name] = { at: Date.now(), items: mySubs.items };
-      GM_setValue(SNAPSHOTS_KEY, snapshots);
-      renderSubscriptions(`Saved “${name}” with ${mySubs.items.length} items.`);
-    });
-    subsBody.append(snapshotName, saveSnapshot, snapshotBox);
-    for (const [name, snapshot] of Object.entries(snapshots)) {
-      const row = document.createElement("div");
-      row.className = "swh-list-row";
-      const label = document.createElement("span");
-      label.textContent = `${name}: ${snapshot.items.length} items, ${new Date(snapshot.at).toLocaleDateString()} `;
-      const compareBox = document.createElement("div");
-      const compare = makeDialogButton(null, "Compare", () => {
-        if (!mySubs) {
-          setText(statusText, "Load your subscriptions from Steam first.");
-          return;
-        }
-        const current = new Set(mySubs.items.map((item) => item.id));
-        const inSnapshot = new Set(snapshot.items.map((item) => item.id));
-        const added = mySubs.items.filter((item) => !inSnapshot.has(item.id));
-        const removed = snapshot.items.filter((item) => !current.has(item.id));
-        compareBox.textContent = `Since “${name}”: ${added.length} new, ${removed.length} gone.
-` + (added.length > 0 ? `New: ${added.map((item) => item.title).join(", ")}
-` : "") + (removed.length > 0 ? `Gone: ${removed.map((item) => item.title).join(", ")}` : "");
-      });
-      const restore = makeDialogButton(null, "Restore Missing", async () => {
-        if (!mySubs) {
-          setText(statusText, "Load your subscriptions from Steam first.");
-          return;
-        }
-        const sessionid = steamSessionId();
-        if (!sessionid) {
-          setText(statusText, "Steam session not found; reload the page.");
-          return;
-        }
-        const current = new Set(mySubs.items.map((item) => item.id));
-        const missing = snapshot.items.filter((item) => !current.has(item.id));
-        if (missing.length === 0) {
-          setText(statusText, "Nothing to restore; the snapshot is fully subscribed.");
-          return;
-        }
-        restore.disabled = true;
-        let restored = 0;
-        let failed = 0;
-        for (let index = 0; index < missing.length; index++) {
-          const item = missing[index];
-          setText(statusText, `Restoring ${index + 1}/${missing.length}…`);
-          try {
-            await requestSubscribe(item, sessionid);
-            mySubs = { ...mySubs, items: [...mySubs.items, item] };
-            restored++;
-          } catch (error) {
-            console.error(`[HideSubscribed] restoring ${item.id} failed:`, error);
-            failed++;
-          }
-        }
-        GM_setValue(SUBS_KEY, mySubs);
-        updateReviewButtons();
-        renderSubscriptions(`Restored ${restored}` + (failed > 0 ? `, ${failed} failed.` : "."));
-      });
-      const exportButton = makeDialogButton(null, "Export", async () => {
-        try {
-          await navigator.clipboard.writeText(JSON.stringify({ name, ...snapshot }, null, 2));
-          exportButton.textContent = "Copied";
-        } catch (error) {
-          console.error("[HideSubscribed] exporting a snapshot failed:", error);
-          exportButton.textContent = "Copy failed";
-        }
-      });
-      const remove = makeDialogButton(null, "Delete", () => {
-        delete snapshots[name];
-        GM_setValue(SNAPSHOTS_KEY, snapshots);
-        renderSubscriptions(`Deleted “${name}”.`);
-      });
-      row.append(label, compare, restore, exportButton, remove, compareBox);
-      snapshotBox.append(row);
-    }
-    if (mySubs) {
-      const filter = document.createElement("input");
-      filter.id = "hide-subscribed-subs-filter";
-      filter.placeholder = "Filter by title…";
-      const list = document.createElement("div");
-      const rows = [];
-      for (const item of mySubs.items) {
-        const row = document.createElement("div");
-        row.className = "swh-list-row";
-        const link = document.createElement("a");
-        link.href = ITEM_URL_PREFIX + item.id;
-        link.target = "_blank";
-        link.textContent = item.title;
-        const unsubscribe = makeDialogButton(null, "Unsubscribe", async () => {
-          unsubscribe.disabled = true;
-          try {
-            const sessionid = steamSessionId();
-            if (!sessionid) throw new Error("Steam session not found; reload the page.");
-            await requestUnsubscribe(item, sessionid);
-            mySubs = { ...mySubs, items: mySubs.items.filter((other) => other.id !== item.id) };
-            GM_setValue(SUBS_KEY, mySubs);
-            updateReviewButtons();
-            row.replaceChildren("Unsubscribed ✓");
-          } catch (error) {
-            console.error(`[HideSubscribed] unsubscribing from ${item.id} failed:`, error);
-            unsubscribe.disabled = false;
-            unsubscribe.textContent = "Failed, Retry";
-          }
-        });
-        row.append(link, unsubscribe);
-        rows.push({ row, title: item.title.toLowerCase() });
-        list.append(row);
-      }
-      filter.addEventListener("input", () => {
-        const query = filter.value.trim().toLowerCase();
-        for (const { row, title } of rows) row.style.display = title.includes(query) ? "" : "none";
-      });
-      subsBody.append(filter, list);
-    }
-  }
-  function openSubscriptions() {
-    renderSubscriptions();
-    subsDialog.showModal();
   }
   function openPasteList() {
     setText(pasteStatus, "");
@@ -2672,57 +2759,6 @@ ${text}`;
     endlessLabel.append(endlessCheckbox, " Endless: load the next pages when the queue runs out");
     reviewChoice.append(reviewChoiceText, actions, endlessLabel);
   }
-  function showSubscribeNotice(text) {
-    subscribeNotice = text;
-    updateSubscribeAllButton();
-    const run = subscribeRun;
-    setTimeout(() => {
-      if (run !== subscribeRun) return;
-      subscribeNotice = "";
-      updateSubscribeAllButton();
-    }, 4e3);
-  }
-  async function subscribeToListedItems() {
-    if (subscribing) return;
-    const items = listedItems.filter((item) => !item.subscribed);
-    if (items.length === 0) return;
-    const sessionid = steamSessionId();
-    if (!sessionid) {
-      showSubscribeNotice("Steam Session Not Found; Reload the Page");
-      return;
-    }
-    subscribing = true;
-    subscribeNotice = "";
-    const run = ++subscribeRun;
-    let subscribed = 0;
-    let failed = 0;
-    const doneItems = [];
-    for (let index = 0; index < items.length; index++) {
-      const item = items[index];
-      subscribeProgress = `Subscribing ${index + 1}/${items.length}`;
-      updateSubscribeAllButton();
-      try {
-        await requestSubscribe(item, sessionid);
-        if (run !== subscribeRun) return;
-        markItemSubscribed(item);
-        doneItems.push(item);
-        subscribed++;
-      } catch (error) {
-        if (run !== subscribeRun) return;
-        failed++;
-        console.error(`[HideSubscribed] subscribing to ${item.id} failed:`, error);
-      }
-      applyFilter();
-    }
-    if (run !== subscribeRun) return;
-    subscribing = false;
-    if (doneItems.length > 0) {
-      lastBulk = { at: Date.now(), items: doneItems.map(({ id, title, appid }) => ({ id, title, appid })) };
-      GM_setValue(BULK_UNDO_KEY, lastBulk);
-    }
-    applyFilter();
-    showSubscribeNotice(`Subscribed ${subscribed}` + (failed ? `, ${failed} Failed` : ""));
-  }
   async function copyListedItems() {
     if (listedItems.length === 0) return;
     const format = COPY_FORMATS[settings.copyFormat];
@@ -3158,7 +3194,8 @@ ${text}`;
   }
   function updateCollectButtons() {
     if (!collectButton) return;
-    if (!collecting) {
+    if (collecting) setText(collectButton, collectProgress);
+    else {
       setText(
         collectButton,
         collectNotice || `Add Next ${settings.collectCount} ${settings.collectCount === 1 ? "Page" : "Pages"}`
@@ -3179,20 +3216,6 @@ ${text}`;
       setControlDisabled(seenClearButton, seenIds.size === 0);
     }
     updateRailButtons();
-  }
-  function createCollectionDialog() {
-    collectionDialog = makeDialog("collection-tools", "Collection Tools", "Close the collection tools").dialog;
-    collectionBody = document.createElement("div");
-    collectionBody.className = "swh-dialog-body";
-    collectionDialog.append(collectionBody);
-    return collectionDialog;
-  }
-  function createSubscriptionsDialog() {
-    subsDialog = makeDialog("subscriptions", "My Subscriptions", "Close subscriptions").dialog;
-    subsBody = document.createElement("div");
-    subsBody.className = "swh-dialog-body";
-    subsDialog.append(subsBody);
-    return subsDialog;
   }
   function createFloatingPanel() {
     panel = document.createElement("div");
@@ -4065,7 +4088,15 @@ ${text}`;
     });
     log("script initialized");
   }
-  Object.assign(hooks, { applyFilter, updatePreview, updateVersionSelects, setDetailsStatus });
+  Object.assign(hooks, {
+    applyFilter,
+    updatePreview,
+    updateReviewButtons,
+    updateSubscribeAllButton,
+    updateCollectButtons,
+    updateVersionSelects,
+    setDetailsStatus
+  });
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);
   } else {

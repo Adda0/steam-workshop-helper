@@ -7,6 +7,9 @@ const nothing = () => {};
 export const hooks = {
 	applyFilter: nothing,
 	updatePreview: nothing,
+	updateReviewButtons: nothing,
+	updateSubscribeAllButton: nothing,
+	updateCollectButtons: nothing,
 	updateVersionSelects: nothing,
 	setDetailsStatus: nothing,
 };
