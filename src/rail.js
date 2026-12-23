@@ -1,7 +1,7 @@
 import { subscribeToListedItems } from './bulk-subscribe.js';
 import { collectedPages, collectPages, forgetCollected } from './collect.js';
 import { openCollection } from './collection-tools.js';
-import { openCompare } from './compare.js';
+import { openCompare } from './compare-dialog.js';
 import { COPY_FORMATS } from './copy-formats.js';
 import { setControlLabel } from './dom.js';
 import { applyFilter } from './filter-pass.js';

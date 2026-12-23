@@ -1,92 +1,79 @@
-import { bbLink } from './bbcode.js';
-import { fetchDetails, itemDetails } from './details.js';
-import { makeDialog, makeDialogButton, setControlLabel } from './dom.js';
+import { itemDetails } from './details.js';
 import { hooks } from './hooks.js';
 import { FULL_NUMBER } from './number-formats.js';
-import { ITEM_URL_PREFIX } from './steam.js';
 
-// Up to three items picked on cards, session only: a comparison is a
+// Items picked on cards, in the user's order, session only: a comparison is a
 // question about what is on the screen now, not a saved list.
-export const COMPARE_MAX = 3;
 export const compareSelection = new Map();
-let compareDialog = null;
-let compareBody = null;
+// { column, descending }, or null for the user's order.
+export let compareSort = null;
+
+// `value` is what a column sorts by, null when unknown; `format` shows it.
+export const COMPARE_COLUMNS = {
+	title: { label: 'Item', value: (d, item) => d?.title || item.title || item.id, ascendingFirst: true },
+	updated: {
+		label: 'Updated',
+		value: (d) => d?.time_updated ?? null,
+		format: (seconds) => new Date(seconds * 1000).toLocaleDateString(),
+	},
+	size: {
+		label: 'Size',
+		value: (d) => (d ? Number(d.file_size) : null),
+		format: (bytes) => `${(bytes / 1e6).toFixed(1)} MB`,
+	},
+	subscribers: { label: 'Subscribers', value: (d) => d?.subscriptions ?? null, format: FULL_NUMBER.format },
+	kept: {
+		label: 'Share kept',
+		value: (d) => (d?.lifetime_subscriptions > 0 ? d.subscriptions / d.lifetime_subscriptions : null),
+		format: (share) => `${Math.floor(share * 100)}%`,
+	},
+	favourites: { label: 'Favourites', value: (d) => d?.favorited ?? null, format: FULL_NUMBER.format },
+	perDay: {
+		label: 'Subscribers/day',
+		value: (d) =>
+			d?.time_created ? d.subscriptions / Math.max(1, (Date.now() / 1000 - d.time_created) / 86400) : null,
+		format: (count) => Math.round(count).toString(),
+	},
+};
+
+export function compareValue(column, item) {
+	return COMPARE_COLUMNS[column].value(itemDetails.get(item.id), item);
+}
 
 export function toggleCompare(item) {
-	if (compareSelection.has(item.id)) compareSelection.delete(item.id);
-	else if (compareSelection.size < COMPARE_MAX) compareSelection.set(item.id, item);
+	if (!compareSelection.delete(item.id)) compareSelection.set(item.id, item);
 	hooks.applyFilter();
-	if (compareDialog?.open) renderCompare();
 }
 
-function compareRow(label, value) {
-	return { label, value };
-}
-
-// One row per fact, one column per item; details arrive in one batch.
-function renderCompare(progress = '') {
+// The items in the order shown. Unknown values stay last in both directions.
+export function comparedItems() {
 	const items = [...compareSelection.values()];
-	const rows = [
-		compareRow('Updated', (d) => (d ? new Date(d.time_updated * 1000).toLocaleDateString() : '?')),
-		compareRow('Size', (d) => (d ? `${(Number(d.file_size) / 1e6).toFixed(1)} MB` : '?')),
-		compareRow('Subscribers', (d) => (d ? FULL_NUMBER.format(d.subscriptions) : '?')),
-		compareRow('Share kept', (d) =>
-			d && d.lifetime_subscriptions > 0
-				? `${Math.floor((d.subscriptions / d.lifetime_subscriptions) * 100)}%`
-				: '?',
-		),
-		compareRow('Favourites', (d) => (d ? FULL_NUMBER.format(d.favorited) : '?')),
-		compareRow('Subscribers/day', (d) =>
-			d && d.time_created
-				? Math.round(d.subscriptions / Math.max(1, (Date.now() / 1000 - d.time_created) / 86400)).toString()
-				: '?',
-		),
-	];
-	const table = document.createElement('table');
-	table.className = 'swh-compare-table';
-	const head = document.createElement('tr');
-	head.append(document.createElement('th'));
-	for (const item of items) {
-		const th = document.createElement('th');
-		const link = bbLink(ITEM_URL_PREFIX + item.id);
-		const d = itemDetails.get(item.id);
-		link.textContent = d?.title || item.title || item.id;
-		const remove = makeDialogButton('', '✕', () => toggleCompare(item));
-		setControlLabel(remove, `Remove ${d?.title || item.title || item.id} from the comparison`);
-		th.append(link, ' ', remove);
-		head.append(th);
-	}
-	table.append(head);
-	for (const { label, value } of rows) {
-		const tr = document.createElement('tr');
-		const th = document.createElement('th');
-		th.textContent = label;
-		tr.append(th);
-		for (const item of items) {
-			const td = document.createElement('td');
-			td.textContent = value(itemDetails.get(item.id));
-			tr.append(td);
-		}
-		table.append(tr);
-	}
-	compareBody.replaceChildren(table);
-	if (progress) compareBody.append(progress);
+	if (!compareSort) return items;
+	const { column, descending } = compareSort;
+	const values = new Map(items.map((item) => [item, compareValue(column, item)]));
+	return items.sort((a, b) => {
+		const av = values.get(a);
+		const bv = values.get(b);
+		if (av === null || bv === null) return (av === null) - (bv === null);
+		const order = typeof av === 'string' ? av.localeCompare(bv) : av - bv;
+		return descending ? -order : order;
+	});
 }
 
-export async function openCompare() {
-	compareDialog.showModal();
-	try {
-		await fetchDetails([...compareSelection.values()], renderCompare);
-	} catch (error) {
-		console.error('[HideSubscribed] fetching comparison details failed:', error);
-	}
-	renderCompare();
+// The first click sorts, the second reverses, the third restores the user's
+// order.
+export function changeCompareSort(column) {
+	const descending = !COMPARE_COLUMNS[column].ascendingFirst;
+	if (compareSort?.column !== column) compareSort = { column, descending };
+	else if (compareSort.descending === descending) compareSort = { column, descending: !descending };
+	else compareSort = null;
 }
 
-export function createCompareDialog() {
-	compareDialog = makeDialog('compare', 'Compare Items', 'Close the comparison').dialog;
-	compareBody = document.createElement('div');
-	compareBody.className = 'swh-dialog-body';
-	compareDialog.append(compareBody);
-	return compareDialog;
+// Moves an item within the order shown, which becomes the user's order.
+export function moveCompared(id, index) {
+	const items = comparedItems().filter((item) => item.id !== id);
+	items.splice(Math.max(0, index), 0, compareSelection.get(id));
+	compareSort = null;
+	compareSelection.clear();
+	for (const item of items) compareSelection.set(item.id, item);
 }

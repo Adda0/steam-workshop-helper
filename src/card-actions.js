@@ -1,9 +1,11 @@
-import { COMPARE_MAX, compareSelection, toggleCompare } from './compare.js';
+import { compareSelection, toggleCompare } from './compare.js';
 import { setControlDisabled, setControlLabel } from './dom.js';
 import { icon } from './icons.js';
 import { itemNotes, openNoteEditor } from './item-notes.js';
 import { notInterested, setNotInterested } from './not-interested.js';
 import { openCardPreview } from './preview.js';
+
+const COMPARE_LABEL = 'Pick this item for the comparison';
 
 // Small buttons in the card's corner, revealed on hover or keyboard focus.
 // The click must not reach the card's own link.
@@ -33,9 +35,7 @@ export function updateCardActions(card, item) {
 		actions.className = 'swh-card-actions';
 		actions.append(
 			cardAction('note', 'note', 'Add a private note or tags to this item', () => openNoteEditor(actions.item)),
-			cardAction('compare', 'compare', 'Compare this item with up to two others', () =>
-				toggleCompare(actions.item),
-			),
+			cardAction('compare', 'compare', COMPARE_LABEL, () => toggleCompare(actions.item)),
 			cardAction('preview', 'eye', 'Preview this item here, without starting a review', () =>
 				openCardPreview(actions.item),
 			),
@@ -51,10 +51,6 @@ export function updateCardActions(card, item) {
 	const compare = actions.querySelector('[data-action="compare"]');
 	const selected = compareSelection.has(item.id);
 	compare.classList.toggle('swh-active', selected);
-	setControlLabel(
-		compare,
-		selected ? 'Remove this item from the comparison' : 'Compare this item with up to two others',
-	);
-	setControlDisabled(compare, !selected && compareSelection.size >= COMPARE_MAX);
+	setControlLabel(compare, selected ? 'Remove this item from the comparison' : COMPARE_LABEL);
 	actions.querySelector('[data-action="note"]').classList.toggle('swh-active', itemNotes.has(item.id));
 }

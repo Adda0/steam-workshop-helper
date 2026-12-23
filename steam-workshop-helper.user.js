@@ -338,6 +338,229 @@ ${text}`;
     showSubscribeNotice(`Subscribed ${subscribed}` + (failed ? `, ${failed} Failed` : ""));
   }
 
+  // src/steam.js
+  var ITEM_URL_PREFIX = "https://steamcommunity.com/sharedfiles/filedetails/?id=";
+
+  // src/details.js
+  var DETAILS_API_URL = "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/";
+  var DETAILS_BATCH = 100;
+  var DETAILS_COLUMNS = [
+    "id",
+    "appid",
+    "title",
+    "updated",
+    "size_bytes",
+    "subscriptions",
+    "favorites",
+    "tags",
+    "url"
+  ];
+  var itemDetails = /* @__PURE__ */ new Map();
+  function detailsRow(item) {
+    const d = itemDetails.get(item.id);
+    return {
+      id: item.id,
+      appid: d ? d.consumer_app_id : item.appid ?? "",
+      title: d ? d.title : item.title ?? "",
+      updated: d ? new Date(d.time_updated * 1e3).toISOString() : "",
+      size_bytes: d ? Number(d.file_size) : "",
+      subscriptions: d ? d.subscriptions : "",
+      favorites: d ? d.favorited : "",
+      tags: d ? d.tags.map((tag) => tag.tag).join(",") : "",
+      url: ITEM_URL_PREFIX + item.id
+    };
+  }
+  async function fetchDetails(items, report) {
+    const missing = items.filter((item) => !itemDetails.has(item.id));
+    for (let start = 0; start < missing.length; start += DETAILS_BATCH) {
+      const batch = missing.slice(start, start + DETAILS_BATCH);
+      const body = new URLSearchParams({ itemcount: String(batch.length) });
+      batch.forEach((item, index) => body.set(`publishedfileids[${index}]`, item.id));
+      const response = await fetch(DETAILS_API_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body
+      });
+      if (!response.ok) throw new Error(`Steam Web API answered HTTP ${response.status}`);
+      const { response: data } = await response.json();
+      for (const item of batch) itemDetails.set(item.id, null);
+      for (const d of data.publishedfiledetails) {
+        if (d.result === 1) itemDetails.set(d.publishedfileid, d);
+      }
+      report(`Fetching Details ${Math.min(start + batch.length, missing.length)}/${missing.length}`);
+    }
+  }
+
+  // src/number-formats.js
+  var COMPACT_NUMBER = new Intl.NumberFormat("en", { notation: "compact" });
+  var FULL_NUMBER = new Intl.NumberFormat("en");
+
+  // src/compare.js
+  var compareSelection = /* @__PURE__ */ new Map();
+  var compareSort = null;
+  var COMPARE_COLUMNS = {
+    title: { label: "Item", value: (d, item) => d?.title || item.title || item.id, ascendingFirst: true },
+    updated: {
+      label: "Updated",
+      value: (d) => d?.time_updated ?? null,
+      format: (seconds) => new Date(seconds * 1e3).toLocaleDateString()
+    },
+    size: {
+      label: "Size",
+      value: (d) => d ? Number(d.file_size) : null,
+      format: (bytes) => `${(bytes / 1e6).toFixed(1)} MB`
+    },
+    subscribers: { label: "Subscribers", value: (d) => d?.subscriptions ?? null, format: FULL_NUMBER.format },
+    kept: {
+      label: "Share kept",
+      value: (d) => d?.lifetime_subscriptions > 0 ? d.subscriptions / d.lifetime_subscriptions : null,
+      format: (share) => `${Math.floor(share * 100)}%`
+    },
+    favourites: { label: "Favourites", value: (d) => d?.favorited ?? null, format: FULL_NUMBER.format },
+    perDay: {
+      label: "Subscribers/day",
+      value: (d) => d?.time_created ? d.subscriptions / Math.max(1, (Date.now() / 1e3 - d.time_created) / 86400) : null,
+      format: (count) => Math.round(count).toString()
+    }
+  };
+  function compareValue(column, item) {
+    return COMPARE_COLUMNS[column].value(itemDetails.get(item.id), item);
+  }
+  function toggleCompare(item) {
+    if (!compareSelection.delete(item.id)) compareSelection.set(item.id, item);
+    hooks.applyFilter();
+  }
+  function comparedItems() {
+    const items = [...compareSelection.values()];
+    if (!compareSort) return items;
+    const { column, descending } = compareSort;
+    const values = new Map(items.map((item) => [item, compareValue(column, item)]));
+    return items.sort((a, b) => {
+      const av = values.get(a);
+      const bv = values.get(b);
+      if (av === null || bv === null) return (av === null) - (bv === null);
+      const order = typeof av === "string" ? av.localeCompare(bv) : av - bv;
+      return descending ? -order : order;
+    });
+  }
+  function changeCompareSort(column) {
+    const descending = !COMPARE_COLUMNS[column].ascendingFirst;
+    if (compareSort?.column !== column) compareSort = { column, descending };
+    else if (compareSort.descending === descending) compareSort = { column, descending: !descending };
+    else compareSort = null;
+  }
+  function moveCompared(id, index) {
+    const items = comparedItems().filter((item) => item.id !== id);
+    items.splice(Math.max(0, index), 0, compareSelection.get(id));
+    compareSort = null;
+    compareSelection.clear();
+    for (const item of items) compareSelection.set(item.id, item);
+  }
+
+  // src/icons.js
+  var ICON_PATHS = {
+    filter: '<path d="M3 4h18l-7 8v6l-4 2v-8z"/>',
+    settings: '<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/>',
+    open: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/>',
+    review: '<rect x="3" y="5" width="12" height="14" rx="1"/><path d="M18 7v10M21 9v6"/>',
+    eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
+    compare: '<rect x="3" y="4" width="7" height="16" rx="1"/><rect x="14" y="4" width="7" height="16" rx="1"/>',
+    grip: '<path d="M9 5v.01M15 5v.01M9 12v.01M15 12v.01M9 19v.01M15 19v.01" stroke-width="3"/>',
+    note: '<path d="M4 20l4-1L19 8l-3-3L5 16z"/><path d="m13 6 3 3"/>',
+    hide: '<path d="m3 3 18 18M10.5 10.5a3 3 0 0 0 4 4M6.2 6.2C3.6 8 2 12 2 12s3.5 7 10 7c1.9 0 3.6-.6 5-1.4M12 5c6.5 0 10 7 10 7s-.8 1.7-2.3 3.3"/>',
+    resume: '<path d="m7 4 12 8-12 8z"/>',
+    next: '<path d="m5 5 9 7-9 7zM19 5v14"/>',
+    finish: '<path d="m5 12 5 5 9-10"/>',
+    stop: '<path d="m6 6 12 12M18 6 6 18"/>',
+    reject: '<circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/>',
+    later: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>',
+    subscribe: '<path d="M6 3h12v18l-6-4-6 4z"/><path d="M9 8h6M12 5v6"/>',
+    subscribed: '<path d="M6 3h12v18l-6-4-6 4z"/><path d="m9 9 2 2 4-4"/>',
+    copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
+    sort: '<path d="M8 5v14m0 0-4-4m4 4 4-4M16 19V5m0 0-4 4m4-4 4 4"/>',
+    pages: '<rect x="7" y="5" width="13" height="16" rx="1"/><path d="M4 18V3h10M11 10h5M11 14h5"/>',
+    rail: '<rect x="3" y="3" width="5" height="18" rx="1"/><path d="M12 6h9M12 12h9M12 18h9"/>',
+    move: '<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>',
+    wide: '<rect x="2" y="5" width="20" height="14" rx="1"/><path d="M6 9h12M6 13h8"/>',
+    collapse: '<path d="m6 9 6 6 6-6"/>',
+    expand: '<path d="m6 15 6-6 6 6"/>'
+  };
+  function icon(name) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.classList.add("swh-icon");
+    svg.innerHTML = ICON_PATHS[name];
+    return svg;
+  }
+
+  // src/dom.js
+  function downloadJson(name, data) {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1e3);
+  }
+  function pickJsonFile() {
+    return new Promise((resolve) => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = ".json,application/json";
+      input.addEventListener("change", async () => {
+        try {
+          resolve(JSON.parse(await input.files[0].text()));
+        } catch {
+          resolve(null);
+        }
+      });
+      input.click();
+    });
+  }
+  function makeDialogButton(name, text, onClick) {
+    const control = document.createElement("button");
+    control.type = "button";
+    if (name) control.id = `hide-subscribed-${name}`;
+    control.className = "swh-review-button";
+    control.textContent = text;
+    control.addEventListener("click", onClick);
+    return control;
+  }
+  function makeDialog(name, heading, closeLabel) {
+    const dialog = document.createElement("dialog");
+    dialog.id = `hide-subscribed-${name}`;
+    dialog.className = "swh-dialog";
+    dialog.title = "";
+    const title = document.createElement("strong");
+    title.id = `${dialog.id}-title`;
+    title.className = "swh-dialog-title";
+    title.textContent = heading;
+    dialog.setAttribute("aria-labelledby", title.id);
+    const close = makeDialogButton(`${name}-close`, "", () => dialog.close());
+    close.append(icon("stop"));
+    setControlLabel(close, closeLabel);
+    const row = document.createElement("div");
+    row.className = "swh-dialog-row";
+    row.append(title, close);
+    dialog.append(row);
+    return { dialog, title };
+  }
+  function setControlLabel(control, text) {
+    if (control.title === text) return;
+    control.title = text;
+    control.setAttribute("aria-label", text);
+  }
+  function setText(element, text) {
+    if (element.textContent !== text) element.textContent = text;
+  }
+  function setControlDisabled(control, disabled) {
+    if (control.disabled !== disabled) control.disabled = disabled;
+  }
+  function setTitle(element, title) {
+    if (element.title !== title) element.title = title;
+  }
+
   // src/bbcode.js
   function webUrl(value) {
     try {
@@ -451,243 +674,6 @@ ${text}`;
     }
     addText(source.length);
     return root;
-  }
-
-  // src/steam.js
-  var ITEM_URL_PREFIX = "https://steamcommunity.com/sharedfiles/filedetails/?id=";
-
-  // src/details.js
-  var DETAILS_API_URL = "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/";
-  var DETAILS_BATCH = 100;
-  var DETAILS_COLUMNS = [
-    "id",
-    "appid",
-    "title",
-    "updated",
-    "size_bytes",
-    "subscriptions",
-    "favorites",
-    "tags",
-    "url"
-  ];
-  var itemDetails = /* @__PURE__ */ new Map();
-  function detailsRow(item) {
-    const d = itemDetails.get(item.id);
-    return {
-      id: item.id,
-      appid: d ? d.consumer_app_id : item.appid ?? "",
-      title: d ? d.title : item.title ?? "",
-      updated: d ? new Date(d.time_updated * 1e3).toISOString() : "",
-      size_bytes: d ? Number(d.file_size) : "",
-      subscriptions: d ? d.subscriptions : "",
-      favorites: d ? d.favorited : "",
-      tags: d ? d.tags.map((tag) => tag.tag).join(",") : "",
-      url: ITEM_URL_PREFIX + item.id
-    };
-  }
-  async function fetchDetails(items, report) {
-    const missing = items.filter((item) => !itemDetails.has(item.id));
-    for (let start = 0; start < missing.length; start += DETAILS_BATCH) {
-      const batch = missing.slice(start, start + DETAILS_BATCH);
-      const body = new URLSearchParams({ itemcount: String(batch.length) });
-      batch.forEach((item, index) => body.set(`publishedfileids[${index}]`, item.id));
-      const response = await fetch(DETAILS_API_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body
-      });
-      if (!response.ok) throw new Error(`Steam Web API answered HTTP ${response.status}`);
-      const { response: data } = await response.json();
-      for (const item of batch) itemDetails.set(item.id, null);
-      for (const d of data.publishedfiledetails) {
-        if (d.result === 1) itemDetails.set(d.publishedfileid, d);
-      }
-      report(`Fetching Details ${Math.min(start + batch.length, missing.length)}/${missing.length}`);
-    }
-  }
-
-  // src/icons.js
-  var ICON_PATHS = {
-    filter: '<path d="M3 4h18l-7 8v6l-4 2v-8z"/>',
-    settings: '<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/>',
-    open: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/>',
-    review: '<rect x="3" y="5" width="12" height="14" rx="1"/><path d="M18 7v10M21 9v6"/>',
-    eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
-    compare: '<rect x="3" y="4" width="7" height="16" rx="1"/><rect x="14" y="4" width="7" height="16" rx="1"/>',
-    note: '<path d="M4 20l4-1L19 8l-3-3L5 16z"/><path d="m13 6 3 3"/>',
-    hide: '<path d="m3 3 18 18M10.5 10.5a3 3 0 0 0 4 4M6.2 6.2C3.6 8 2 12 2 12s3.5 7 10 7c1.9 0 3.6-.6 5-1.4M12 5c6.5 0 10 7 10 7s-.8 1.7-2.3 3.3"/>',
-    resume: '<path d="m7 4 12 8-12 8z"/>',
-    next: '<path d="m5 5 9 7-9 7zM19 5v14"/>',
-    finish: '<path d="m5 12 5 5 9-10"/>',
-    stop: '<path d="m6 6 12 12M18 6 6 18"/>',
-    reject: '<circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/>',
-    later: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>',
-    subscribe: '<path d="M6 3h12v18l-6-4-6 4z"/><path d="M9 8h6M12 5v6"/>',
-    subscribed: '<path d="M6 3h12v18l-6-4-6 4z"/><path d="m9 9 2 2 4-4"/>',
-    copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
-    sort: '<path d="M8 5v14m0 0-4-4m4 4 4-4M16 19V5m0 0-4 4m4-4 4 4"/>',
-    pages: '<rect x="7" y="5" width="13" height="16" rx="1"/><path d="M4 18V3h10M11 10h5M11 14h5"/>',
-    rail: '<rect x="3" y="3" width="5" height="18" rx="1"/><path d="M12 6h9M12 12h9M12 18h9"/>',
-    move: '<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>',
-    wide: '<rect x="2" y="5" width="20" height="14" rx="1"/><path d="M6 9h12M6 13h8"/>',
-    collapse: '<path d="m6 9 6 6 6-6"/>',
-    expand: '<path d="m6 15 6-6 6 6"/>'
-  };
-  function icon(name) {
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("aria-hidden", "true");
-    svg.classList.add("swh-icon");
-    svg.innerHTML = ICON_PATHS[name];
-    return svg;
-  }
-
-  // src/dom.js
-  function downloadJson(name, data) {
-    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = name;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1e3);
-  }
-  function pickJsonFile() {
-    return new Promise((resolve) => {
-      const input = document.createElement("input");
-      input.type = "file";
-      input.accept = ".json,application/json";
-      input.addEventListener("change", async () => {
-        try {
-          resolve(JSON.parse(await input.files[0].text()));
-        } catch {
-          resolve(null);
-        }
-      });
-      input.click();
-    });
-  }
-  function makeDialogButton(name, text, onClick) {
-    const control = document.createElement("button");
-    control.type = "button";
-    if (name) control.id = `hide-subscribed-${name}`;
-    control.className = "swh-review-button";
-    control.textContent = text;
-    control.addEventListener("click", onClick);
-    return control;
-  }
-  function makeDialog(name, heading, closeLabel) {
-    const dialog = document.createElement("dialog");
-    dialog.id = `hide-subscribed-${name}`;
-    dialog.className = "swh-dialog";
-    dialog.title = "";
-    const title = document.createElement("strong");
-    title.id = `${dialog.id}-title`;
-    title.className = "swh-dialog-title";
-    title.textContent = heading;
-    dialog.setAttribute("aria-labelledby", title.id);
-    const close = makeDialogButton(`${name}-close`, "", () => dialog.close());
-    close.append(icon("stop"));
-    setControlLabel(close, closeLabel);
-    const row = document.createElement("div");
-    row.className = "swh-dialog-row";
-    row.append(title, close);
-    dialog.append(row);
-    return { dialog, title };
-  }
-  function setControlLabel(control, text) {
-    if (control.title === text) return;
-    control.title = text;
-    control.setAttribute("aria-label", text);
-  }
-  function setText(element, text) {
-    if (element.textContent !== text) element.textContent = text;
-  }
-  function setControlDisabled(control, disabled) {
-    if (control.disabled !== disabled) control.disabled = disabled;
-  }
-  function setTitle(element, title) {
-    if (element.title !== title) element.title = title;
-  }
-
-  // src/number-formats.js
-  var COMPACT_NUMBER = new Intl.NumberFormat("en", { notation: "compact" });
-  var FULL_NUMBER = new Intl.NumberFormat("en");
-
-  // src/compare.js
-  var COMPARE_MAX = 3;
-  var compareSelection = /* @__PURE__ */ new Map();
-  var compareDialog = null;
-  var compareBody = null;
-  function toggleCompare(item) {
-    if (compareSelection.has(item.id)) compareSelection.delete(item.id);
-    else if (compareSelection.size < COMPARE_MAX) compareSelection.set(item.id, item);
-    hooks.applyFilter();
-    if (compareDialog?.open) renderCompare();
-  }
-  function compareRow(label, value) {
-    return { label, value };
-  }
-  function renderCompare(progress = "") {
-    const items = [...compareSelection.values()];
-    const rows = [
-      compareRow("Updated", (d) => d ? new Date(d.time_updated * 1e3).toLocaleDateString() : "?"),
-      compareRow("Size", (d) => d ? `${(Number(d.file_size) / 1e6).toFixed(1)} MB` : "?"),
-      compareRow("Subscribers", (d) => d ? FULL_NUMBER.format(d.subscriptions) : "?"),
-      compareRow(
-        "Share kept",
-        (d) => d && d.lifetime_subscriptions > 0 ? `${Math.floor(d.subscriptions / d.lifetime_subscriptions * 100)}%` : "?"
-      ),
-      compareRow("Favourites", (d) => d ? FULL_NUMBER.format(d.favorited) : "?"),
-      compareRow(
-        "Subscribers/day",
-        (d) => d && d.time_created ? Math.round(d.subscriptions / Math.max(1, (Date.now() / 1e3 - d.time_created) / 86400)).toString() : "?"
-      )
-    ];
-    const table = document.createElement("table");
-    table.className = "swh-compare-table";
-    const head = document.createElement("tr");
-    head.append(document.createElement("th"));
-    for (const item of items) {
-      const th = document.createElement("th");
-      const link = bbLink(ITEM_URL_PREFIX + item.id);
-      const d = itemDetails.get(item.id);
-      link.textContent = d?.title || item.title || item.id;
-      const remove = makeDialogButton("", "✕", () => toggleCompare(item));
-      setControlLabel(remove, `Remove ${d?.title || item.title || item.id} from the comparison`);
-      th.append(link, " ", remove);
-      head.append(th);
-    }
-    table.append(head);
-    for (const { label, value } of rows) {
-      const tr = document.createElement("tr");
-      const th = document.createElement("th");
-      th.textContent = label;
-      tr.append(th);
-      for (const item of items) {
-        const td = document.createElement("td");
-        td.textContent = value(itemDetails.get(item.id));
-        tr.append(td);
-      }
-      table.append(tr);
-    }
-    compareBody.replaceChildren(table);
-    if (progress) compareBody.append(progress);
-  }
-  async function openCompare() {
-    compareDialog.showModal();
-    try {
-      await fetchDetails([...compareSelection.values()], renderCompare);
-    } catch (error) {
-      console.error("[HideSubscribed] fetching comparison details failed:", error);
-    }
-    renderCompare();
-  }
-  function createCompareDialog() {
-    compareDialog = makeDialog("compare", "Compare Items", "Close the comparison").dialog;
-    compareBody = document.createElement("div");
-    compareBody.className = "swh-dialog-body";
-    compareDialog.append(compareBody);
-    return compareDialog;
   }
 
   // src/item-notes.js
@@ -1754,6 +1740,7 @@ ${text}`;
   }
 
   // src/card-actions.js
+  var COMPARE_LABEL = "Pick this item for the comparison";
   function cardAction(name, iconName, title, onClick) {
     const control = document.createElement("button");
     control.type = "button";
@@ -1778,12 +1765,7 @@ ${text}`;
       actions.className = "swh-card-actions";
       actions.append(
         cardAction("note", "note", "Add a private note or tags to this item", () => openNoteEditor(actions.item)),
-        cardAction(
-          "compare",
-          "compare",
-          "Compare this item with up to two others",
-          () => toggleCompare(actions.item)
-        ),
+        cardAction("compare", "compare", COMPARE_LABEL, () => toggleCompare(actions.item)),
         cardAction(
           "preview",
           "eye",
@@ -1804,11 +1786,7 @@ ${text}`;
     const compare = actions.querySelector('[data-action="compare"]');
     const selected = compareSelection.has(item.id);
     compare.classList.toggle("swh-active", selected);
-    setControlLabel(
-      compare,
-      selected ? "Remove this item from the comparison" : "Compare this item with up to two others"
-    );
-    setControlDisabled(compare, !selected && compareSelection.size >= COMPARE_MAX);
+    setControlLabel(compare, selected ? "Remove this item from the comparison" : COMPARE_LABEL);
     actions.querySelector('[data-action="note"]').classList.toggle("swh-active", itemNotes.has(item.id));
   }
 
@@ -2607,6 +2585,131 @@ ${text}`;
     collectionBody.className = "swh-dialog-body";
     collectionDialog.append(collectionBody);
     return collectionDialog;
+  }
+
+  // src/compare-dialog.js
+  var compareDialog = null;
+  var compareBody = null;
+  var draggedRow = null;
+  function renderCompare(progress = "") {
+    if (draggedRow) return;
+    const focusKey = compareBody.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+    const table = document.createElement("table");
+    table.className = "swh-compare-table";
+    const head = document.createElement("thead");
+    const headRow = document.createElement("tr");
+    headRow.append(...Object.keys(COMPARE_COLUMNS).map(columnHeader));
+    head.append(headRow);
+    const rows = document.createElement("tbody");
+    rows.append(...comparedItems().map(itemRow));
+    rows.addEventListener("dragover", dragOver);
+    rows.addEventListener("dragenter", dragOver);
+    rows.addEventListener("drop", (event) => event.preventDefault());
+    table.append(head, rows);
+    compareBody.replaceChildren(table, progress);
+    if (focusKey) compareBody.querySelector(`[data-key="${focusKey}"]`)?.focus();
+  }
+  function columnHeader(column) {
+    const { label } = COMPARE_COLUMNS[column];
+    const cell = document.createElement("th");
+    cell.scope = "col";
+    const sort = document.createElement("button");
+    sort.type = "button";
+    sort.dataset.key = `sort-${column}`;
+    sort.textContent = label;
+    sort.title = "Sort by this; click again to reverse, once more for your own order";
+    if (compareSort?.column === column) {
+      cell.setAttribute("aria-sort", compareSort.descending ? "descending" : "ascending");
+      sort.textContent += compareSort.descending ? " ▼" : " ▲";
+    }
+    sort.addEventListener("click", () => {
+      changeCompareSort(column);
+      renderCompare();
+    });
+    cell.append(sort);
+    return cell;
+  }
+  function itemRow(item) {
+    const row = document.createElement("tr");
+    const title = compareValue("title", item);
+    const link = bbLink(ITEM_URL_PREFIX + item.id);
+    link.textContent = title;
+    const remove = makeDialogButton("", "✕", () => {
+      toggleCompare(item);
+      renderCompare();
+    });
+    setControlLabel(remove, `Remove ${title} from the comparison`);
+    const name = document.createElement("div");
+    name.append(moveHandle(row, item, title), link, remove);
+    const nameCell = document.createElement("th");
+    nameCell.scope = "row";
+    nameCell.append(name);
+    row.append(nameCell);
+    for (const [column, { format }] of Object.entries(COMPARE_COLUMNS)) {
+      if (column === "title") continue;
+      const value = compareValue(column, item);
+      const cell = document.createElement("td");
+      cell.textContent = value === null ? "?" : format(value);
+      row.append(cell);
+    }
+    return row;
+  }
+  function moveHandle(row, item, title) {
+    const handle = document.createElement("span");
+    handle.className = "swh-compare-handle";
+    handle.setAttribute("role", "button");
+    handle.tabIndex = 0;
+    handle.draggable = true;
+    handle.dataset.key = `move-${item.id}`;
+    handle.append(icon("grip"));
+    setControlLabel(handle, `Move ${title}: drag it, or press the up and down arrow keys`);
+    handle.addEventListener("keydown", (event) => {
+      const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+      if (!step) return;
+      event.preventDefault();
+      moveCompared(item.id, row.sectionRowIndex + step);
+      renderCompare();
+    });
+    handle.addEventListener("dragstart", (event) => {
+      draggedRow = row;
+      row.classList.add("swh-dragged");
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", title);
+      event.dataTransfer.setDragImage(row, 0, 0);
+    });
+    handle.addEventListener("dragend", (event) => {
+      draggedRow = null;
+      if (event.dataTransfer.dropEffect !== "none") moveCompared(item.id, row.sectionRowIndex);
+      renderCompare();
+    });
+    return handle;
+  }
+  function dragOver(event) {
+    if (!draggedRow) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    const row = event.target.closest("tr");
+    if (!row || row === draggedRow) return;
+    const { top, height } = row.getBoundingClientRect();
+    if (event.clientY > top + height / 2) row.after(draggedRow);
+    else row.before(draggedRow);
+  }
+  async function openCompare() {
+    renderCompare();
+    compareDialog.showModal();
+    try {
+      await fetchDetails([...compareSelection.values()], renderCompare);
+    } catch (error) {
+      console.error("[HideSubscribed] fetching comparison details failed:", error);
+    }
+    renderCompare();
+  }
+  function createCompareDialog() {
+    compareDialog = makeDialog("compare-items", "Compare Items", "Close the comparison").dialog;
+    compareBody = document.createElement("div");
+    compareBody.className = "swh-dialog-body";
+    compareDialog.append(compareBody);
+    return compareDialog;
   }
 
   // src/list-actions.js
@@ -3738,19 +3841,70 @@ ${text}`;
 				color: #1b2838;
 				background: #e5b143;
 			}
+			#hide-subscribed-container #hide-subscribed-compare-items {
+				width: min(920px, calc(100vw - 32px));
+			}
 			#hide-subscribed-container .swh-compare-table {
-				border-collapse: collapse;
+				border-collapse: separate;
+				border-spacing: 0;
 				font-size: 12px;
 			}
 			#hide-subscribed-container .swh-compare-table th,
 			#hide-subscribed-container .swh-compare-table td {
 				padding: 4px 8px;
-				text-align: left;
-				vertical-align: top;
-				border-bottom: 1px solid #2a475e;
-			}
-			#hide-subscribed-container .swh-compare-table td {
 				color: #c6d4df;
+				background: #1b2838;
+				border-bottom: 1px solid #2a475e;
+				white-space: nowrap;
+			}
+			#hide-subscribed-container .swh-compare-table td,
+			#hide-subscribed-container .swh-compare-table thead th {
+				text-align: right;
+				font-variant-numeric: tabular-nums;
+			}
+			#hide-subscribed-container .swh-compare-table thead th {
+				position: sticky;
+				top: 0;
+				z-index: 1;
+			}
+			#hide-subscribed-container .swh-compare-table th:first-child {
+				position: sticky;
+				left: 0;
+				text-align: left;
+			}
+			#hide-subscribed-container .swh-compare-table thead th:first-child {
+				z-index: 2;
+			}
+			#hide-subscribed-container .swh-compare-table thead button {
+				padding: 0;
+				color: inherit;
+				background: none;
+				border: none;
+				font: inherit;
+				cursor: pointer;
+			}
+			#hide-subscribed-container .swh-compare-table tbody th > div {
+				display: flex;
+				align-items: center;
+				gap: 8px;
+				width: min(340px, 45vw);
+				white-space: normal;
+			}
+			#hide-subscribed-container .swh-compare-table a {
+				flex: 1;
+				color: #67c1f5;
+				overflow-wrap: anywhere;
+			}
+			#hide-subscribed-container .swh-compare-handle {
+				cursor: grab;
+			}
+			#hide-subscribed-container .swh-compare-handle .swh-icon {
+				display: block;
+				width: 16px;
+				height: 16px;
+			}
+			#hide-subscribed-container .swh-dragged {
+				opacity: 0.5;
 			}
 			#hide-subscribed-container .swh-note-input {
 				box-sizing: border-box;

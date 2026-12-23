@@ -113,8 +113,9 @@ The panel offers these actions:
 Hovering or keyboard-focusing a card reveals small icon buttons: add a private note, pick the item for comparison,
 preview it on its own, or mark it **Not interested** without starting a review.
 
-- **Compare (N)** shows up to three picked items side by side: last update, size, subscribers, favourites and the
-  ratios.
+- **Compare (N)** lists any number of picked items in a table, one row each: last update, size, subscribers, favourites
+  and the ratios. Click a column to sort by it, again to reverse, and once more for your own order. Set that order by
+  dragging a row's handle, or focus the handle and press **↑**/**↓**.
 - **Notes & Tags (N)** stores private notes and tags per item, shown on its cards, with JSON export and import for
   backup.
 - **Hide Rules (N)** hides items for good by title or description keyword, or by author Steam ID. **Hide Author** in

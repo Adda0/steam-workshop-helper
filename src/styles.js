@@ -423,19 +423,70 @@ export const PANEL_CSS = `
 				color: #1b2838;
 				background: #e5b143;
 			}
+			#hide-subscribed-container #hide-subscribed-compare-items {
+				width: min(920px, calc(100vw - 32px));
+			}
 			#hide-subscribed-container .swh-compare-table {
-				border-collapse: collapse;
+				border-collapse: separate;
+				border-spacing: 0;
 				font-size: 12px;
 			}
 			#hide-subscribed-container .swh-compare-table th,
 			#hide-subscribed-container .swh-compare-table td {
 				padding: 4px 8px;
-				text-align: left;
-				vertical-align: top;
-				border-bottom: 1px solid #2a475e;
-			}
-			#hide-subscribed-container .swh-compare-table td {
 				color: #c6d4df;
+				background: #1b2838;
+				border-bottom: 1px solid #2a475e;
+				white-space: nowrap;
+			}
+			#hide-subscribed-container .swh-compare-table td,
+			#hide-subscribed-container .swh-compare-table thead th {
+				text-align: right;
+				font-variant-numeric: tabular-nums;
+			}
+			#hide-subscribed-container .swh-compare-table thead th {
+				position: sticky;
+				top: 0;
+				z-index: 1;
+			}
+			#hide-subscribed-container .swh-compare-table th:first-child {
+				position: sticky;
+				left: 0;
+				text-align: left;
+			}
+			#hide-subscribed-container .swh-compare-table thead th:first-child {
+				z-index: 2;
+			}
+			#hide-subscribed-container .swh-compare-table thead button {
+				padding: 0;
+				color: inherit;
+				background: none;
+				border: none;
+				font: inherit;
+				cursor: pointer;
+			}
+			#hide-subscribed-container .swh-compare-table tbody th > div {
+				display: flex;
+				align-items: center;
+				gap: 8px;
+				width: min(340px, 45vw);
+				white-space: normal;
+			}
+			#hide-subscribed-container .swh-compare-table a {
+				flex: 1;
+				color: #67c1f5;
+				overflow-wrap: anywhere;
+			}
+			#hide-subscribed-container .swh-compare-handle {
+				cursor: grab;
+			}
+			#hide-subscribed-container .swh-compare-handle .swh-icon {
+				display: block;
+				width: 16px;
+				height: 16px;
+			}
+			#hide-subscribed-container .swh-dragged {
+				opacity: 0.5;
 			}
 			#hide-subscribed-container .swh-note-input {
 				box-sizing: border-box;
