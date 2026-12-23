@@ -1012,6 +1012,10 @@
 		control.setAttribute('aria-label', text);
 	}
 
+	function setText(element, text) {
+		if (element.textContent !== text) element.textContent = text;
+	}
+
 	function setControlDisabled(control, disabled) {
 		if (control.disabled !== disabled) control.disabled = disabled;
 	}
@@ -1183,8 +1187,8 @@
 	}
 
 	function setDetailsStatus(text) {
-		detailsStatus.textContent = text;
-		if (railDetailsStatus) railDetailsStatus.textContent = text;
+		setText(detailsStatus, text);
+		if (railDetailsStatus) setText(railDetailsStatus, text);
 		updateRailButtons();
 	}
 
@@ -1241,7 +1245,7 @@
 		if (detailsStatus.textContent) viewLabels.push(detailsStatus.textContent);
 		setControlLabel(railButtons.viewConfig, `Sort and filter by details: ${viewLabels.join(', ')}`);
 		setControlLabel(railButtons.collectConfig, `Page collection: ${collectButton.textContent}`);
-		if (railCollectButton) railCollectButton.textContent = collectButton.textContent;
+		if (railCollectButton) setText(railCollectButton, collectButton.textContent);
 		if (railForgetButton) railForgetButton.style.display = collectedPages > 0 ? '' : 'none';
 	}
 
@@ -1285,7 +1289,7 @@
 
 	function updateOpenButton() {
 		if (!openButton) return;
-		openButton.textContent = `Open Listed Items (${listedItems.length})`;
+		setText(openButton, `Open Listed Items (${listedItems.length})`);
 		openButton.style.display = listedItems.length === 0 ? 'none' : '';
 		updateRailButtons();
 	}
@@ -1293,10 +1297,11 @@
 	function updateSubscribeAllButton() {
 		if (!subscribeAllButton) return;
 		const remaining = listedItems.filter((item) => !item.subscribed).length;
-		subscribeAllButton.textContent = subscribing
-			? subscribeProgress
-			: subscribeNotice || `Subscribe to Listed (${remaining})`;
-		subscribeAllButton.disabled = subscribing || remaining === 0;
+		setText(
+			subscribeAllButton,
+			subscribing ? subscribeProgress : subscribeNotice || `Subscribe to Listed (${remaining})`,
+		);
+		setControlDisabled(subscribeAllButton, subscribing || remaining === 0);
 		subscribeAllButton.style.display = remaining === 0 && !subscribing && !subscribeNotice ? 'none' : '';
 		updateRailButtons();
 	}
@@ -1304,10 +1309,10 @@
 	function updateCopyButton() {
 		if (!copyButton) return;
 		const format = COPY_FORMATS[copyFormat];
-		copyButton.textContent = `Copy Listed ${format.noun} (${listedItems.length})`;
+		setText(copyButton, `Copy Listed ${format.noun} (${listedItems.length})`);
 		formatSelect.value = copyFormat;
 		titlesToggle.checked = copyTitles;
-		titlesToggle.disabled = !format.titles;
+		setControlDisabled(titlesToggle, !format.titles);
 		copyRow.style.display = listedItems.length === 0 ? 'none' : 'flex';
 		updateRailButtons();
 	}
@@ -1331,10 +1336,9 @@
 		updateContent();
 		let text = itemCount === 0 ? 'no items found' : `${subscribedCount}/${itemCount} subscribed`;
 		if (collectedPages > 0) text += ` on ${collectedPages + 1} pages`;
-		if (status.textContent !== text) status.textContent = text;
-		panel.title = text;
-		const count = `${subscribedCount}/${itemCount}`;
-		if (railFilterCount.textContent !== count) railFilterCount.textContent = count;
+		setText(status, text);
+		if (panel.title !== text) panel.title = text;
+		setText(railFilterCount, `${subscribedCount}/${itemCount}`);
 		updateRailButtons();
 	}
 
@@ -1366,17 +1370,19 @@
 	function updateCollectButtons() {
 		if (!collectButton) return;
 		if (!collecting) {
-			collectButton.textContent =
-				collectNotice || `Add Next ${collectCount} ${collectCount === 1 ? 'Page' : 'Pages'}`;
+			setText(
+				collectButton,
+				collectNotice || `Add Next ${collectCount} ${collectCount === 1 ? 'Page' : 'Pages'}`,
+			);
 			forgetButton.style.display = collectedPages > 0 ? '' : 'none';
 		}
-		if (railCollectButton) railCollectButton.textContent = collectButton.textContent;
+		if (railCollectButton) setText(railCollectButton, collectButton.textContent);
 		if (railForgetButton) railForgetButton.style.display = collectedPages > 0 ? '' : 'none';
 		updateRailButtons();
 	}
 
 	function updateButton() {
-		button.textContent = filterEnabled ? 'Show All Items' : FILTER_MODES[filterMode].button;
+		setText(button, filterEnabled ? 'Show All Items' : FILTER_MODES[filterMode].button);
 		button.style.background = filterEnabled ? '#5c7e10' : '#67c1f5';
 		if (modeSelect) modeSelect.value = filterMode;
 		updateRailButtons();
