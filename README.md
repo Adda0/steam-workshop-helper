@@ -2,6 +2,19 @@
 
 A userscript that hides Steam Workshop items you are already subscribed to, so browsing shows only what is new to you.
 
+## Panel layouts
+
+The header offers three layouts, remembered across pages:
+
+- **Wide** shows the full controls described below.
+- **Collapsed** leaves only the status line and layout controls.
+- **Icon side panel** is a tall, slim rail of one-click actions with explanatory mouse-over tooltips. Filter mode,
+  copy options, sorting/update age and page collection open in small popovers beside the rail instead of taking
+  space in it. Press **Escape** or click elsewhere to close a popover. Unavailable actions stay in place but are
+  disabled, and the rail scrolls when the viewport is too short for every icon.
+
+## List actions
+
 A small panel in the bottom-left corner offers these actions:
 
 - **Hide Subscribed Items / Show All Items** toggles the filter. The drop-down next to it picks what the filter does:
@@ -10,8 +23,7 @@ A small panel in the bottom-left corner offers these actions:
   - **Only subscribed** does the opposite and hides everything you are _not_ subscribed to.
 
   Both settings are remembered across pages, and items you subscribe to while the filter is on are filtered right away.
-  The panel's header shows how many items on the page you are subscribed to (`3/30 subscribed`); the **−** / **+**
-  button next to it collapses the panel to just that line and back, remembered across pages.
+  The panel's header shows how many items on the page you are subscribed to (`3/30 subscribed`).
 
 - **Open Listed Items (N)** opens the `N` items the filter keeps in new tabs: all items while it is off, otherwise the
   unsubscribed ones (or the subscribed ones in **Only subscribed** mode; dimmed items are not listed). Your browser may

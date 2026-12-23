@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.9.0
-// @description  Hides, dims or singles out Steam Workshop items you're subscribed to on browse pages, user workshop lists and collections; opens, copies or subscribes to all listed items, across pages too; copies item details as CSV/JSON via the Steam Web API and sorts or filters items by update date, subscribers or size; shows a subscribe button on item pages
+// @version      2.10.0
+// @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, copy or subscribe to listed items across pages; copy Web API details and sort/filter by them; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
 // @homepageURL  https://github.com/Adda0/steam-workshop-helper
@@ -216,7 +216,9 @@
 	let filterEnabled = GM_getValue(STORAGE_KEY, false);
 	let filterMode = GM_getValue(FILTER_MODE_KEY, 'hide');
 	if (!Object.hasOwn(FILTER_MODES, filterMode)) filterMode = 'hide';
-	let collapsed = GM_getValue(COLLAPSED_KEY, false);
+	const PANEL_MODE_KEY = 'panelMode';
+	let panelMode = GM_getValue(PANEL_MODE_KEY, GM_getValue(COLLAPSED_KEY, false) ? 'collapsed' : 'wide');
+	if (!['wide', 'collapsed', 'rail'].includes(panelMode)) panelMode = 'wide';
 	let copyFormat = GM_getValue(COPY_FORMAT_KEY, 'ids');
 	if (!Object.hasOwn(COPY_FORMATS, copyFormat)) copyFormat = 'ids';
 	let copyTitles = GM_getValue(COPY_TITLES_KEY, false);
@@ -225,6 +227,8 @@
 	let panel = null;
 	let button = null;
 	let openButton = null;
+	let modeSelect = null;
+	let formatSelect = null;
 	let copyRow = null;
 	let copyButton = null;
 	let titlesToggle = null;
@@ -264,6 +268,18 @@
 	// Steam's list endpoints do not add a React badge after subscribing.
 	const subscribedItemIds = new Set();
 	let cardsById = new Map();
+	let rail = null;
+	let collapseButton = null;
+	let layoutButton = null;
+	let configPopover = null;
+	let configAnchor = null;
+	let configKind = null;
+	let railDetailsStatus = null;
+	let railCollectButton = null;
+	let railCollectInput = null;
+	let railForgetButton = null;
+	let collectCountInput = null;
+	const railButtons = {};
 
 	function log(...args) {
 		if (debugMode) console.log('[HideSubscribed]', ...args);
@@ -409,13 +425,11 @@
 					items.push(item);
 				}
 			}
-			await fetchDetails(items, (text) => {
-				detailsStatus.textContent = text;
-			});
-			detailsStatus.textContent = '';
+			await fetchDetails(items, setDetailsStatus);
+			setDetailsStatus('');
 		} catch (error) {
 			console.error('[HideSubscribed] fetching details failed:', error);
-			detailsStatus.textContent = 'Details Fetch Failed';
+			setDetailsStatus('Details Fetch Failed');
 		} finally {
 			detailsBusy = false;
 			sortSelect.disabled = ageSelect.disabled = false;
@@ -578,6 +592,17 @@
 		}
 	}
 
+	function changeCollectCount(value) {
+		const count = Math.round(Number(value));
+		if (count >= 1 && count <= 50) {
+			collectCount = count;
+			GM_setValue(COLLECT_COUNT_KEY, collectCount);
+		}
+		if (collectCountInput) collectCountInput.value = collectCount;
+		if (railCollectInput) railCollectInput.value = collectCount;
+		updateCollectButtons();
+	}
+
 	async function collectPages() {
 		if (collecting) {
 			stopCollecting();
@@ -593,6 +618,7 @@
 		for (let done = 0; done < collectCount; done++) {
 			page++;
 			collectButton.textContent = `Stop (${done + 1}/${collectCount})`;
+			updateRailButtons();
 			const items = await loadPageItems(page, appid);
 			if (run !== collectRun) return; // stopped, forgotten or another listing
 			if (items === null) {
@@ -731,18 +757,23 @@
 			if (format.details) {
 				copyButton.disabled = true;
 				copyButton.textContent = 'Fetching Details…';
+				updateRailButtons();
 				await fetchDetails(listedItems, (text) => {
 					copyButton.textContent = text;
+					updateRailButtons();
 				});
 			}
 			await navigator.clipboard.writeText(format.text(listedItems, copyTitles));
 			// Skipped: steamcmd lines for items whose app ID the page did not show.
 			copyButton.textContent = `Copied ${count} ${format.noun}` + (skipped ? `, ${skipped} Skipped` : '');
+			updateRailButtons();
 		} catch (error) {
 			console.error('[HideSubscribed] copying to the clipboard failed:', error);
 			copyButton.textContent = 'Copy Failed';
+			updateRailButtons();
 		} finally {
 			copyButton.disabled = false;
+			updateRailButtons();
 		}
 		setTimeout(updateCopyButton, skipped ? 4000 : 1500);
 	}
@@ -756,11 +787,295 @@
 		});
 	}
 
+	const IS_PAGED_LIST = /^\/workshop\/browse\/|\/myworkshopfiles/.test(location.pathname);
+	const ICON_PATHS = {
+		filter: '<path d="M3 4h18l-7 8v6l-4 2v-8z"/>',
+		settings:
+			'<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/>',
+		open: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/>',
+		subscribe: '<path d="M6 3h12v18l-6-4-6 4z"/><path d="M9 8h6M12 5v6"/>',
+		subscribed: '<path d="M6 3h12v18l-6-4-6 4z"/><path d="m9 9 2 2 4-4"/>',
+		copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
+		sort: '<path d="M8 5v14m0 0-4-4m4 4 4-4M16 19V5m0 0-4 4m4-4 4 4"/>',
+		pages: '<rect x="7" y="5" width="13" height="16" rx="1"/><path d="M4 18V3h10M11 10h5M11 14h5"/>',
+		rail: '<rect x="3" y="3" width="5" height="18" rx="1"/><path d="M12 6h9M12 12h9M12 18h9"/>',
+		wide: '<rect x="2" y="5" width="20" height="14" rx="1"/><path d="M6 9h12M6 13h8"/>',
+		collapse: '<path d="m6 9 6 6 6-6"/>',
+		expand: '<path d="m6 15 6-6 6 6"/>',
+	};
+
+	function icon(name) {
+		const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+		svg.setAttribute('viewBox', '0 0 24 24');
+		svg.setAttribute('aria-hidden', 'true');
+		svg.classList.add('swh-icon');
+		svg.innerHTML = ICON_PATHS[name];
+		return svg;
+	}
+
+	function setControlLabel(control, text) {
+		control.title = text;
+		control.setAttribute('aria-label', text);
+	}
+
+	function makeRailButton(name, iconName, onClick) {
+		const control = document.createElement('button');
+		control.type = 'button';
+		control.id = `hide-subscribed-rail-${name}`;
+		control.className = 'swh-rail-button';
+		control.append(icon(iconName));
+		control.addEventListener('click', onClick);
+		railButtons[name] = control;
+		return control;
+	}
+
+	function closeConfig() {
+		configPopover?.remove();
+		configPopover = null;
+		configAnchor?.setAttribute('aria-expanded', 'false');
+		configAnchor = null;
+		configKind = null;
+		railDetailsStatus = null;
+		railCollectButton = null;
+		railCollectInput = null;
+		railForgetButton = null;
+	}
+
+	function configSelect(options, selected, onChange) {
+		const select = document.createElement('select');
+		select.className = 'swh-config-select';
+		for (const [value, { label }] of Object.entries(options)) select.add(new Option(label, value));
+		select.value = selected;
+		select.addEventListener('change', () => onChange(select.value));
+		return select;
+	}
+
+	function configRow(label, control) {
+		const row = document.createElement('label');
+		row.className = 'swh-config-row';
+		const text = document.createElement('span');
+		text.textContent = label;
+		row.append(text, control);
+		return row;
+	}
+
+	function openConfig(anchor, kind) {
+		if (configAnchor === anchor && configKind === kind) {
+			closeConfig();
+			return;
+		}
+		closeConfig();
+		configAnchor = anchor;
+		configKind = kind;
+		anchor.setAttribute('aria-expanded', 'true');
+		configPopover = document.createElement('div');
+		configPopover.id = 'hide-subscribed-config';
+		configPopover.setAttribute('role', 'dialog');
+
+		const heading = document.createElement('div');
+		heading.className = 'swh-config-heading';
+		const title = document.createElement('strong');
+		const close = document.createElement('button');
+		close.type = 'button';
+		close.className = 'swh-config-close';
+		close.textContent = '×';
+		setControlLabel(close, 'Close options');
+		close.addEventListener('click', closeConfig);
+		heading.append(title, close);
+		configPopover.append(heading);
+
+		if (kind === 'filter') {
+			title.textContent = 'Filter options';
+			configPopover.append(
+				configRow(
+					'Subscribed items',
+					configSelect(FILTER_MODES, filterMode, (value) => {
+						filterMode = value;
+						GM_setValue(FILTER_MODE_KEY, filterMode);
+						updateButton();
+						applyFilter();
+					}),
+				),
+			);
+		} else if (kind === 'copy') {
+			title.textContent = 'Copy options';
+			const titles = document.createElement('input');
+			titles.type = 'checkbox';
+			titles.checked = copyTitles;
+			titles.disabled = !COPY_FORMATS[copyFormat].titles;
+			titles.addEventListener('change', () => {
+				copyTitles = titles.checked;
+				GM_setValue(COPY_TITLES_KEY, copyTitles);
+				updateRailButtons();
+			});
+			configPopover.append(
+				configRow(
+					'Format',
+					configSelect(COPY_FORMATS, copyFormat, (value) => {
+						copyFormat = value;
+						GM_setValue(COPY_FORMAT_KEY, copyFormat);
+						titles.disabled = !COPY_FORMATS[copyFormat].titles;
+						updateCopyButton();
+					}),
+				),
+				configRow('Include titles', titles),
+			);
+		} else if (kind === 'view') {
+			title.textContent = 'Sort and update age';
+			railDetailsStatus = document.createElement('div');
+			railDetailsStatus.className = 'swh-config-status';
+			railDetailsStatus.textContent = detailsStatus.textContent;
+			configPopover.append(
+				configRow(
+					'Sort order',
+					configSelect(SORTS, sortOrder, (value) => {
+						sortOrder = value;
+						GM_setValue(SORT_KEY, sortOrder);
+						viewDetailsChanged();
+					}),
+				),
+				configRow(
+					'Updated',
+					configSelect(AGE_FILTERS, ageFilter, (value) => {
+						ageFilter = value;
+						GM_setValue(AGE_FILTER_KEY, ageFilter);
+						viewDetailsChanged();
+					}),
+				),
+				railDetailsStatus,
+			);
+		} else if (kind === 'pages') {
+			title.textContent = 'Collect following pages';
+			railCollectInput = document.createElement('input');
+			railCollectInput.type = 'number';
+			railCollectInput.min = '1';
+			railCollectInput.max = '50';
+			railCollectInput.value = collectCount;
+			railCollectInput.addEventListener('change', () => changeCollectCount(railCollectInput.value));
+			railCollectButton = document.createElement('button');
+			railCollectButton.type = 'button';
+			railCollectButton.className = 'swh-config-action';
+			railCollectButton.textContent = collectButton.textContent;
+			railCollectButton.addEventListener('click', collectPages);
+			railForgetButton = document.createElement('button');
+			railForgetButton.type = 'button';
+			railForgetButton.className = 'swh-config-action';
+			railForgetButton.textContent = 'Forget collected pages';
+			railForgetButton.style.display = collectedPages > 0 ? '' : 'none';
+			railForgetButton.addEventListener('click', forgetCollected);
+			configPopover.append(configRow('Pages per run', railCollectInput), railCollectButton, railForgetButton);
+		}
+
+		document.body.append(configPopover);
+		const rect = anchor.getBoundingClientRect();
+		const panelRect = panel.getBoundingClientRect();
+		const width = Math.min(300, window.innerWidth - 16);
+		const left =
+			panelRect.right + width + 16 <= window.innerWidth
+				? panelRect.right + 8
+				: Math.max(8, panelRect.left - width - 8);
+		configPopover.style.width = `${width}px`;
+		configPopover.style.left = `${left}px`;
+		configPopover.style.top = `${Math.max(8, Math.min(rect.top, window.innerHeight - configPopover.offsetHeight - 8))}px`;
+	}
+
+	function setDetailsStatus(text) {
+		detailsStatus.textContent = text;
+		if (railDetailsStatus) railDetailsStatus.textContent = text;
+		updateRailButtons();
+	}
+
+	function setPanelMode(mode) {
+		panelMode = mode;
+		GM_setValue(PANEL_MODE_KEY, panelMode);
+		closeConfig();
+		updatePanelLayout();
+	}
+
+	function updatePanelLayout() {
+		panel.dataset.panelMode = panelMode;
+		panel.style.padding = panelMode === 'rail' ? '6px' : '10px 14px';
+		status.style.display = panelMode === 'rail' ? 'none' : '';
+		rail.style.display =
+			panelMode === 'rail' && (hasList || itemSubscribeButton.style.display !== 'none') ? 'flex' : 'none';
+		collapseButton.replaceChildren(icon(panelMode === 'collapsed' ? 'expand' : 'collapse'));
+		setControlLabel(collapseButton, panelMode === 'collapsed' ? 'Use wide panel' : 'Collapse panel');
+		layoutButton.replaceChildren(icon(panelMode === 'rail' ? 'wide' : 'rail'));
+		setControlLabel(layoutButton, panelMode === 'rail' ? 'Use wide panel' : 'Use icon side panel');
+		itemSubscribeButton.classList.toggle('swh-rail-button', panelMode === 'rail');
+		updateContent();
+		updateItemSubscribeButton();
+		updateRailButtons();
+	}
+
+	function updateRailButtons() {
+		if (!rail || !openButton || !copyButton) return;
+		sortSelect.value = sortOrder;
+		ageSelect.value = ageFilter;
+		rail.style.display =
+			panelMode === 'rail' && (hasList || itemSubscribeButton.style.display !== 'none') ? 'flex' : 'none';
+		for (const control of Object.values(railButtons)) control.style.display = hasList ? '' : 'none';
+		setControlLabel(railButtons.filter, button.textContent);
+		railButtons.filter.style.background = button.style.background;
+		setControlLabel(railButtons.filterConfig, `Filter options: ${FILTER_MODES[filterMode].label}`);
+		setControlLabel(railButtons.open, openButton.textContent);
+		railButtons.open.disabled = listedItems.length === 0;
+		setControlLabel(railButtons.subscribe, subscribeAllButton.textContent);
+		railButtons.subscribe.disabled = subscribeAllButton.disabled;
+		setControlLabel(railButtons.copy, copyButton.textContent);
+		railButtons.copy.disabled = copyButton.disabled || listedItems.length === 0;
+		setControlLabel(
+			railButtons.copyConfig,
+			`Copy options: ${COPY_FORMATS[copyFormat].label}${copyTitles ? ', with titles' : ''}`,
+		);
+		setControlLabel(
+			railButtons.viewConfig,
+			`Sort and update age: ${SORTS[sortOrder].label}, ${AGE_FILTERS[ageFilter].label}`,
+		);
+		railButtons.collectConfig.style.display = IS_PAGED_LIST && hasList ? '' : 'none';
+		setControlLabel(railButtons.collectConfig, `Page collection: ${collectButton.textContent}`);
+		if (railCollectButton) railCollectButton.textContent = collectButton.textContent;
+		if (railForgetButton) railForgetButton.style.display = collectedPages > 0 ? '' : 'none';
+	}
+
+	function createRailPanel() {
+		rail = document.createElement('div');
+		rail.id = 'hide-subscribed-rail';
+		rail.append(
+			makeRailButton('filter', 'filter', () => button.click()),
+			makeRailButton('filterConfig', 'settings', (event) => openConfig(event.currentTarget, 'filter')),
+			makeRailButton('open', 'open', openListedItems),
+			makeRailButton('subscribe', 'subscribe', subscribeToListedItems),
+			makeRailButton('copy', 'copy', copyListedItems),
+			makeRailButton('copyConfig', 'settings', (event) => openConfig(event.currentTarget, 'copy')),
+			makeRailButton('viewConfig', 'sort', (event) => openConfig(event.currentTarget, 'view')),
+			makeRailButton('collectConfig', 'pages', (event) => openConfig(event.currentTarget, 'pages')),
+		);
+		for (const [name, control] of Object.entries(railButtons)) {
+			if (!name.endsWith('Config')) continue;
+			control.setAttribute('aria-haspopup', 'dialog');
+			control.setAttribute('aria-expanded', 'false');
+		}
+		document.addEventListener('click', (event) => {
+			if (!configPopover) return;
+			if (configPopover.contains(event.target) || configAnchor?.contains(event.target)) return;
+			closeConfig();
+		});
+		document.addEventListener('keydown', (event) => {
+			if (event.key !== 'Escape' || !configPopover) return;
+			const anchor = configAnchor;
+			closeConfig();
+			anchor?.focus();
+		});
+	}
+
 	function updateOpenButton() {
 		if (!openButton) return;
 		openButton.textContent = `Open Listed Items (${listedItems.length})`;
 		openButton.style.display = listedItems.length === 0 ? 'none' : '';
+		updateRailButtons();
 	}
+
 	function updateSubscribeAllButton() {
 		if (!subscribeAllButton) return;
 		const remaining = listedItems.filter((item) => !item.subscribed).length;
@@ -769,14 +1084,18 @@
 			: subscribeNotice || `Subscribe to Listed (${remaining})`;
 		subscribeAllButton.disabled = subscribing || remaining === 0;
 		subscribeAllButton.style.display = remaining === 0 && !subscribing && !subscribeNotice ? 'none' : '';
+		updateRailButtons();
 	}
 
 	function updateCopyButton() {
 		if (!copyButton) return;
 		const format = COPY_FORMATS[copyFormat];
 		copyButton.textContent = `Copy Listed ${format.noun} (${listedItems.length})`;
+		formatSelect.value = copyFormat;
+		titlesToggle.checked = copyTitles;
 		titlesToggle.disabled = !format.titles;
 		copyRow.style.display = listedItems.length === 0 ? 'none' : 'flex';
+		updateRailButtons();
 	}
 
 	// /filedetails/ serves both collections and single items. A single item
@@ -793,16 +1112,18 @@
 		hasList = !(IS_DETAILS_PAGE && cardCount === 0);
 		const display = hasList || hasItemButton ? 'flex' : 'none';
 		if (panel.style.display !== display) panel.style.display = display;
-		const headerDisplay = hasList ? 'flex' : 'none';
+		const headerDisplay = hasList || panelMode === 'rail' ? 'flex' : 'none';
 		if (header.style.display !== headerDisplay) header.style.display = headerDisplay;
 		updateContent();
 		let text = itemCount === 0 ? 'no items found' : `${subscribedCount}/${itemCount} subscribed`;
 		if (collectedPages > 0) text += ` on ${collectedPages + 1} pages`;
 		if (status.textContent !== text) status.textContent = text;
+		panel.title = text;
+		updateRailButtons();
 	}
 
 	function updateContent() {
-		const display = collapsed || !hasList ? 'none' : 'flex';
+		const display = panelMode !== 'wide' || !hasList ? 'none' : 'flex';
 		if (content.style.display !== display) content.style.display = display;
 	}
 
@@ -813,25 +1134,36 @@
 		if (itemSubscribeButton.style.display !== display) itemSubscribeButton.style.display = display;
 		if (!steamButton) return false;
 		const subscribed = steamButton.classList.contains('toggled');
-		const text = subscribed ? '✓ Subscribed' : 'Subscribe';
-		if (itemSubscribeButton.textContent !== text) {
-			itemSubscribeButton.textContent = text;
+		const text = subscribed ? 'Click to unsubscribe' : 'Click to subscribe';
+		const state = `${panelMode}:${subscribed}`;
+		if (itemSubscribeButton.dataset.state !== state) {
+			itemSubscribeButton.dataset.state = state;
+			if (panelMode === 'rail')
+				itemSubscribeButton.replaceChildren(icon(subscribed ? 'subscribed' : 'subscribe'));
+			else itemSubscribeButton.textContent = subscribed ? '✓ Subscribed' : 'Subscribe';
 			itemSubscribeButton.style.background = subscribed ? '#5c7e10' : '#67c1f5';
-			itemSubscribeButton.title = subscribed ? 'Click to unsubscribe' : 'Click to subscribe';
+			setControlLabel(itemSubscribeButton, text);
 		}
 		return true;
 	}
 
 	function updateCollectButtons() {
-		if (!collectButton || collecting) return;
-		collectButton.textContent =
-			collectNotice || `Add Next ${collectCount} ${collectCount === 1 ? 'Page' : 'Pages'}`;
-		forgetButton.style.display = collectedPages > 0 ? '' : 'none';
+		if (!collectButton) return;
+		if (!collecting) {
+			collectButton.textContent =
+				collectNotice || `Add Next ${collectCount} ${collectCount === 1 ? 'Page' : 'Pages'}`;
+			forgetButton.style.display = collectedPages > 0 ? '' : 'none';
+		}
+		if (railCollectButton) railCollectButton.textContent = collectButton.textContent;
+		if (railForgetButton) railForgetButton.style.display = collectedPages > 0 ? '' : 'none';
+		updateRailButtons();
 	}
 
 	function updateButton() {
 		button.textContent = filterEnabled ? 'Show All Items' : FILTER_MODES[filterMode].button;
 		button.style.background = filterEnabled ? '#5c7e10' : '#67c1f5';
+		if (modeSelect) modeSelect.value = filterMode;
+		updateRailButtons();
 	}
 
 	function createFloatingPanel() {
@@ -885,7 +1217,7 @@
             cursor: pointer;
         `;
 
-		const modeSelect = document.createElement('select');
+		modeSelect = document.createElement('select');
 		modeSelect.id = 'hide-subscribed-filter-mode';
 		modeSelect.title = 'What the filter does with subscribed items';
 		modeSelect.style.cssText = selectStyle;
@@ -917,25 +1249,26 @@
             font-size: 11px;
         `;
 
-		const collapseButton = document.createElement('button');
+		collapseButton = document.createElement('button');
 		collapseButton.id = 'hide-subscribed-collapse';
-		collapseButton.style.cssText = `
-            color: #8f98a0;
-            background: none;
-            border: none;
-            padding: 0 2px;
-            cursor: pointer;
-            font-size: 16px;
-            line-height: 1;
-        `;
+		collapseButton.type = 'button';
+		collapseButton.className = 'swh-header-button';
+		collapseButton.addEventListener('click', () => setPanelMode(panelMode === 'collapsed' ? 'wide' : 'collapsed'));
+
+		layoutButton = document.createElement('button');
+		layoutButton.id = 'hide-subscribed-layout';
+		layoutButton.type = 'button';
+		layoutButton.className = 'swh-header-button';
+		layoutButton.addEventListener('click', () => setPanelMode(panelMode === 'rail' ? 'wide' : 'rail'));
 
 		header = document.createElement('div');
+		header.id = 'hide-subscribed-header';
 		header.style.cssText = `
             display: flex;
             align-items: center;
             gap: 8px;
         `;
-		header.append(status, collapseButton);
+		header.append(status, layoutButton, collapseButton);
 
 		const listButtonStyle = `
             color: #ffffff;
@@ -971,7 +1304,7 @@
 		copyButton.style.cssText = listButtonStyle + 'flex: 1;';
 		copyButton.addEventListener('click', copyListedItems);
 
-		const formatSelect = document.createElement('select');
+		formatSelect = document.createElement('select');
 		formatSelect.id = 'hide-subscribed-copy-format';
 		formatSelect.title = 'What to copy for each listed item';
 		formatSelect.style.cssText = selectStyle;
@@ -1011,10 +1344,9 @@
 		// Only browse pages and user lists are paged: collections are one page,
 		// and an app's workshop front page (/app/<appid>/workshop/) is a set of
 		// carousels, not a paged list.
-		const isPagedList = /^\/workshop\/browse\/|\/myworkshopfiles/.test(location.pathname);
 		const collectRow = document.createElement('div');
 		collectRow.style.cssText = `
-            display: ${isPagedList ? 'flex' : 'none'};
+            display: ${IS_PAGED_LIST ? 'flex' : 'none'};
             gap: 4px;
         `;
 
@@ -1025,24 +1357,15 @@
 		collectButton.style.cssText = listButtonStyle + 'flex: 1;';
 		collectButton.addEventListener('click', collectPages);
 
-		const countInput = document.createElement('input');
-		countInput.id = 'hide-subscribed-collect-count';
-		countInput.type = 'number';
-		countInput.min = '1';
-		countInput.max = '50';
-		countInput.value = collectCount;
-		countInput.title = 'How many pages to add per click';
-		countInput.style.cssText = selectStyle + 'width: 3.5em; text-align: center;';
-		countInput.addEventListener('change', () => {
-			const count = Math.round(Number(countInput.value));
-			if (!(count >= 1 && count <= 50)) {
-				countInput.value = collectCount;
-				return;
-			}
-			collectCount = count;
-			GM_setValue(COLLECT_COUNT_KEY, collectCount);
-			updateCollectButtons();
-		});
+		collectCountInput = document.createElement('input');
+		collectCountInput.id = 'hide-subscribed-collect-count';
+		collectCountInput.type = 'number';
+		collectCountInput.min = '1';
+		collectCountInput.max = '50';
+		collectCountInput.value = collectCount;
+		collectCountInput.title = 'How many pages to add per click';
+		collectCountInput.style.cssText = selectStyle + 'width: 3.5em; text-align: center;';
+		collectCountInput.addEventListener('change', () => changeCollectCount(collectCountInput.value));
 
 		forgetButton = document.createElement('button');
 		forgetButton.id = 'hide-subscribed-collect-forget';
@@ -1051,7 +1374,7 @@
 		forgetButton.style.cssText = listButtonStyle + 'padding: 6px 10px;';
 		forgetButton.addEventListener('click', forgetCollected);
 
-		collectRow.append(collectButton, countInput, forgetButton);
+		collectRow.append(collectButton, collectCountInput, forgetButton);
 		updateCollectButtons();
 
 		const detailsRow = document.createElement('div');
@@ -1103,29 +1426,141 @@
         `;
 		content.append(filterRow, openButton, subscribeAllButton, copyRow, detailsRow, collectRow);
 
-		const updateCollapsed = () => {
-			updateContent();
-			collapseButton.textContent = collapsed ? '+' : '−';
-			collapseButton.title = collapsed ? 'Expand the panel' : 'Collapse the panel';
-		};
-		collapseButton.addEventListener('click', () => {
-			collapsed = !collapsed;
-			GM_setValue(COLLAPSED_KEY, collapsed);
-			updateCollapsed();
-		});
-		updateCollapsed();
-
 		// Outside the collapsible content: it is the point of the panel on a
 		// single item page, and stays visible while the panel is collapsed.
 		itemSubscribeButton = document.createElement('button');
 		itemSubscribeButton.id = 'hide-subscribed-item-subscribe';
+		itemSubscribeButton.type = 'button';
 		itemSubscribeButton.style.cssText = listButtonStyle;
 		// Steam's inline onclick (SubscribeItem) does the work, including its
 		// required-items dialog and the login prompt when logged out.
 		itemSubscribeButton.addEventListener('click', () => document.querySelector(ITEM_SUBSCRIBE_SELECTOR)?.click());
 
-		panel.append(header, itemSubscribeButton, content);
+		createRailPanel();
+		const style = document.createElement('style');
+		style.textContent = `
+			#hide-subscribed-container {
+				box-sizing: border-box;
+				max-height: calc(100vh - 40px);
+				overflow-y: auto;
+				scrollbar-width: thin;
+			}
+			#hide-subscribed-container[data-panel-mode="rail"] {
+				align-items: center;
+			}
+			#hide-subscribed-rail {
+				flex-direction: column;
+				gap: 4px;
+			}
+			#hide-subscribed-container .swh-icon {
+				width: 20px;
+				height: 20px;
+				display: block;
+				fill: none;
+				stroke: currentColor;
+				stroke-width: 1.8;
+				stroke-linecap: round;
+				stroke-linejoin: round;
+				pointer-events: none;
+			}
+			#hide-subscribed-container .swh-header-button {
+				width: 24px;
+				height: 24px;
+				padding: 2px;
+				color: #c6d4df;
+				background: none;
+				border: none;
+				border-radius: 2px;
+				cursor: pointer;
+			}
+			#hide-subscribed-container .swh-rail-button {
+				width: 34px;
+				height: 34px;
+				display: grid;
+				place-items: center;
+				padding: 6px;
+				color: #fff;
+				background: #2a475e;
+				border: none;
+				border-radius: 2px;
+				cursor: pointer;
+			}
+			#hide-subscribed-container .swh-rail-button:disabled {
+				opacity: 0.4;
+				cursor: default;
+			}
+			#hide-subscribed-container .swh-rail-button:hover:not(:disabled),
+			#hide-subscribed-container .swh-rail-button[aria-expanded="true"],
+			#hide-subscribed-container .swh-header-button:hover {
+				color: #1b2838;
+				background: #67c1f5 !important;
+			}
+			#hide-subscribed-container button:focus-visible,
+			#hide-subscribed-config button:focus-visible,
+			#hide-subscribed-config select:focus-visible,
+			#hide-subscribed-config input:focus-visible {
+				outline: 2px solid #67c1f5;
+				outline-offset: 1px;
+			}
+			#hide-subscribed-config {
+				box-sizing: border-box;
+				position: fixed;
+				z-index: 1000000;
+				display: flex;
+				flex-direction: column;
+				gap: 10px;
+				max-height: calc(100vh - 16px);
+				overflow-y: auto;
+				padding: 12px;
+				color: #c6d4df;
+				background: #1b2838;
+				border: 1px solid #66c0f4;
+				border-radius: 4px;
+				box-shadow: 0 2px 12px rgba(0,0,0,0.65);
+				font-family: "Motiva Sans", Arial, sans-serif;
+				font-size: 13px;
+			}
+			#hide-subscribed-config .swh-config-heading,
+			#hide-subscribed-config .swh-config-row {
+				display: flex;
+				align-items: center;
+				justify-content: space-between;
+				gap: 12px;
+			}
+			#hide-subscribed-config .swh-config-close {
+				padding: 0 4px;
+				color: #c6d4df;
+				background: none;
+				border: none;
+				font-size: 20px;
+				cursor: pointer;
+			}
+			#hide-subscribed-config .swh-config-select,
+			#hide-subscribed-config input[type="number"] {
+				max-width: 175px;
+				padding: 5px;
+				color: #fff;
+				background: #2a475e;
+				border: none;
+				border-radius: 2px;
+			}
+			#hide-subscribed-config .swh-config-action {
+				padding: 7px 10px;
+				color: #fff;
+				background: #2a475e;
+				border: none;
+				border-radius: 2px;
+				cursor: pointer;
+			}
+			#hide-subscribed-config .swh-config-status {
+				color: #8f98a0;
+				font-size: 11px;
+			}
+		`;
+
+		panel.append(header, itemSubscribeButton, content, rail, style);
 		document.body.appendChild(panel);
+		updatePanelLayout();
 	}
 
 	function init() {
@@ -1138,7 +1573,8 @@
 		const observer = new MutationObserver((mutations) => {
 			// Ignore our own panel updates, otherwise the status text feeds the
 			// observer back into another pass.
-			if (mutations.every((m) => panel && panel.contains(m.target))) return;
+			if (mutations.every((m) => (panel && panel.contains(m.target)) || configPopover?.contains(m.target)))
+				return;
 			scheduleApplyFilter();
 		});
 		// Subscribing from a collection page only toggles a class on the item's
