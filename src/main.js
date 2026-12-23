@@ -50,7 +50,8 @@ import { AGE_FILTERS, FILTER_MODES, saveSetting, SEEN_MODES, settings, VERSION_M
 import { sortComparator, SORTS } from './sorts.js';
 import { fetchCollectionIds, requestSubscribe, steamSessionId } from './steam-requests.js';
 import { ITEM_URL_PREFIX } from './steam.js';
-import { createSubscriptionsDialog, mySubs, openSubscriptions } from './subscriptions.js';
+import { mySubs } from './subscription-store.js';
+import { createSubscriptionsDialog, openSubscriptions } from './subscriptions.js';
 import { forgetListingApp, knownVersions, selectListingApp, updateKnownVersions, version } from './versions.js';
 import {
 	allowDetailsRetry,
