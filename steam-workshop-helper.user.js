@@ -35,6 +35,7 @@
 		only: { label: 'Only subscribed', button: 'Show Only Subscribed' },
 	};
 	const DIM_OPACITY = '0.3';
+	const COLLAPSED_KEY = 'panelCollapsed';
 
 	// Steam's workshop UI is a React app whose CSS-module class names are
 	// content hashes ("tmIrUKf-Mh8-"): every Steam deploy changes them, which is
@@ -114,6 +115,7 @@
 	let filterEnabled = GM_getValue(STORAGE_KEY, false);
 	let filterMode = GM_getValue(FILTER_MODE_KEY, 'hide');
 	if (!Object.hasOwn(FILTER_MODES, filterMode)) filterMode = 'hide';
+	let collapsed = GM_getValue(COLLAPSED_KEY, false);
 	let copyFormat = GM_getValue(COPY_FORMAT_KEY, 'ids');
 	if (!Object.hasOwn(COPY_FORMATS, copyFormat)) copyFormat = 'ids';
 	let copyTitles = GM_getValue(COPY_TITLES_KEY, false);
@@ -402,14 +404,35 @@
 		filterRow.append(button, modeSelect);
 
 		// Makes the "selectors went stale again" failure mode obvious instead of
-		// silent: it reads "no items found" or "0/30 subscribed".
+		// silent: it reads "no items found" or "0/30 subscribed". It sits in the
+		// header, so it stays visible while the panel is collapsed.
 		status = document.createElement('div');
 		status.id = 'hide-subscribed-status';
 		status.style.cssText = `
+            flex: 1;
             color: #8f98a0;
             font-size: 11px;
-            text-align: center;
         `;
+
+		const collapseButton = document.createElement('button');
+		collapseButton.id = 'hide-subscribed-collapse';
+		collapseButton.style.cssText = `
+            color: #8f98a0;
+            background: none;
+            border: none;
+            padding: 0 2px;
+            cursor: pointer;
+            font-size: 16px;
+            line-height: 1;
+        `;
+
+		const header = document.createElement('div');
+		header.style.cssText = `
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        `;
+		header.append(status, collapseButton);
 
 		const listButtonStyle = `
             color: #ffffff;
@@ -477,10 +500,26 @@
 		copyRow.appendChild(titlesLabel);
 		updateCopyButton();
 
-		panel.appendChild(filterRow);
-		panel.appendChild(openButton);
-		panel.appendChild(copyRow);
-		panel.appendChild(status);
+		const content = document.createElement('div');
+		content.style.cssText = `
+            flex-direction: column;
+            gap: 4px;
+        `;
+		content.append(filterRow, openButton, copyRow);
+
+		const updateCollapsed = () => {
+			content.style.display = collapsed ? 'none' : 'flex';
+			collapseButton.textContent = collapsed ? '+' : '−';
+			collapseButton.title = collapsed ? 'Expand the panel' : 'Collapse the panel';
+		};
+		collapseButton.addEventListener('click', () => {
+			collapsed = !collapsed;
+			GM_setValue(COLLAPSED_KEY, collapsed);
+			updateCollapsed();
+		});
+		updateCollapsed();
+
+		panel.append(header, content);
 		document.body.appendChild(panel);
 	}
 

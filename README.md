@@ -10,7 +10,8 @@ A small panel in the bottom-left corner offers these actions:
   - **Only subscribed** does the opposite and hides everything you are _not_ subscribed to.
 
   Both settings are remembered across pages, and items you subscribe to while the filter is on are filtered right away.
-  The panel shows how many items on the page you are subscribed to (`3/30 subscribed`).
+  The panel's header shows how many items on the page you are subscribed to (`3/30 subscribed`); the **−** / **+**
+  button next to it collapses the panel to just that line and back, remembered across pages.
 
 - **Open Listed Items (N)** opens the `N` items the filter keeps in new tabs: all items while it is off, otherwise the
   unsubscribed ones (or the subscribed ones in **Only subscribed** mode; dimmed items are not listed). Your browser may
