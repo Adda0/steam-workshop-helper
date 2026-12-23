@@ -1,13 +1,15 @@
 // ==UserScript==
 // @name         Steam Workshop - Hide Subscribed Items
 // @namespace    https://github.com/yourname
-// @version      2.1.0
-// @description  Adds a toggle button to hide items you're already subscribed to on Steam Workshop browse pages and user workshop lists
+// @version      2.2.0
+// @description  Adds a toggle button to hide items you're already subscribed to on Steam Workshop browse pages, user workshop lists and collections
 // @author       you
 // @match        https://steamcommunity.com/workshop/browse/*
 // @match        https://steamcommunity.com/app/*/workshop/*
 // @match        https://steamcommunity.com/id/*/myworkshopfiles*
 // @match        https://steamcommunity.com/profiles/*/myworkshopfiles*
+// @match        https://steamcommunity.com/workshop/filedetails/*
+// @match        https://steamcommunity.com/sharedfiles/filedetails/*
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @run-at       document-idle
@@ -39,9 +41,18 @@
     // server-rendered page: each card carries a
     // <div class="user_action_history_icon subscribed"> that Steam renders with
     // display:none unless you are subscribed. Those class names are not hashed.
-    const ITEM_LINK_SELECTOR = 'a[href*="/sharedfiles/filedetails/"]';
+    //
+    // Collection pages (/sharedfiles/filedetails/?id=<collection>) are old-style
+    // too: each item has its own subscribe button, <a class="general_btn
+    // subscribe">, which Steam marks "toggled" while you are subscribed.
+    //
+    // Links authors write into descriptions are rendered as a.bb_link; a card
+    // whose description mentions another item would otherwise cover two items
+    // and never be recognised as a card.
+    const ITEM_LINK_SELECTOR = 'a[href*="/sharedfiles/filedetails/"]:not(.bb_link)';
     const CHECK_ICON_SELECTOR = 'svg.SVGIcon_Check';
     const LEGACY_SUBSCRIBED_SELECTOR = '.user_action_history_icon.subscribed';
+    const COLLECTION_SUBSCRIBED_SELECTOR = '.general_btn.subscribe.toggled';
     const ITEM_ID_RE = /\/sharedfiles\/filedetails\/\?id=(\d+)/;
     const MULTI = Symbol('multiple items');
 
@@ -125,7 +136,7 @@
         for (const icon of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR)) {
             if (getComputedStyle(icon).display !== 'none') return true;
         }
-        return false;
+        return card.querySelector(COLLECTION_SUBSCRIBED_SELECTOR) !== null;
     }
 
     function applyFilter() {
@@ -235,7 +246,14 @@
             if (mutations.every((m) => panel && panel.contains(m.target))) return;
             scheduleApplyFilter();
         });
-        observer.observe(document.body, { childList: true, subtree: true });
+        // Subscribing from a collection page only toggles a class on the item's
+        // button, so class changes have to trigger a pass as well.
+        observer.observe(document.body, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['class'],
+        });
 
         log('script initialized');
     }
