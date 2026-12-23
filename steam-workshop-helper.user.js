@@ -2101,11 +2101,11 @@ ${text}`;
     for (const { id } of items) updateTimes[id] = itemDetails.get(id).time_updated;
     GM_setValue(UPDATES_KEY, updateTimes);
   }
-  function updatedSinceSeen(items) {
-    if (!items.some(({ id }) => updateTimes[id] !== void 0)) return null;
-    return items.filter(
-      ({ id }) => updateTimes[id] !== void 0 && itemDetails.get(id).time_updated > updateTimes[id]
-    );
+  function checkForUpdates(items) {
+    const fresh = items.filter(({ id }) => updateTimes[id] === void 0);
+    if (fresh.length > 0) markVersionsSeen(fresh);
+    if (fresh.length === items.length) return null;
+    return items.filter(({ id }) => itemDetails.get(id).time_updated > updateTimes[id]);
   }
   function saveSnapshot(name) {
     snapshots[name] = { at: Date.now(), items: mySubs.items };
@@ -2908,9 +2908,8 @@ ${text}`;
     const failure = "Checking for updates failed; try again.";
     return checkSection("subs-check-updates", "What Changed?", failure, report, (box) => {
       const available = availableSubscriptions();
-      const updated = updatedSinceSeen(available);
+      const updated = checkForUpdates(available);
       if (!updated) {
-        markVersionsSeen(available);
         report(`Baseline saved for ${available.length} items; check again after mods update.`);
         return;
       }

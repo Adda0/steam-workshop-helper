@@ -12,6 +12,7 @@ import { ITEM_URL_PREFIX } from './steam.js';
 import {
 	addSubscriptions,
 	availableSubscriptions,
+	checkForUpdates,
 	compareWithSnapshot,
 	deleteSnapshot,
 	markVersionsSeen,
@@ -20,7 +21,6 @@ import {
 	replaceSubscriptions,
 	saveSnapshot,
 	snapshots,
-	updatedSinceSeen,
 	vanishedSubscriptions,
 } from './subscription-store.js';
 
@@ -126,9 +126,8 @@ function updatesSection(report) {
 	const failure = 'Checking for updates failed; try again.';
 	return checkSection('subs-check-updates', 'What Changed?', failure, report, (box) => {
 		const available = availableSubscriptions();
-		const updated = updatedSinceSeen(available);
+		const updated = checkForUpdates(available);
 		if (!updated) {
-			markVersionsSeen(available);
 			report(`Baseline saved for ${available.length} items; check again after mods update.`);
 			return;
 		}

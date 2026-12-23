@@ -141,7 +141,7 @@ Loading requires a Steam login; every button that changes subscriptions acts onl
 - **Undo Bulk Subscribe** unsubscribes exactly what the last **Subscribe to Listed** run added, keeping failures for
   another try.
 - **What Changed?** lists subscribed mods updated since the saved baseline, with each one's changelog, and **Mark All
-  Seen** resets the baseline.
+  Seen** resets the baseline. Mods you subscribe to later join the baseline at the next check.
 - **Find Vanished Mods** lists subscribed items that are gone from the Workshop, still with their remembered titles,
   and offers unsubscribing them.
 - **Save Snapshot** remembers the list under a name. Snapshots can be compared with the current list (new and gone

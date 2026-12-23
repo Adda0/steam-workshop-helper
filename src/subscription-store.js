@@ -43,12 +43,14 @@ export function markVersionsSeen(items) {
 	GM_setValue(UPDATES_KEY, updateTimes);
 }
 
-// Null without a baseline to compare with.
-export function updatedSinceSeen(items) {
-	if (!items.some(({ id }) => updateTimes[id] !== undefined)) return null;
-	return items.filter(
-		({ id }) => updateTimes[id] !== undefined && itemDetails.get(id).time_updated > updateTimes[id],
-	);
+// The items updated since they were marked as seen. Those without a baseline,
+// such as new subscriptions, start from their current version; null when that
+// is all of them, as there was nothing to compare with.
+export function checkForUpdates(items) {
+	const fresh = items.filter(({ id }) => updateTimes[id] === undefined);
+	if (fresh.length > 0) markVersionsSeen(fresh);
+	if (fresh.length === items.length) return null;
+	return items.filter(({ id }) => itemDetails.get(id).time_updated > updateTimes[id]);
 }
 
 export function saveSnapshot(name) {
