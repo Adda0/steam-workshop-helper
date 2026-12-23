@@ -18,6 +18,7 @@
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @run-at       document-idle
+// @noframes
 // ==/UserScript==
 
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -36,6 +37,10 @@
 	};
 	const DIM_OPACITY = '0.3';
 	const COLLAPSED_KEY = 'panelCollapsed';
+	const COLLECT_COUNT_KEY = 'collectPageCount';
+	// A page that loads but shows no cards for this long is past the end.
+	const EMPTY_PAGE_GRACE_MS = 4000;
+	const PAGE_LOAD_TIMEOUT_MS = 30000;
 
 	// Steam's workshop UI is a React app whose CSS-module class names are
 	// content hashes ("tmIrUKf-Mh8-"): every Steam deploy changes them, which is
@@ -128,6 +133,19 @@
 	let copyButton = null;
 	let titlesToggle = null;
 	let status = null;
+	let collectButton = null;
+	let forgetButton = null;
+	let collectCount = GM_getValue(COLLECT_COUNT_KEY, 5);
+	// Items of other pages of the same listing, by ID, for open and copy.
+	const collected = new Map();
+	let collectedPages = 0;
+	let lastCollectedPage = 0;
+	let collectKey = null;
+	let collecting = false;
+	// Bumped to abandon a running collection; its in-flight page is discarded.
+	let collectRun = 0;
+	// Shown on the collect button for a moment after a run ends early.
+	let collectNotice = '';
 	let listedItems = [];
 
 	function log(...args) {
@@ -153,15 +171,15 @@
 	// one workshop item, and only when the ancestor above it covers several -
 	// i.e. the card is one cell of a repeated group. Without that second
 	// condition a page holding a single item would climb up to <body>.
-	function findCards() {
+	function findCards(doc = document) {
 		const anchors = [];
 		const coverage = new Map();
 
-		for (const anchor of document.querySelectorAll(ITEM_LINK_SELECTOR)) {
+		for (const anchor of doc.querySelectorAll(ITEM_LINK_SELECTOR)) {
 			const id = itemId(anchor);
 			if (!id) continue;
 			anchors.push([anchor, id]);
-			for (let el = anchor.parentElement; el && el !== document.body; el = el.parentElement) {
+			for (let el = anchor.parentElement; el && el !== doc.body; el = el.parentElement) {
 				const seen = coverage.get(el);
 				if (seen === undefined) coverage.set(el, id);
 				else if (seen !== id) coverage.set(el, MULTI);
@@ -171,7 +189,7 @@
 		const groups = new Map();
 		for (const [anchor] of anchors) {
 			let card = null;
-			for (let el = anchor.parentElement; el && el !== document.body; el = el.parentElement) {
+			for (let el = anchor.parentElement; el && el !== doc.body; el = el.parentElement) {
 				if (coverage.get(el) === MULTI) break;
 				card = el;
 			}
@@ -203,15 +221,17 @@
 		return max <= 110 && max - Math.min(...rgb) <= 24;
 	}
 
+	// Cards of collected pages live in a hidden frame: use that frame's styles.
 	function isSubscribed(card) {
+		const view = card.ownerDocument.defaultView;
 		for (const icon of card.querySelectorAll(CHECK_ICON_SELECTOR)) {
 			const badge = icon.parentElement;
-			if (badge && isNeutralBadge(getComputedStyle(badge).backgroundColor)) return true;
+			if (badge && isNeutralBadge(view.getComputedStyle(badge).backgroundColor)) return true;
 		}
 		// Computed display is the element's own value, unaffected by the card
 		// itself being hidden by this script.
 		for (const icon of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR)) {
-			if (getComputedStyle(icon).display !== 'none') return true;
+			if (view.getComputedStyle(icon).display !== 'none') return true;
 		}
 		return card.querySelector(COLLECTION_SUBSCRIBED_SELECTOR) !== null;
 	}
@@ -226,45 +246,179 @@
 		return document.querySelector('[data-appid]')?.dataset.appid ?? null;
 	}
 
+	function keeps(subscribed) {
+		return !filterEnabled || (filterMode === 'only') === subscribed;
+	}
+
+	function cardItem(card, appid) {
+		const link = card.querySelector(ITEM_LINK_SELECTOR);
+		return {
+			id: link && itemId(link),
+			// User workshop lists can mix apps; their cards carry their own.
+			appid: card.querySelector('[data-appid]')?.dataset.appid ?? appid,
+			title: cardTitle(card),
+			subscribed: isSubscribed(card),
+		};
+	}
+
 	function applyFilter() {
+		forgetOtherListing();
 		const cards = findCards();
 		const appid = pageAppId();
-		let subscribedCount = 0;
-		const items = [];
+		const known = new Map();
 
 		for (const card of cards) {
-			const subscribed = isSubscribed(card);
-			if (subscribed) subscribedCount++;
+			const item = cardItem(card, appid);
+			if (item.id) known.set(item.id, item);
 
 			// Kept items are the ones the filter is after: all of them while it is
 			// off, otherwise the unsubscribed ones (hide, dim) or the subscribed
 			// ones (only). Only kept items count as "listed" for open and copy.
-			const keep = !filterEnabled || (filterMode === 'only') === subscribed;
+			const keep = keeps(item.subscribed);
 			const display = keep || filterMode === 'dim' ? '' : 'none';
 			const opacity = keep || filterMode !== 'dim' ? '' : DIM_OPACITY;
 			if (card.style.display !== display) card.style.display = display;
 			if (card.style.opacity !== opacity) card.style.opacity = opacity;
-
-			if (keep) {
-				const link = card.querySelector(ITEM_LINK_SELECTOR);
-				const id = link && itemId(link);
-				// User workshop lists can mix apps; their cards carry their own.
-				if (id) {
-					items.push({
-						id,
-						appid: card.querySelector('[data-appid]')?.dataset.appid ?? appid,
-						title: cardTitle(card),
-					});
-				}
-			}
 		}
+		// The page's own state wins: it is live, collected pages are snapshots.
+		for (const [id, item] of collected) if (!known.has(id)) known.set(id, item);
 
-		listedItems = items;
+		const items = [...known.values()];
+		const subscribedCount = items.filter((item) => item.subscribed).length;
+		listedItems = items.filter((item) => keeps(item.subscribed));
 		updateOpenButton();
 		updateCopyButton();
-		updateStatus(cards.length, subscribedCount);
-		log(`processed ${cards.length} items, ${subscribedCount} subscribed`);
+		updateCollectButtons();
+		updateStatus(cards.length, subscribedCount, items.length);
+		log(`processed ${items.length} items, ${subscribedCount} subscribed`);
 		return { cards: cards.length, subscribed: subscribedCount };
+	}
+
+	// Collecting continues the listing the page shows; the same listing is the
+	// URL without its page number.
+	function listingKey() {
+		const url = new URL(location.href);
+		url.searchParams.delete('p');
+		url.hash = '';
+		return url.href;
+	}
+
+	function forgetOtherListing() {
+		const key = listingKey();
+		if (key === collectKey) return;
+		collectKey = key;
+		collected.clear();
+		collectedPages = 0;
+		lastCollectedPage = 0;
+		stopCollecting();
+	}
+
+	function stopCollecting() {
+		collecting = false;
+		collectRun++;
+	}
+
+	// Loads a page of the listing in a hidden same-origin frame, so Steam renders
+	// it (React pages build their cards client-side) and badge colours resolve.
+	// Resolves to the page's items, [] past the last page, null on failure.
+	function loadPageItems(page, appid) {
+		const url = new URL(location.href);
+		url.searchParams.set('p', page);
+		url.hash = '';
+		return new Promise((resolve) => {
+			const frame = document.createElement('iframe');
+			frame.setAttribute('aria-hidden', 'true');
+			frame.tabIndex = -1;
+			frame.style.cssText = `
+                position: fixed;
+                left: -10000px;
+                top: 0;
+                width: 1280px;
+                height: 900px;
+                pointer-events: none;
+            `;
+			const timeout = setTimeout(() => finish(null), PAGE_LOAD_TIMEOUT_MS);
+			function finish(items) {
+				clearTimeout(timeout);
+				frame.remove();
+				resolve(items);
+			}
+			frame.addEventListener('load', () => {
+				const start = Date.now();
+				let lastCount = -1;
+				// Wait until the card count holds still between two polls.
+				const poll = () => {
+					const doc = frame.contentDocument;
+					if (!doc) return finish(null);
+					const cards = findCards(doc);
+					if (cards.length > 0 && cards.length === lastCount) {
+						return finish(cards.map((card) => cardItem(card, appid)).filter((item) => item.id));
+					}
+					if (cards.length === 0 && Date.now() - start > EMPTY_PAGE_GRACE_MS) return finish([]);
+					lastCount = cards.length;
+					setTimeout(poll, 300);
+				};
+				poll();
+			});
+			frame.src = url.href;
+			document.body.appendChild(frame);
+		});
+	}
+
+	async function collectPages() {
+		if (collecting) {
+			stopCollecting();
+			applyFilter();
+			return;
+		}
+		collecting = true;
+		const run = ++collectRun;
+		const appid = pageAppId();
+		const currentPage = Number(new URLSearchParams(location.search).get('p')) || 1;
+		let page = Math.max(currentPage, lastCollectedPage);
+		let outcome = '';
+		for (let done = 0; done < collectCount; done++) {
+			page++;
+			collectButton.textContent = `Stop (${done + 1}/${collectCount})`;
+			const items = await loadPageItems(page, appid);
+			if (run !== collectRun) return; // stopped, forgotten or another listing
+			if (items === null) {
+				outcome = `Page ${page} Failed to Load`;
+				break;
+			}
+			let added = 0;
+			for (const item of items) {
+				if (collected.has(item.id)) continue;
+				collected.set(item.id, item);
+				added++;
+			}
+			// Past the last page there is nothing new to add.
+			if (added === 0) {
+				outcome = 'No More Pages';
+				break;
+			}
+			collectedPages++;
+			lastCollectedPage = page;
+			applyFilter();
+		}
+		collecting = false;
+		applyFilter();
+		if (outcome) {
+			collectNotice = outcome;
+			updateCollectButtons();
+			setTimeout(() => {
+				collectNotice = '';
+				updateCollectButtons();
+			}, 2500);
+		}
+	}
+
+	function forgetCollected() {
+		collected.clear();
+		collectedPages = 0;
+		lastCollectedPage = 0;
+		stopCollecting();
+		applyFilter();
 	}
 
 	function openListedItems() {
@@ -318,12 +472,20 @@
 	// "no items found" so broken selectors stay visible.
 	const IS_DETAILS_PAGE = /\/filedetails\/?$/.test(location.pathname);
 
-	function updateStatus(cardCount, subscribedCount) {
+	function updateStatus(cardCount, subscribedCount, itemCount) {
 		if (!status) return;
 		const display = IS_DETAILS_PAGE && cardCount === 0 ? 'none' : 'flex';
 		if (panel.style.display !== display) panel.style.display = display;
-		const text = cardCount === 0 ? 'no items found' : `${subscribedCount}/${cardCount} subscribed`;
+		let text = itemCount === 0 ? 'no items found' : `${subscribedCount}/${itemCount} subscribed`;
+		if (collectedPages > 0) text += ` on ${collectedPages + 1} pages`;
 		if (status.textContent !== text) status.textContent = text;
+	}
+
+	function updateCollectButtons() {
+		if (!collectButton || collecting) return;
+		collectButton.textContent =
+			collectNotice || `Add Next ${collectCount} ${collectCount === 1 ? 'Page' : 'Pages'}`;
+		forgetButton.style.display = collectedPages > 0 ? '' : 'none';
 	}
 
 	function updateButton() {
@@ -500,12 +662,58 @@
 		copyRow.appendChild(titlesLabel);
 		updateCopyButton();
 
+		// Only browse pages and user lists are paged: collections are one page,
+		// and an app's workshop front page (/app/<appid>/workshop/) is a set of
+		// carousels, not a paged list.
+		const isPagedList = /^\/workshop\/browse\/|\/myworkshopfiles/.test(location.pathname);
+		const collectRow = document.createElement('div');
+		collectRow.style.cssText = `
+            display: ${isPagedList ? 'flex' : 'none'};
+            gap: 4px;
+        `;
+
+		collectButton = document.createElement('button');
+		collectButton.id = 'hide-subscribed-collect';
+		collectButton.title =
+			'Load the following pages of this list in the background, so open and copy cover them too';
+		collectButton.style.cssText = listButtonStyle + 'flex: 1;';
+		collectButton.addEventListener('click', collectPages);
+
+		const countInput = document.createElement('input');
+		countInput.id = 'hide-subscribed-collect-count';
+		countInput.type = 'number';
+		countInput.min = '1';
+		countInput.max = '50';
+		countInput.value = collectCount;
+		countInput.title = 'How many pages to add per click';
+		countInput.style.cssText = selectStyle + 'width: 3.5em; text-align: center;';
+		countInput.addEventListener('change', () => {
+			const count = Math.round(Number(countInput.value));
+			if (!(count >= 1 && count <= 50)) {
+				countInput.value = collectCount;
+				return;
+			}
+			collectCount = count;
+			GM_setValue(COLLECT_COUNT_KEY, collectCount);
+			updateCollectButtons();
+		});
+
+		forgetButton = document.createElement('button');
+		forgetButton.id = 'hide-subscribed-collect-forget';
+		forgetButton.textContent = '✕';
+		forgetButton.title = 'Forget the added pages';
+		forgetButton.style.cssText = listButtonStyle + 'padding: 6px 10px;';
+		forgetButton.addEventListener('click', forgetCollected);
+
+		collectRow.append(collectButton, countInput, forgetButton);
+		updateCollectButtons();
+
 		const content = document.createElement('div');
 		content.style.cssText = `
             flex-direction: column;
             gap: 4px;
         `;
-		content.append(filterRow, openButton, copyRow);
+		content.append(filterRow, openButton, copyRow, collectRow);
 
 		const updateCollapsed = () => {
 			content.style.display = collapsed ? 'none' : 'flex';

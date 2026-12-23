@@ -22,6 +22,10 @@ A small panel in the bottom-left corner offers these actions:
     a paste into a spreadsheet gives two columns.
   - **IDs, comma** / **IDs, semicolon**: all IDs on one line, e.g. for game server configs.
   - **steamcmd**: one `workshop_download_item <appid> <id>` line per item.
+- **Add Next N Pages** (browse pages and user workshop lists) loads the following `N` pages of the same list in the
+  background, so the subscribed count, **Open Listed Items** and **Copy Listed …** cover them too; the filter applies
+  to them the same way. Set `N` in the box next to it. Clicking again continues where the last run stopped, and
+  clicking while it runs stops it. **✕** forgets the added pages; changing the search, sort or filter starts over.
 
 ## Supported pages
 

@@ -14,6 +14,8 @@ export default [
 				getComputedStyle: 'readonly',
 				navigator: 'readonly',
 				setTimeout: 'readonly',
+				clearTimeout: 'readonly',
+				URL: 'readonly',
 				Option: 'readonly',
 				URLSearchParams: 'readonly',
 				GM_getValue: 'readonly',
