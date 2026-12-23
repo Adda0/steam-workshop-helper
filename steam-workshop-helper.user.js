@@ -3938,6 +3938,7 @@ ${text}`;
       "Collection tools: what you have, and the size of what you are missing",
       openCollection
     );
+    ui.collectionButton.textContent = "Collection";
     return [
       ui.notInterestedButton,
       ui.compareButton,
