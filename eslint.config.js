@@ -15,6 +15,7 @@ export default [
 				navigator: 'readonly',
 				setTimeout: 'readonly',
 				clearTimeout: 'readonly',
+				DOMParser: 'readonly',
 				URL: 'readonly',
 				Option: 'readonly',
 				URLSearchParams: 'readonly',

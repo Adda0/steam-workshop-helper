@@ -33,7 +33,12 @@ A small panel in the bottom-left corner offers these actions:
   need you to allow multiple pop-ups for the site.
 - **Review One by One (N)** goes through the same `N` items one at a time instead of opening them all at once. Each item
   shows as a light preview over the list: image, last update, size, subscribers, tags and the full description.
+  If the item requires other items you are not subscribed to, the preview lists them with links, and offers
+  **Subscribe with Required** next to **Subscribe**. If the item's page could not be read, the preview says its
+  required items are unknown instead of claiming there are none.
   - **Subscribe** subscribes to the item and moves on. Its required items are not subscribed.
+  - **Subscribe with Required** also subscribes to everything the item requires, however deep the chain goes, like
+    Steam's own **Subscribe to All** button.
   - **Not Interested** hides the item from every list from now on, and moves on.
   - **Later** moves the item to the end of the review.
   - **Next Item (3/30)** moves on without deciding; **Previous** goes back, e.g. to undo **Not Interested**.
@@ -41,11 +46,12 @@ A small panel in the bottom-left corner offers these actions:
     **Next Item**, **Not Interested** and **Later** buttons, which load the next one in the same tab, so you can also
     review on full pages throughout. **✕** next to them stops the review and forgets the rest.
 
-  Keys: **S** subscribe, **X** not interested (**←** then **X** to undo), **L** later, **→** next, **←** previous,
-  **O** full page, **↑**/**↓** scroll, **Escape** close.
+  Keys: **S** subscribe, **A** subscribe with required, **X** not interested (**←** then **X** to undo), **L** later,
+  **→** next, **←** previous, **O** full page, **↑**/**↓** scroll, **Escape** close.
 
-  Previews come from the Steam Web API, 100 items per request, so no item page loads unless you ask for it. Only the
-  next item's image is loaded ahead.
+  Preview details come from the Steam Web API, 100 items per request, and each reviewed item's own page is fetched
+  once to read its required items (no images or scripts from it are loaded). Only the next item's image is loaded
+  ahead.
 
   Closing the preview (**✕** or **Escape**) keeps your place: **Resume Review (N Left)** continues from there on any
   list, even after a browser restart. There is one review at a time: starting another while one is unfinished asks

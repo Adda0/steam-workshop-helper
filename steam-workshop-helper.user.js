@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.18.0
+// @version      2.19.0
 // @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, review one by one, copy or subscribe to listed items across pages; copy Web API details, show them on cards and sort/filter by them, game version included; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -77,6 +77,9 @@
 	const LEGACY_SUBSCRIBED_SELECTOR = '.user_action_history_icon.subscribed';
 	const COLLECTION_SUBSCRIBED_SELECTOR = '.general_btn.subscribe.toggled';
 	const ITEM_ID_RE = /\/sharedfiles\/filedetails\/\?id=(\d+)/;
+	// Steam links an item's required items as /workshop/filedetails/?id=, so it
+	// needs a looser pattern than the card selector.
+	const ANY_ITEM_ID_RE = /\/(?:sharedfiles|workshop)\/filedetails\/\?id=(\d+)/;
 	const MULTI = Symbol('multiple items');
 	const COPY_FORMAT_KEY = 'copyFormat';
 	const COPY_TITLES_KEY = 'copyTitles';
@@ -296,6 +299,9 @@
 	let reviewAddChoice = null;
 	// Item ID -> 'busy' or 'failed', for subscribing from the preview.
 	const previewSubscribes = new Map();
+	// Item IDs the preview fetched the page of: -> the parsed page, or null when
+	// it did not load, so a broken page is not retried on every render.
+	const itemPages = new Map();
 	// Items of other pages of the same listing, by ID, for open and copy.
 	const collected = new Map();
 	let collectedPages = 0;
@@ -1055,7 +1061,45 @@
 		return subscribedItemIds.has(id) || Boolean(collected.get(id)?.subscribed || (card && isSubscribed(card)));
 	}
 
-	async function subscribeFromPreview() {
+	// Required items are on no list and in no API answer: they are only in the
+	// item's own page. Fetching its HTML costs one request, as fetch loads
+	// neither images nor scripts.
+	async function loadItemPage(id) {
+		itemPages.set(id, false);
+		try {
+			const response = await fetch(ITEM_URL_PREFIX + id, { credentials: 'same-origin' });
+			if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
+			itemPages.set(id, parseItemPage(await response.text()));
+		} catch (error) {
+			console.error(`[HideSubscribed] fetching the page of ${id} failed:`, error);
+			// Without this the item would stay "loading" forever and the box
+			// would never say that its required items are unknown.
+			itemPages.set(id, null);
+		}
+		updatePreview();
+	}
+
+	// Steam renders the required-items box itself, marking every entry with
+	// whether you are subscribed to it. Those class names are not hashed.
+	function parseItemPage(html) {
+		const page = new DOMParser().parseFromString(html, 'text/html');
+		const required = [];
+		for (const link of page.querySelectorAll('#RequiredItems a[href]')) {
+			const match = ANY_ITEM_ID_RE.exec(link.getAttribute('href'));
+			const title = link.textContent.trim().replace(/\s+/g, ' ');
+			if (match && title) required.push({ id: match[1], title, subscribed: link.dataset.subscribed === '1' });
+		}
+		return { required };
+	}
+
+	// An unknown page yields none, so nothing is claimed about an item whose
+	// page is still on its way or did not load.
+	function missingRequired(id) {
+		const page = itemPages.get(id);
+		return page ? page.required.filter((item) => !item.subscribed) : [];
+	}
+
+	async function subscribeFromPreview(includeRequired = false) {
 		const item = review.items[review.position];
 		const { id } = item;
 		previewSubscribes.set(id, 'busy');
@@ -1063,8 +1107,19 @@
 		// The button is disabled now, which would drop the keyboard focus.
 		previewParts.next.focus();
 		try {
-			await requestSubscribe({ id, appid: itemDetails.get(id).consumer_app_id }, steamSessionId());
+			// Steam's own "Subscribe to All": it follows the whole chain itself.
+			await requestSubscribe(
+				{ id, appid: itemDetails.get(id).consumer_app_id },
+				steamSessionId(),
+				includeRequired,
+			);
 			markItemSubscribed({ id });
+			if (includeRequired) {
+				for (const required of itemPages.get(id)?.required ?? []) markItemSubscribed({ id: required.id });
+				// Drop what was read from the page: its required items are
+				// subscribed now, and only Steam knows the chain it added.
+				itemPages.delete(id);
+			}
 			previewSubscribes.delete(id);
 			if (notInterested.has(id)) setNotInterested(item, false);
 			else applyFilter();
@@ -1098,11 +1153,49 @@
 		const details = itemDetails.get(item.id);
 		if (details === undefined && !previewLoading && !previewFailed) loadPreviewDetails();
 
-		const { title, body, image, meta, description, previous, subscribe, reject, later, next } = previewParts;
-		const shown = `${item.id}:${details !== undefined || previewFailed}`;
+		const {
+			title,
+			body,
+			image,
+			meta,
+			description,
+			required: requiredBox,
+			previous,
+			subscribe,
+			subscribeRequired,
+			reject,
+			later,
+			next,
+		} = previewParts;
+		if (!itemPages.has(item.id)) loadItemPage(item.id);
+		const page = itemPages.get(item.id);
+		const missing = missingRequired(item.id);
+		// Everything re-renders once the page arrives: an empty box while it is
+		// still on its way would otherwise read as "no required items".
+		const pageState = page === undefined ? 'new' : page === false ? 'busy' : page === null ? 'failed' : 'ready';
+		const shown = `${item.id}:${details !== undefined || previewFailed}:${pageState}`;
 		if (preview.dataset.shown !== shown) {
 			preview.dataset.shown = shown;
 			title.textContent = details?.title || item.title || item.id;
+			if (page === null || missing.length > 0) {
+				requiredBox.hidden = false;
+				requiredBox.replaceChildren(
+					document.createTextNode(
+						page === null
+							? "Steam's page for this item did not load, so its required items are unknown."
+							: `This item requires ${missing.length === 1 ? '1 other item' : `${missing.length} other items`} you are not subscribed to: `,
+					),
+				);
+				for (const [index, required] of missing.entries()) {
+					if (index > 0) requiredBox.append(document.createTextNode(', '));
+					const link = bbLink(ITEM_URL_PREFIX + required.id);
+					link.textContent = required.title;
+					requiredBox.append(link);
+				}
+			} else {
+				requiredBox.hidden = true;
+				requiredBox.replaceChildren();
+			}
 			// Dropping src first keeps the previous item's image from lingering.
 			image.removeAttribute('src');
 			image.style.display = details?.preview_url ? '' : 'none';
@@ -1124,6 +1217,13 @@
 
 		const subscribed = isKnownSubscribed(item.id);
 		const state = previewSubscribes.get(item.id);
+		setControlDisabled(subscribeRequired, missing.length === 0 || state === 'busy' || !details);
+		setTitle(
+			subscribe,
+			missing.length === 0
+				? 'Subscribe to this item, without its required items, and move on (S)'
+				: `Subscribe to this item alone; its ${missing.length === 1 ? 'required item stays' : `${missing.length} required items stay`} unsubscribed, and move on (S)`,
+		);
 		subscribe.textContent = subscribed
 			? '✓ Subscribed'
 			: { busy: 'Subscribing…', failed: 'Subscribe Failed, Retry' }[state] || 'Subscribe';
@@ -1166,11 +1266,11 @@
 		dialog.append(row);
 		return { dialog, title };
 	}
-
 	const PREVIEW_KEYS = {
 		arrowleft: 'previous',
 		arrowright: 'next',
 		s: 'subscribe',
+		a: 'subscribeRequired',
 		x: 'reject',
 		l: 'later',
 		o: 'page',
@@ -1206,8 +1306,12 @@
 			image: makePart('img', 'image'),
 			meta: makePart('div', 'meta'),
 			description: makePart('div', 'description'),
+			required: makePart('div', 'required'),
 			previous: makeDialogButton('preview-previous', 'Previous', previousPreview),
-			subscribe: makeDialogButton('preview-subscribe', 'Subscribe', subscribeFromPreview),
+			subscribe: makeDialogButton('preview-subscribe', 'Subscribe', () => subscribeFromPreview()),
+			subscribeRequired: makeDialogButton('preview-subscribe-required', 'Subscribe with Required', () =>
+				subscribeFromPreview(true),
+			),
 			reject: makeDialogButton('preview-reject', '', () => {
 				if (toggleNotInterested(review.position)) leaveItem(review.position);
 			}),
@@ -1217,19 +1321,33 @@
 			),
 			next: makeDialogButton('preview-next', '', () => leaveItem(review.position)),
 		};
-		const { body, image, meta, description, previous, subscribe, reject, later, page, next } = previewParts;
+		const {
+			body,
+			image,
+			meta,
+			description,
+			required: requiredBox,
+			previous,
+			subscribe,
+			subscribeRequired,
+			reject,
+			later,
+			page,
+			next,
+		} = previewParts;
 		body.className = 'swh-dialog-body';
 		previous.title = 'Go back to the item before (←)';
-		subscribe.title = 'Subscribe to this item, without its required items, and move on (S)';
+		subscribeRequired.title = 'Subscribe to this item and to everything it requires, however deep, and move on (A)';
+		requiredBox.hidden = true;
 		reject.title = 'Hide this item from every list until you restore it, and move on (X)';
 		later.title = 'Move this item to the end of the review (L)';
 		page.title = 'Open the item’s Steam page in the review tab, where the review can continue too (O)';
 		next.title = 'Move on without deciding (→)';
 		image.alt = '';
-		body.append(image, meta, description);
+		body.append(image, meta, requiredBox, description);
 		const actions = document.createElement('div');
 		actions.className = 'swh-dialog-row';
-		actions.append(previous, subscribe, reject, later, page, next);
+		actions.append(previous, subscribe, subscribeRequired, reject, later, page, next);
 		preview.append(body, actions);
 		// On the document: a click into the text or a disabled button takes the
 		// focus, and with it key events, out of the dialog.
@@ -1428,7 +1546,9 @@
 		}, 4000);
 	}
 
-	async function requestSubscribe(item, sessionid) {
+	// `includeDependencies` is Steam's own recursion: it subscribes to the item
+	// and to everything it requires, however deep.
+	async function requestSubscribe(item, sessionid, includeDependencies = false) {
 		if (!item.appid) throw new Error('item has no app ID');
 		if (!sessionid) throw new Error('Steam session not found');
 		const response = await fetch('https://steamcommunity.com/sharedfiles/subscribe', {
@@ -1438,7 +1558,7 @@
 			body: new URLSearchParams({
 				id: item.id,
 				appid: item.appid,
-				include_dependencies: 'false',
+				include_dependencies: String(includeDependencies),
 				sessionid,
 			}),
 		});
@@ -1570,6 +1690,10 @@
 
 	function setControlDisabled(control, disabled) {
 		if (control.disabled !== disabled) control.disabled = disabled;
+	}
+
+	function setTitle(element, title) {
+		if (element.title !== title) element.title = title;
 	}
 
 	function makeRailButton(name, iconName, onClick) {
@@ -2560,6 +2684,18 @@
 				max-width: 100%;
 				max-height: 360px;
 				margin: 0 auto 10px;
+			}
+			#hide-subscribed-preview-required {
+				margin: 0 0 10px;
+				padding: 8px 10px;
+				color: #ffd173;
+				background: #20303f;
+				border-left: 3px solid #e3b566;
+				font-size: 13px;
+			}
+			#hide-subscribed-preview-required a {
+				color: #67c1f5;
+				text-decoration: underline;
 			}
 			#hide-subscribed-preview-meta {
 				margin-bottom: 10px;
