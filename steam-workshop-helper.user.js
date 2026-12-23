@@ -1860,11 +1860,11 @@
 
 	function updateReviewButtons() {
 		if (!reviewButton) return;
-		reviewButton.textContent = `Review One by One (${listedItems.length})`;
+		setText(reviewButton, `Review One by One (${listedItems.length})`);
 		reviewButton.style.display = listedItems.length === 0 ? 'none' : '';
-		if (review) resumeButton.textContent = `Resume Review (${review.items.length - review.position} Left)`;
+		if (review) setText(resumeButton, `Resume Review (${review.items.length - review.position} Left)`);
 		resumeButton.style.display = review ? '' : 'none';
-		notInterestedButton.textContent = `Not Interested (${notInterested.size})`;
+		setText(notInterestedButton, `Not Interested (${notInterested.size})`);
 		notInterestedButton.style.display = notInterested.size === 0 ? 'none' : '';
 		updateRailButtons();
 	}
