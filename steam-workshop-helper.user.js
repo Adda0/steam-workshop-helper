@@ -348,6 +348,13 @@
 	let noteTags = null;
 	let noteDeleteButton = null;
 	let noteEditingId = null;
+	// Permanent hiding rules: title keywords need no data, description
+	// keywords and authors come from the Web API details.
+	const HIDE_RULES_KEY = 'hideRules';
+	let hideRules = GM_getValue(HIDE_RULES_KEY, []);
+	let hideRulesButton = null;
+	let hideRulesDialog = null;
+	let hideRulesList = null;
 	// Item IDs the preview fetched the page of: -> the parsed page, or null when
 	// it did not load, so a broken page is not retried on every render.
 	const itemPages = new Map();
@@ -511,7 +518,13 @@
 	}
 
 	function needsDetails() {
-		return AGE_FILTERS[ageFilter].days > 0 || Boolean(SORTS[sortOrder].key) || version !== '' || cardInfo;
+		return (
+			AGE_FILTERS[ageFilter].days > 0 ||
+			Boolean(SORTS[sortOrder].key) ||
+			version !== '' ||
+			cardInfo ||
+			hideRules.some((rule) => rule.type !== 'keyword')
+		);
 	}
 
 	// Items whose update date is unknown are hidden while an age filter is on.
@@ -545,10 +558,59 @@
 		return !item.subscribed && notInterested.has(item.id);
 	}
 
+	function matchesHideRule(item) {
+		if (hideRules.length === 0) return false;
+		const d = itemDetails.get(item.id);
+		const title = (d?.title || item.title || '').toLowerCase();
+		return hideRules.some((rule) => {
+			if (rule.type === 'keyword') return title.includes(rule.value);
+			if (!d) return false;
+			if (rule.type === 'description') return (d.description || '').toLowerCase().includes(rule.value);
+			if (rule.type === 'author') return String(d.creator) === rule.value;
+			return false;
+		});
+	}
+
+	function addHideRule(rule) {
+		if (hideRules.some((other) => other.type === rule.type && other.value === rule.value)) return;
+		hideRules = [...hideRules, rule];
+		GM_setValue(HIDE_RULES_KEY, hideRules);
+		applyFilter();
+		if (hideRulesDialog?.open) renderHideRules();
+	}
+
+	function removeHideRule(index) {
+		hideRules = hideRules.filter((_, other) => other !== index);
+		GM_setValue(HIDE_RULES_KEY, hideRules);
+		applyFilter();
+		renderHideRules();
+	}
+
+	function renderHideRules() {
+		const rows = hideRules.map((rule, index) => {
+			const row = document.createElement('div');
+			row.className = 'swh-list-row';
+			const text = document.createElement('span');
+			text.textContent = rule.label;
+			row.append(
+				text,
+				makeDialogButton('', 'Remove', () => removeHideRule(index)),
+			);
+			return row;
+		});
+		hideRulesList.replaceChildren(...rows);
+		if (rows.length === 0) hideRulesList.textContent = 'No rules. Add one above, or use Hide Author in a preview.';
+	}
+
+	function openHideRules() {
+		renderHideRules();
+		hideRulesDialog.showModal();
+	}
+
 	// What the filters do with an item: 'show', 'dim' or 'hide'. Only shown items
 	// count as "listed" for open, copy and subscribe. The age filter always hides.
 	function itemView(item) {
-		if (isRejected(item) || !ageKeep(item)) return 'hide';
+		if (isRejected(item) || !ageKeep(item) || matchesHideRule(item)) return 'hide';
 		const views = [];
 		if (!keeps(item.subscribed)) views.push(filterMode === 'dim' ? 'dim' : 'hide');
 		if (versionMode !== 'badge' && !matchesVersion(item)) views.push(versionMode);
@@ -1542,6 +1604,7 @@
 		later.disabled ||= position + 1 === items.length;
 		previous.disabled ||= position === 0;
 		next.textContent = `${position + 1 < items.length ? 'Next Item' : 'Finish Review'} (${position + 1}/${items.length})`;
+		previewParts.hideAuthor.hidden = !details?.creator;
 	}
 
 	function makeDialogButton(name, text, onClick) {
@@ -1668,6 +1731,17 @@
 				window.open(ITEM_URL_PREFIX + queue.items[queue.position].id, singlePreview ? '_blank' : REVIEW_TAB);
 			}),
 			next: makeDialogButton('preview-next', '', () => leaveItem(review.position)),
+			hideAuthor: makeDialogButton('preview-hide-author', 'Hide Author', () => {
+				const queue = previewQueue();
+				const shown = queue.items[queue.position];
+				const d = itemDetails.get(shown.id);
+				if (!d?.creator) return;
+				addHideRule({
+					type: 'author',
+					value: String(d.creator),
+					label: `Author ${d.creator} (via ${d.title})`,
+				});
+			}),
 		};
 		const {
 			body,
@@ -1701,7 +1775,8 @@
 		body.append(image, shotsToggle, shotsBox, meta, requiredBox, description);
 		const actions = document.createElement('div');
 		actions.className = 'swh-dialog-row';
-		actions.append(previous, subscribe, subscribeRequired, reject, later, page, next);
+		actions.append(previous, subscribe, subscribeRequired, reject, later, page, next, previewParts.hideAuthor);
+		previewParts.hideAuthor.title = 'Hide every item by this author, until you remove the rule';
 		preview.append(body, actions);
 		preview.addEventListener('close', () => {
 			singlePreview = null;
@@ -2011,6 +2086,7 @@
 		eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
 		compare: '<rect x="3" y="4" width="7" height="16" rx="1"/><rect x="14" y="4" width="7" height="16" rx="1"/>',
 		note: '<path d="M4 20l4-1L19 8l-3-3L5 16z"/><path d="m13 6 3 3"/>',
+		hide: '<path d="m3 3 18 18M10.5 10.5a3 3 0 0 0 4 4M6.2 6.2C3.6 8 2 12 2 12s3.5 7 10 7c1.9 0 3.6-.6 5-1.4M12 5c6.5 0 10 7 10 7s-.8 1.7-2.3 3.3"/>',
 		resume: '<path d="m7 4 12 8-12 8z"/>',
 		next: '<path d="m5 5 9 7-9 7zM19 5v14"/>',
 		finish: '<path d="m5 12 5 5 9-10"/>',
@@ -2278,6 +2354,7 @@
 		setControlLabel(railButtons.compare, compareButton.textContent);
 		setControlDisabled(railButtons.compare, compareSelection.size < 2);
 		setControlLabel(railButtons.notes, notesButton.textContent);
+		setControlLabel(railButtons.hideRules, hideRulesButton.textContent);
 		setControlLabel(railButtons.subscribe, subscribeAllButton.textContent);
 		setControlDisabled(railButtons.subscribe, subscribeAllButton.disabled);
 		setControlLabel(railButtons.copy, copyButton.textContent);
@@ -2307,6 +2384,7 @@
 			makeRailButton('notInterested', 'reject', openNotInterested),
 			makeRailButton('compare', 'compare', openCompare),
 			makeRailButton('notes', 'note', openNotes),
+			makeRailButton('hideRules', 'hide', openHideRules),
 			makeRailButton('subscribe', 'subscribe', subscribeToListedItems),
 			makeRailButton('copy', 'copy', copyListedItems),
 			makeRailButton('copyConfig', 'settings', (event) => openConfig(event.currentTarget, 'copy')),
@@ -2359,6 +2437,7 @@
 		compareButton.style.display = compareSelection.size > 0 ? '' : 'none';
 		setControlDisabled(compareButton, compareSelection.size < 2);
 		setText(notesButton, `Notes & Tags (${itemNotes.size})`);
+		setText(hideRulesButton, `Hide Rules (${hideRules.length})`);
 		updateRailButtons();
 	}
 
@@ -2455,6 +2534,8 @@
 		let text = itemCount === 0 ? 'no items found' : `${subscribedCount}/${itemCount} subscribed`;
 		const rejectedCount = knownItems.filter(isRejected).length;
 		if (rejectedCount > 0) text += `, ${rejectedCount} not interested`;
+		const ruledCount = knownItems.filter(matchesHideRule).length;
+		if (ruledCount > 0) text += `, ${ruledCount} hidden by rules`;
 		if (collectedPages > 0) text += ` on ${collectedPages + 1} pages`;
 		setText(status, text);
 		if (panel.title !== text) panel.title = text;
@@ -2661,6 +2742,11 @@
 		notesButton.title = 'Your private notes and tags, with JSON export and import';
 		notesButton.style.cssText = listButtonStyle;
 		notesButton.addEventListener('click', openNotes);
+		hideRulesButton = document.createElement('button');
+		hideRulesButton.id = 'hide-subscribed-hide-rules';
+		hideRulesButton.title = 'Hide items for good by title or description keyword, or by author';
+		hideRulesButton.style.cssText = listButtonStyle;
+		hideRulesButton.addEventListener('click', openHideRules);
 		updateReviewButtons();
 		subscribeAllButton = document.createElement('button');
 		subscribeAllButton.id = 'hide-subscribed-subscribe-all';
@@ -2841,6 +2927,7 @@
 			notInterestedButton,
 			compareButton,
 			notesButton,
+			hideRulesButton,
 			subscribeAllButton,
 			copyRow,
 			detailsRow,
@@ -2937,6 +3024,37 @@
 		editorActions.className = 'swh-dialog-row';
 		editorActions.append(noteDeleteButton, makeDialogButton('note-save', 'Save Note', saveNote));
 		noteEditor.append(editorBody, editorActions);
+
+		hideRulesDialog = makeDialog('hide-rules', 'Hide Rules', 'Close the rules').dialog;
+		const ruleValue = document.createElement('input');
+		ruleValue.id = 'hide-subscribed-rule-value';
+		ruleValue.className = 'swh-note-input';
+		ruleValue.placeholder = 'keyword, or the author’s Steam ID';
+		const ruleType = document.createElement('select');
+		ruleType.id = 'hide-subscribed-rule-type';
+		for (const [value, label] of [
+			['keyword', 'Title keyword'],
+			['description', 'Description keyword'],
+			['author', 'Author Steam ID'],
+		])
+			ruleType.add(new Option(label, value));
+		const ruleAdd = makeDialogButton('rule-add', 'Add Rule', () => {
+			const value = ruleValue.value.trim();
+			if (!value) return;
+			const label = `${ruleType.selectedOptions[0].textContent}: ${value}`;
+			addHideRule({
+				type: ruleType.value,
+				value: ruleType.value === 'author' ? value : value.toLowerCase(),
+				label,
+			});
+			ruleValue.value = '';
+		});
+		const ruleForm = document.createElement('div');
+		ruleForm.className = 'swh-dialog-row';
+		ruleForm.append(ruleValue, ruleType, ruleAdd);
+		hideRulesList = document.createElement('div');
+		hideRulesList.className = 'swh-dialog-body';
+		hideRulesDialog.append(ruleForm, hideRulesList);
 
 		createRailPanel();
 		const style = document.createElement('style');
@@ -3409,6 +3527,7 @@
 			compareDialog,
 			notesDialog,
 			noteEditor,
+			hideRulesDialog,
 			style,
 		);
 		document.body.appendChild(panel);
