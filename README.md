@@ -48,7 +48,8 @@ A small panel in the bottom-left corner offers these actions:
   next item's image is loaded ahead.
 
   Closing the preview (**✕** or **Escape**) keeps your place: **Resume Review (N Left)** continues from there on any
-  list, even after a browser restart. There is one review at a time: starting another replaces it.
+  list, even after a browser restart. There is one review at a time: starting another while one is unfinished asks
+  whether to resume it, add the newly listed items to its end or start over.
 
 - **Not Interested (N)** lists all `N` items you hid that way, on any page, and restores them one by one. Items you are
   subscribed to are never hidden as not interesting.

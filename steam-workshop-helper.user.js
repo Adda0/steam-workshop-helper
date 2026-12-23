@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.17.0
+// @version      2.18.0
 // @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, review one by one, copy or subscribe to listed items across pages; copy Web API details, show them on cards and sort/filter by them, game version included; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -289,6 +289,11 @@
 	let previewFailed = false;
 	// Never shown: loads the next item's image ahead, into the browser's cache.
 	const previewPreload = document.createElement('img');
+	// Asks what to do with an unfinished review before starting another.
+	let reviewChoice = null;
+	let reviewChoiceText = null;
+	let reviewResumeChoice = null;
+	let reviewAddChoice = null;
 	// Item ID -> 'busy' or 'failed', for subscribing from the preview.
 	const previewSubscribes = new Map();
 	// Items of other pages of the same listing, by ID, for open and copy.
@@ -908,7 +913,39 @@
 
 	function startReview() {
 		if (listedItems.length === 0) return;
-		saveReview({ items: listedItems.map(({ id, title }) => ({ id, title })), position: 0 });
+		syncReview();
+		if (!review) {
+			replaceReview();
+			return;
+		}
+		const left = review.items.length - review.position;
+		reviewChoiceText.textContent = `${left} of ${review.items.length} items are left in your last review.`;
+		const added = unqueuedItems().length;
+		reviewAddChoice.textContent = `Add ${added} New`;
+		reviewAddChoice.disabled = added === 0;
+		reviewChoice.showModal();
+		reviewResumeChoice.focus();
+	}
+
+	function toReviewItems(items) {
+		return items.map(({ id, title }) => ({ id, title }));
+	}
+
+	// Items the review already went past count as queued: they are decided.
+	function unqueuedItems() {
+		const queued = new Set(review?.items.map((item) => item.id));
+		return listedItems.filter((item) => !queued.has(item.id));
+	}
+
+	function replaceReview() {
+		saveReview({ items: toReviewItems(listedItems), position: 0 });
+		openPreview();
+	}
+
+	function extendReview() {
+		syncReview();
+		const items = [...(review?.items ?? []), ...toReviewItems(unqueuedItems())];
+		saveReview({ items, position: review?.position ?? 0 });
 		openPreview();
 	}
 
@@ -1204,6 +1241,36 @@
 		notInterestedList = document.createElement('div');
 		notInterestedList.className = 'swh-dialog-body';
 		notInterestedDialog.append(notInterestedList);
+	}
+
+	function createReviewChoice() {
+		reviewChoice = makeDialog('review-choice', 'Unfinished Review', 'Cancel').dialog;
+		reviewChoiceText = document.createElement('div');
+		const makeChoice = (name, text, title, onClick) => {
+			const choice = makeDialogButton(`review-choice-${name}`, text, () => {
+				reviewChoice.close();
+				onClick();
+			});
+			choice.title = title;
+			return choice;
+		};
+		reviewResumeChoice = makeChoice('resume', 'Resume', 'Continue where you left it', resumeReview);
+		reviewAddChoice = makeChoice(
+			'add',
+			'',
+			'Add the listed items it does not have yet to its end, and continue where you left it',
+			extendReview,
+		);
+		const replace = makeChoice(
+			'replace',
+			'Start Over',
+			'Forget it and review the items listed now; decisions already made stay',
+			replaceReview,
+		);
+		const actions = document.createElement('div');
+		actions.className = 'swh-dialog-row';
+		actions.append(reviewResumeChoice, reviewAddChoice, replace);
+		reviewChoice.append(reviewChoiceText, actions);
 	}
 
 	function webUrl(value) {
@@ -2072,7 +2139,7 @@
 		reviewButton = document.createElement('button');
 		reviewButton.id = 'hide-subscribed-review-start';
 		reviewButton.title =
-			'Go through the listed items one at a time in a light preview; replaces an unfinished review';
+			'Go through the listed items one at a time in a light preview; asks first if a review is unfinished';
 		reviewButton.style.cssText = listButtonStyle + 'flex: 1;';
 		reviewButton.addEventListener('click', startReview);
 		resumeButton = document.createElement('button');
@@ -2311,6 +2378,7 @@
 		reviewRow.append(reviewNextButton, reviewStopButton, reviewRejectButton, reviewLaterButton);
 		createPreview();
 		createNotInterestedDialog();
+		createReviewChoice();
 
 		createRailPanel();
 		const style = document.createElement('style');
@@ -2436,6 +2504,10 @@
 				border-radius: 4px;
 				font-size: 14px;
 				line-height: 1.45;
+			}
+			#hide-subscribed-container #hide-subscribed-review-choice {
+				width: min(420px, calc(100vw - 32px));
+				height: fit-content;
 			}
 			#hide-subscribed-container .swh-dialog[open] {
 				display: flex;
@@ -2650,7 +2722,17 @@
 			}
 		`;
 
-		panel.append(header, itemSubscribeButton, reviewRow, content, rail, preview, notInterestedDialog, style);
+		panel.append(
+			header,
+			itemSubscribeButton,
+			reviewRow,
+			content,
+			rail,
+			preview,
+			notInterestedDialog,
+			reviewChoice,
+			style,
+		);
 		document.body.appendChild(panel);
 		updatePanelLayout();
 	}
