@@ -1976,6 +1976,502 @@ ${text}`;
     else card.append(note);
   }
 
+  // src/seen.js
+  var SEEN_KEY = "seenItems";
+  var SEEN_CAP = 5e3;
+  var seenIds = new Set(GM_getValue(SEEN_KEY, []));
+  var seenObserver = null;
+  var seenTimers = /* @__PURE__ */ new Map();
+  var seenSaveTimer = null;
+  function markSeen(id) {
+    if (!id || seenIds.has(id)) return;
+    seenIds.add(id);
+    if (seenIds.size > SEEN_CAP) seenIds = new Set([...seenIds].slice(-SEEN_CAP));
+    clearTimeout(seenSaveTimer);
+    seenSaveTimer = setTimeout(() => GM_setValue(SEEN_KEY, [...seenIds]), 2e3);
+    scheduleApplyFilter();
+  }
+  function watchSeen(card, item) {
+    if (!item.id) return;
+    card.seenItemId = item.id;
+    if (settings.seenMode === "off" || seenIds.has(item.id)) return;
+    seenObserver?.observe(card);
+  }
+  function changeSeenMode(value) {
+    saveSetting("seenMode", value);
+    hooks.applyFilter();
+  }
+  function clearSeen() {
+    seenIds = /* @__PURE__ */ new Set();
+    GM_setValue(SEEN_KEY, []);
+    hooks.applyFilter();
+  }
+  function startSeenTracking() {
+    seenObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const card = entry.target;
+          clearTimeout(seenTimers.get(card));
+          seenTimers.delete(card);
+          if (!entry.isIntersecting || settings.seenMode === "off") continue;
+          seenTimers.set(
+            card,
+            setTimeout(() => {
+              seenTimers.delete(card);
+              seenObserver.unobserve(card);
+              markSeen(card.seenItemId);
+            }, 1e3)
+          );
+        }
+      },
+      { threshold: [0.5] }
+    );
+    document.addEventListener(
+      "click",
+      (event) => {
+        const link = event.target.closest?.('a[href*="/sharedfiles/filedetails/"]');
+        if (link) markSeen(itemId(link));
+      },
+      true
+    );
+  }
+
+  // src/item-view.js
+  function keeps(subscribed) {
+    return !settings.filterEnabled || settings.filterMode === "only" === subscribed;
+  }
+  function needsDetails() {
+    return AGE_FILTERS[settings.ageFilter].days > 0 || Boolean(SORTS[settings.sortOrder].key) || version !== "" || settings.cardInfo || hideRules.some((rule) => rule.type !== "keyword");
+  }
+  function ageKeep(item) {
+    const days = AGE_FILTERS[settings.ageFilter].days;
+    if (!days) return true;
+    const d = itemDetails.get(item.id);
+    return Boolean(d) && d.time_updated * 1e3 >= Date.now() - days * 864e5;
+  }
+  function itemView(item) {
+    if (isRejected(item) || !ageKeep(item) || matchesHideRule(item)) return "hide";
+    if (settings.seenMode === "new" && seenIds.has(item.id)) return "hide";
+    const views = [];
+    if (!keeps(item.subscribed)) views.push(settings.filterMode === "dim" ? "dim" : "hide");
+    if (settings.versionMode !== "badge" && !matchesVersion(item)) views.push(settings.versionMode);
+    return views.includes("hide") ? "hide" : views[0] ?? "show";
+  }
+
+  // src/log.js
+  var debugMode = false;
+  function log(...args) {
+    if (debugMode) console.log("[HideSubscribed]", ...args);
+  }
+
+  // src/panel-parts.js
+  var ui = {};
+  var railButtons = {};
+
+  // src/subscription-store.js
+  var SUBS_KEY = "mySubscriptions";
+  var mySubs = GM_getValue(SUBS_KEY, null);
+  var UPDATES_KEY = "subscriptionUpdateTimes";
+  var updateTimes = GM_getValue(UPDATES_KEY, {});
+  var SNAPSHOTS_KEY = "subscriptionSnapshots";
+  var snapshots = GM_getValue(SNAPSHOTS_KEY, {});
+  function saveSubscriptions(subs) {
+    mySubs = subs;
+    GM_setValue(SUBS_KEY, mySubs);
+    hooks.updateReviewButtons();
+  }
+  function replaceSubscriptions(items) {
+    saveSubscriptions({ fetchedAt: Date.now(), items });
+  }
+  function addSubscriptions(items) {
+    saveSubscriptions({ ...mySubs, items: [...mySubs.items, ...items] });
+  }
+  function removeSubscription(id) {
+    if (mySubs) saveSubscriptions({ ...mySubs, items: mySubs.items.filter((item) => item.id !== id) });
+  }
+  function availableSubscriptions() {
+    return mySubs.items.filter((item) => itemDetails.get(item.id));
+  }
+  function vanishedSubscriptions() {
+    return mySubs.items.filter((item) => !itemDetails.get(item.id));
+  }
+  function markVersionsSeen(items) {
+    for (const { id } of items) updateTimes[id] = itemDetails.get(id).time_updated;
+    GM_setValue(UPDATES_KEY, updateTimes);
+  }
+  function updatedSinceSeen(items) {
+    if (!items.some(({ id }) => updateTimes[id] !== void 0)) return null;
+    return items.filter(
+      ({ id }) => updateTimes[id] !== void 0 && itemDetails.get(id).time_updated > updateTimes[id]
+    );
+  }
+  function saveSnapshot(name) {
+    snapshots[name] = { at: Date.now(), items: mySubs.items };
+    GM_setValue(SNAPSHOTS_KEY, snapshots);
+  }
+  function deleteSnapshot(name) {
+    delete snapshots[name];
+    GM_setValue(SNAPSHOTS_KEY, snapshots);
+  }
+  function compareWithSnapshot({ items }) {
+    const current = new Set(mySubs.items.map(({ id }) => id));
+    const before = new Set(items.map(({ id }) => id));
+    return {
+      added: mySubs.items.filter(({ id }) => !before.has(id)),
+      missing: items.filter(({ id }) => !current.has(id))
+    };
+  }
+
+  // src/view-details.js
+  var FIND_VERSIONS = "find";
+  var detailsBusy = false;
+  var detailsFailed = false;
+  async function loadViewDetails() {
+    detailsBusy = true;
+    try {
+      await fetchDetails(knownItems, hooks.setDetailsStatus);
+      hooks.setDetailsStatus("");
+    } catch (error) {
+      console.error("[HideSubscribed] fetching details failed:", error);
+      detailsFailed = true;
+      hooks.setDetailsStatus("Details Fetch Failed");
+    } finally {
+      detailsBusy = false;
+    }
+    hooks.applyFilter();
+  }
+  function loadMissingDetails() {
+    if (!detailsBusy && !detailsFailed && knownItems.some((item) => !itemDetails.has(item.id))) loadViewDetails();
+  }
+  function allowDetailsRetry() {
+    detailsFailed = false;
+  }
+  function viewDetailsChanged() {
+    allowDetailsRetry();
+    hooks.applyFilter();
+  }
+  async function findVersions() {
+    if (detailsBusy) return;
+    detailsFailed = false;
+    await loadViewDetails();
+    if (detailsFailed) return;
+    hooks.setDetailsStatus(
+      knownVersions.length > 0 ? `${knownVersions.length} Versions Found` : "No Version Tags Found"
+    );
+  }
+  function changeVersion(value) {
+    if (value === FIND_VERSIONS) {
+      hooks.updateVersionSelects();
+      findVersions();
+      return;
+    }
+    saveVersion(value);
+    if (!detailsBusy) hooks.setDetailsStatus("");
+    viewDetailsChanged();
+  }
+  function changeVersionMode(value) {
+    saveSetting("versionMode", value);
+    viewDetailsChanged();
+  }
+  function changeCardInfo(enabled) {
+    saveSetting("cardInfo", enabled);
+    viewDetailsChanged();
+  }
+
+  // src/panel-updates.js
+  var hasList = true;
+  function updateVersionSelects() {
+    const entries = [["", "Any Game Version"], ...knownVersions.map((v) => [v, `For ${v}`])];
+    if (version && !knownVersions.includes(version)) entries.push([version, `For ${version}`]);
+    if (knownItems.some((item) => !itemDetails.has(item.id))) entries.push([FIND_VERSIONS, "Find Versions…"]);
+    const key = JSON.stringify(entries);
+    for (const select of [ui.versionSelect, ui.railVersionSelect]) {
+      if (!select) continue;
+      if (select.dataset.key !== key) {
+        select.dataset.key = key;
+        select.replaceChildren(...entries.map(([value, label]) => new Option(label, value)));
+      }
+      select.value = version;
+    }
+  }
+  function setDetailsStatus(text) {
+    setText(ui.detailsStatus, text);
+    if (ui.railDetailsStatus) setText(ui.railDetailsStatus, text);
+    updateRailButtons();
+  }
+  function updatePanelLayout() {
+    ui.panel.dataset.panelMode = settings.panelMode;
+    ui.panel.style.padding = settings.panelMode === "rail" ? "6px" : "10px 14px";
+    ui.header.style.gap = settings.panelMode === "rail" ? "0" : "8px";
+    ui.status.style.display = settings.panelMode === "rail" ? "none" : "";
+    ui.rail.style.display = settings.panelMode === "rail" && (hasList || ui.itemSubscribeButton.style.display !== "none") ? "grid" : "none";
+    ui.collapseButton.replaceChildren(icon(settings.panelMode === "collapsed" ? "expand" : "collapse"));
+    setControlLabel(ui.collapseButton, settings.panelMode === "collapsed" ? "Use wide panel" : "Collapse panel");
+    ui.layoutButton.replaceChildren(icon(settings.panelMode === "rail" ? "wide" : "rail"));
+    setControlLabel(ui.layoutButton, settings.panelMode === "rail" ? "Use wide panel" : "Use icon side panel");
+    ui.itemSubscribeButton.classList.toggle("swh-rail-button", settings.panelMode === "rail");
+    updateContent();
+    updateItemSubscribeButton();
+    updateReviewRow();
+    updateRailButtons();
+  }
+  function updateRailButtons() {
+    if (!ui.rail || !ui.openButton || !ui.copyButton) return;
+    ui.sortSelect.value = settings.sortOrder;
+    ui.ageSelect.value = settings.ageFilter;
+    ui.versionModeSelect.value = settings.versionMode;
+    ui.cardInfoToggle.checked = settings.cardInfo;
+    ui.rail.style.display = settings.panelMode === "rail" && (hasList || ui.itemSubscribeButton.style.display !== "none") ? "grid" : "none";
+    for (const control of Object.values(railButtons)) {
+      const shown = hasList && (IS_PAGED_LIST || control !== railButtons.collectConfig);
+      control.style.display = shown ? "" : "none";
+    }
+    setControlLabel(railButtons.filter, `${ui.button.textContent} (${ui.status.textContent})`);
+    railButtons.filter.style.background = ui.button.style.background;
+    setControlLabel(railButtons.filterConfig, `Filter options: ${FILTER_MODES[settings.filterMode].label}`);
+    setControlLabel(railButtons.open, ui.openButton.textContent);
+    setControlDisabled(railButtons.open, listedItems.length === 0);
+    setControlLabel(railButtons.review, ui.reviewButton.textContent);
+    setControlDisabled(railButtons.review, listedItems.length === 0);
+    setControlLabel(railButtons.resume, review ? ui.resumeButton.textContent : "No Review to Resume");
+    setControlDisabled(railButtons.resume, !review);
+    setControlLabel(railButtons.notInterested, ui.notInterestedButton.textContent);
+    setControlDisabled(railButtons.notInterested, notInterested.size === 0);
+    setControlLabel(railButtons.compare, ui.compareButton.textContent);
+    setControlDisabled(railButtons.compare, compareSelection.size < 2);
+    setControlLabel(railButtons.notes, ui.notesButton.textContent);
+    setControlLabel(railButtons.hideRules, ui.hideRulesButton.textContent);
+    setControlLabel(railButtons.collection, "Collection tools");
+    setControlLabel(railButtons.subscriptions, ui.subsButton.textContent);
+    setControlLabel(railButtons.paste, "Review a pasted list");
+    railButtons.collection.style.display = IS_DETAILS_PAGE && knownItems.length > 0 ? "" : "none";
+    setControlLabel(railButtons.subscribe, ui.subscribeAllButton.textContent);
+    setControlDisabled(railButtons.subscribe, ui.subscribeAllButton.disabled);
+    setControlLabel(railButtons.copy, ui.copyButton.textContent);
+    setControlDisabled(railButtons.copy, ui.copyButton.disabled || listedItems.length === 0);
+    setControlLabel(
+      railButtons.copyConfig,
+      `Copy options: ${COPY_FORMATS[settings.copyFormat].label}${settings.copyTitles ? ", with titles" : ""}`
+    );
+    const viewLabels = [SORTS[settings.sortOrder].label, AGE_FILTERS[settings.ageFilter].label];
+    if (version) viewLabels.push(`For ${version} (${VERSION_MODES[settings.versionMode].label})`);
+    if (ui.detailsStatus.textContent) viewLabels.push(ui.detailsStatus.textContent);
+    setControlLabel(railButtons.viewConfig, `Sort and filter by details: ${viewLabels.join(", ")}`);
+    setControlLabel(railButtons.collectConfig, `Page collection: ${ui.collectButton.textContent}`);
+    if (ui.railCollectButton) setText(ui.railCollectButton, ui.collectButton.textContent);
+    if (ui.railForgetButton) ui.railForgetButton.style.display = collectedPages > 0 ? "" : "none";
+  }
+  function updateOpenButton() {
+    if (!ui.openButton) return;
+    setText(ui.openButton, `Open Listed Items (${listedItems.length})`);
+    ui.openButton.style.display = listedItems.length === 0 ? "none" : "";
+    updateRailButtons();
+  }
+  function updateReviewButtons() {
+    if (!ui.reviewButton) return;
+    setText(ui.reviewButton, `Review One by One (${listedItems.length})`);
+    ui.reviewButton.style.display = listedItems.length === 0 ? "none" : "";
+    if (review) setText(ui.resumeButton, `Resume Review (${review.items.length - review.position} Left)`);
+    ui.resumeButton.style.display = review ? "" : "none";
+    setText(ui.notInterestedButton, `Not Interested (${notInterested.size})`);
+    ui.notInterestedButton.style.display = notInterested.size === 0 ? "none" : "";
+    setText(ui.compareButton, `Compare Selected (${compareSelection.size})`);
+    ui.compareButton.style.display = compareSelection.size > 0 ? "" : "none";
+    setControlDisabled(ui.compareButton, compareSelection.size < 2);
+    setText(ui.notesButton, `Notes & Tags (${itemNotes.size})`);
+    setText(ui.hideRulesButton, `Hide Rules (${hideRules.length})`);
+    setText(ui.subsButton, `Subscriptions (${mySubs?.items.length ?? 0})`);
+    ui.collectionButton.style.display = IS_DETAILS_PAGE && knownItems.length > 0 ? "" : "none";
+    updateRailButtons();
+  }
+  function updateReviewRow() {
+    const index = reviewIndex();
+    const display = index < 0 ? "none" : "";
+    if (ui.reviewRow.style.display !== display) ui.reviewRow.style.display = display;
+    if (index < 0) return false;
+    const item = review.items[index];
+    const next = review.items[index + 1];
+    const rejected = notInterested.has(item.id);
+    const subscribed = Boolean(document.querySelector(ITEM_SUBSCRIBE_SELECTOR)?.classList.contains("toggled"));
+    const progress = `${index + 1}/${review.items.length}`;
+    const state = [settings.panelMode, progress, next?.id, rejected, subscribed].join(":");
+    if (ui.reviewRow.dataset.state !== state) {
+      ui.reviewRow.dataset.state = state;
+      const isRail = settings.panelMode === "rail";
+      for (const control of ui.reviewRow.children) {
+        control.classList.toggle("swh-rail-button", isRail);
+        control.classList.toggle("swh-review-button", !isRail);
+      }
+      if (isRail) {
+        const count = document.createElement("span");
+        count.className = "swh-rail-count";
+        count.textContent = progress;
+        ui.reviewNextButton.replaceChildren(icon(next ? "next" : "finish"), count);
+      } else ui.reviewNextButton.textContent = `${next ? "Next Item" : "Finish Review"} (${progress})`;
+      setControlLabel(
+        ui.reviewNextButton,
+        next ? `Done here (${progress}); next: ${next.title || next.id}` : `Finish the review (${progress})`
+      );
+      const rejectText = rejected ? "Undo Not Interested" : "Not Interested";
+      ui.reviewRejectButton.replaceChildren(isRail ? icon("reject") : rejectText);
+      setControlLabel(
+        ui.reviewRejectButton,
+        rejected ? rejectText : "Not interested: hide this item from every list, and move on"
+      );
+      setControlDisabled(ui.reviewRejectButton, subscribed && !rejected);
+      ui.reviewLaterButton.replaceChildren(isRail ? icon("later") : "Later");
+      setControlDisabled(ui.reviewLaterButton, !next);
+    }
+    return true;
+  }
+  function updateSubscribeAllButton() {
+    if (!ui.subscribeAllButton) return;
+    const remaining = listedItems.filter((item) => !item.subscribed).length;
+    setText(
+      ui.subscribeAllButton,
+      subscribing ? subscribeProgress : subscribeNotice || `Subscribe to Listed (${remaining})`
+    );
+    setControlDisabled(ui.subscribeAllButton, subscribing || remaining === 0);
+    ui.subscribeAllButton.style.display = remaining === 0 && !subscribing && !subscribeNotice ? "none" : "";
+    updateRailButtons();
+  }
+  function updateCopyButton() {
+    if (!ui.copyButton) return;
+    const format = COPY_FORMATS[settings.copyFormat];
+    setText(ui.copyButton, `Copy Listed ${format.noun} (${listedItems.length})`);
+    ui.formatSelect.value = settings.copyFormat;
+    ui.titlesToggle.checked = settings.copyTitles;
+    setControlDisabled(ui.titlesToggle, !format.titles);
+    ui.copyRow.style.display = listedItems.length === 0 ? "none" : "flex";
+    updateRailButtons();
+  }
+  function updateStatus(cardCount, subscribedCount, itemCount) {
+    if (!ui.status) return;
+    const hasItemButton = updateItemSubscribeButton();
+    const inReview = updateReviewRow();
+    hasList = !(IS_DETAILS_PAGE && cardCount === 0);
+    const display = hasList || hasItemButton || inReview ? "flex" : "none";
+    if (ui.panel.style.display !== display) ui.panel.style.display = display;
+    const headerDisplay = hasList || settings.panelMode === "rail" ? "flex" : "none";
+    if (ui.header.style.display !== headerDisplay) ui.header.style.display = headerDisplay;
+    updateContent();
+    let text = itemCount === 0 ? "no items found" : `${subscribedCount}/${itemCount} subscribed`;
+    const rejectedCount = knownItems.filter(isRejected).length;
+    if (rejectedCount > 0) text += `, ${rejectedCount} not interested`;
+    const ruledCount = knownItems.filter(matchesHideRule).length;
+    if (ruledCount > 0) text += `, ${ruledCount} hidden by rules`;
+    if (collectedPages > 0) text += ` on ${collectedPages + 1} pages`;
+    setText(ui.status, text);
+    if (ui.panel.title !== text) ui.panel.title = text;
+    setText(ui.railFilterCount, `${subscribedCount}/${itemCount}`);
+    updateRailButtons();
+  }
+  function updateContent() {
+    const display = settings.panelMode !== "wide" || !hasList ? "none" : "flex";
+    if (ui.content.style.display !== display) ui.content.style.display = display;
+  }
+  function updateItemSubscribeButton() {
+    const steamButton = document.querySelector(ITEM_SUBSCRIBE_SELECTOR);
+    const display = steamButton ? "" : "none";
+    if (ui.itemSubscribeButton.style.display !== display) ui.itemSubscribeButton.style.display = display;
+    if (!steamButton) return false;
+    const subscribed = steamButton.classList.contains("toggled");
+    const text = subscribed ? "Click to unsubscribe" : "Click to subscribe";
+    const state = `${settings.panelMode}:${subscribed}`;
+    if (ui.itemSubscribeButton.dataset.state !== state) {
+      ui.itemSubscribeButton.dataset.state = state;
+      if (settings.panelMode === "rail")
+        ui.itemSubscribeButton.replaceChildren(icon(subscribed ? "subscribed" : "subscribe"));
+      else ui.itemSubscribeButton.textContent = subscribed ? "✓ Subscribed" : "Subscribe";
+      ui.itemSubscribeButton.style.background = subscribed ? "#5c7e10" : "#67c1f5";
+      setControlLabel(ui.itemSubscribeButton, text);
+    }
+    return true;
+  }
+  function updateCollectButtons() {
+    if (!ui.collectButton) return;
+    if (collecting) setText(ui.collectButton, collectProgress);
+    else {
+      setText(
+        ui.collectButton,
+        collectNotice || `Add Next ${settings.collectCount} ${settings.collectCount === 1 ? "Page" : "Pages"}`
+      );
+      ui.forgetButton.style.display = collectedPages > 0 ? "" : "none";
+    }
+    if (ui.railCollectButton) setText(ui.railCollectButton, ui.collectButton.textContent);
+    if (ui.railForgetButton) ui.railForgetButton.style.display = collectedPages > 0 ? "" : "none";
+    updateRailButtons();
+  }
+  function updateButton() {
+    setText(ui.button, settings.filterEnabled ? "Show All Items" : FILTER_MODES[settings.filterMode].button);
+    ui.button.style.background = settings.filterEnabled ? "#5c7e10" : "#67c1f5";
+    if (ui.modeSelect) ui.modeSelect.value = settings.filterMode;
+    if (ui.seenSelect) ui.seenSelect.value = settings.seenMode;
+    if (ui.seenClearButton) {
+      setText(ui.seenClearButton, `Clear Seen (${seenIds.size})`);
+      setControlDisabled(ui.seenClearButton, seenIds.size === 0);
+    }
+    updateRailButtons();
+  }
+
+  // src/filter-pass.js
+  var DIM_OPACITY = "0.3";
+  var collectKey = null;
+  function applyFilter() {
+    forgetOtherListing();
+    const cards = findCards();
+    const appid = pageAppId();
+    selectListingApp(appid);
+    const known = /* @__PURE__ */ new Map();
+    const cardsById2 = /* @__PURE__ */ new Map();
+    for (const card of cards) {
+      const item = cardItem(card, appid);
+      if (item.id) {
+        known.set(item.id, item);
+        cardsById2.set(item.id, card);
+      }
+      const view = itemView(item);
+      const display = view === "hide" ? "none" : "";
+      const faded = settings.seenMode === "fade" && seenIds.has(item.id);
+      const opacity = view === "dim" || faded ? DIM_OPACITY : "";
+      if (card.style.display !== display) card.style.display = display;
+      if (card.style.opacity !== opacity) card.style.opacity = opacity;
+      updateNote(card, item);
+      updateCardActions(card, item);
+      watchSeen(card, item);
+    }
+    for (const [id, item] of collected) if (!known.has(id)) known.set(id, item);
+    const items = [...known.values()];
+    setKnownItems(items, cardsById2);
+    updateKnownVersions(items);
+    updateVersionSelects();
+    if (settings.sortOrder !== "page") {
+      items.sort(sortComparator(settings.sortOrder));
+      sortCards(items, cardsById2);
+    }
+    const subscribedCount = items.filter((item) => item.subscribed).length;
+    setListedItems(items.filter((item) => itemView(item) === "show"));
+    updateOpenButton();
+    updateReviewButtons();
+    updateSubscribeAllButton();
+    updateCopyButton();
+    updateCollectButtons();
+    updateButton();
+    updateStatus(cards.length, subscribedCount, items.length);
+    if (needsDetails()) loadMissingDetails();
+    log(`processed ${items.length} items, ${subscribedCount} subscribed`);
+    return { cards: cards.length, subscribed: subscribedCount };
+  }
+  function forgetOtherListing() {
+    const key = listingKey();
+    if (key === collectKey) return;
+    collectKey = key;
+    allowDetailsRetry();
+    forgetListingApp();
+    resetCollected();
+    abandonBulkSubscribe();
+  }
+
   // src/collection-tools.js
   var collectionDialog = null;
   var collectionBody = null;
@@ -2104,92 +2600,47 @@ ${text}`;
     return collectionDialog;
   }
 
-  // src/seen.js
-  var SEEN_KEY = "seenItems";
-  var SEEN_CAP = 5e3;
-  var seenIds = new Set(GM_getValue(SEEN_KEY, []));
-  var seenObserver = null;
-  var seenTimers = /* @__PURE__ */ new Map();
-  var seenSaveTimer = null;
-  function markSeen(id) {
-    if (!id || seenIds.has(id)) return;
-    seenIds.add(id);
-    if (seenIds.size > SEEN_CAP) seenIds = new Set([...seenIds].slice(-SEEN_CAP));
-    clearTimeout(seenSaveTimer);
-    seenSaveTimer = setTimeout(() => GM_setValue(SEEN_KEY, [...seenIds]), 2e3);
-    scheduleApplyFilter();
+  // src/list-actions.js
+  function changeCollectCount(value) {
+    const count = Math.round(Number(value));
+    if (count >= 1 && count <= 50) {
+      saveSetting("collectCount", count);
+    }
+    if (ui.collectCountInput) ui.collectCountInput.value = settings.collectCount;
+    if (ui.railCollectInput) ui.railCollectInput.value = settings.collectCount;
+    updateCollectButtons();
   }
-  function watchSeen(card, item) {
-    if (!item.id) return;
-    card.seenItemId = item.id;
-    if (settings.seenMode === "off" || seenIds.has(item.id)) return;
-    seenObserver?.observe(card);
+  function openListedItems() {
+    if (listedItems.length === 0) return;
+    for (const { id } of listedItems) window.open(ITEM_URL_PREFIX + id, "_blank");
   }
-  function changeSeenMode(value) {
-    saveSetting("seenMode", value);
-    hooks.applyFilter();
-  }
-  function clearSeen() {
-    seenIds = /* @__PURE__ */ new Set();
-    GM_setValue(SEEN_KEY, []);
-    hooks.applyFilter();
-  }
-  function startSeenTracking() {
-    seenObserver = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          const card = entry.target;
-          clearTimeout(seenTimers.get(card));
-          seenTimers.delete(card);
-          if (!entry.isIntersecting || settings.seenMode === "off") continue;
-          seenTimers.set(
-            card,
-            setTimeout(() => {
-              seenTimers.delete(card);
-              seenObserver.unobserve(card);
-              markSeen(card.seenItemId);
-            }, 1e3)
-          );
-        }
-      },
-      { threshold: [0.5] }
-    );
-    document.addEventListener(
-      "click",
-      (event) => {
-        const link = event.target.closest?.('a[href*="/sharedfiles/filedetails/"]');
-        if (link) markSeen(itemId(link));
-      },
-      true
-    );
-  }
-
-  // src/item-view.js
-  function keeps(subscribed) {
-    return !settings.filterEnabled || settings.filterMode === "only" === subscribed;
-  }
-  function needsDetails() {
-    return AGE_FILTERS[settings.ageFilter].days > 0 || Boolean(SORTS[settings.sortOrder].key) || version !== "" || settings.cardInfo || hideRules.some((rule) => rule.type !== "keyword");
-  }
-  function ageKeep(item) {
-    const days = AGE_FILTERS[settings.ageFilter].days;
-    if (!days) return true;
-    const d = itemDetails.get(item.id);
-    return Boolean(d) && d.time_updated * 1e3 >= Date.now() - days * 864e5;
-  }
-  function itemView(item) {
-    if (isRejected(item) || !ageKeep(item) || matchesHideRule(item)) return "hide";
-    if (settings.seenMode === "new" && seenIds.has(item.id)) return "hide";
-    const views = [];
-    if (!keeps(item.subscribed)) views.push(settings.filterMode === "dim" ? "dim" : "hide");
-    if (settings.versionMode !== "badge" && !matchesVersion(item)) views.push(settings.versionMode);
-    return views.includes("hide") ? "hide" : views[0] ?? "show";
-  }
-
-  // src/log.js
-  var debugMode = false;
-  function log(...args) {
-    if (debugMode) console.log("[HideSubscribed]", ...args);
+  async function copyListedItems() {
+    if (listedItems.length === 0) return;
+    const format = COPY_FORMATS[settings.copyFormat];
+    const skipped = format.skips ? listedItems.filter(format.skips).length : 0;
+    const count = listedItems.length - skipped;
+    try {
+      if (format.details) {
+        ui.copyButton.disabled = true;
+        ui.copyButton.textContent = "Fetching Details…";
+        updateRailButtons();
+        await fetchDetails(listedItems, (text) => {
+          ui.copyButton.textContent = text;
+          updateRailButtons();
+        });
+      }
+      await navigator.clipboard.writeText(format.text(listedItems, settings.copyTitles));
+      ui.copyButton.textContent = `Copied ${count} ${format.noun}` + (skipped ? `, ${skipped} Skipped` : "");
+      updateRailButtons();
+    } catch (error) {
+      console.error("[HideSubscribed] copying to the clipboard failed:", error);
+      ui.copyButton.textContent = "Copy Failed";
+      updateRailButtons();
+    } finally {
+      ui.copyButton.disabled = false;
+      updateRailButtons();
+    }
+    setTimeout(updateCopyButton, skipped ? 4e3 : 1500);
   }
 
   // src/not-interested-dialog.js
@@ -2240,16 +2691,16 @@ ${text}`;
   function visibleDistance(distance, size, available) {
     return Math.max(0, Math.min(distance, available - size));
   }
-  function placePanel(panel2, { side, x, edge, y }) {
+  function placePanel(panel, { side, x, edge, y }) {
     const view = viewport();
-    const distanceX = `${visibleDistance(x, panel2.offsetWidth, view.width)}px`;
-    const distanceY = `${visibleDistance(y, panel2.offsetHeight, view.height)}px`;
-    panel2.style.left = side === "left" ? distanceX : "auto";
-    panel2.style.right = side === "right" ? distanceX : "auto";
-    panel2.style.top = edge === "top" ? distanceY : "auto";
-    panel2.style.bottom = edge === "bottom" ? distanceY : "auto";
+    const distanceX = `${visibleDistance(x, panel.offsetWidth, view.width)}px`;
+    const distanceY = `${visibleDistance(y, panel.offsetHeight, view.height)}px`;
+    panel.style.left = side === "left" ? distanceX : "auto";
+    panel.style.right = side === "right" ? distanceX : "auto";
+    panel.style.top = edge === "top" ? distanceY : "auto";
+    panel.style.bottom = edge === "bottom" ? distanceY : "auto";
   }
-  function makeMovable(panel2, handle, moveButton, onDragStart) {
+  function makeMovable(panel, handle, moveButton, onDragStart) {
     let position = settings.panelPosition;
     let start = null;
     let dragged = false;
@@ -2260,7 +2711,7 @@ ${text}`;
       const control = event.target.closest("button");
       if (event.button !== 0 || !event.isPrimary || control && control !== moveButton) return;
       dragged = false;
-      start = { pointerX: event.clientX, pointerY: event.clientY, rect: panel2.getBoundingClientRect() };
+      start = { pointerX: event.clientX, pointerY: event.clientY, rect: panel.getBoundingClientRect() };
     });
     document.addEventListener("pointermove", (event) => {
       if (!start || !event.isPrimary) return;
@@ -2274,7 +2725,7 @@ ${text}`;
       }
       const { left, top, width, height } = start.rect;
       position = nearestEdges({ left: left + moveX, top: top + moveY, width, height }, viewport());
-      placePanel(panel2, position);
+      placePanel(panel, position);
     });
     const finish = (event) => {
       if (!start || !event.isPrimary) return;
@@ -2287,11 +2738,11 @@ ${text}`;
       if (dragged && event.detail > 0) return;
       position = { ...position, side: position.side === "left" ? "right" : "left" };
       saveSetting("panelPosition", position);
-      placePanel(panel2, position);
+      placePanel(panel, position);
     });
-    const place = () => placePanel(panel2, position);
+    const place = () => placePanel(panel, position);
     window.addEventListener("resize", place);
-    new ResizeObserver(place).observe(panel2);
+    new ResizeObserver(place).observe(panel);
     place();
   }
 
@@ -2356,69 +2807,15 @@ ${text}`;
     return pasteDialog;
   }
 
-  // src/subscription-store.js
-  var SUBS_KEY = "mySubscriptions";
-  var mySubs = GM_getValue(SUBS_KEY, null);
-  var UPDATES_KEY = "subscriptionUpdateTimes";
-  var updateTimes = GM_getValue(UPDATES_KEY, {});
-  var SNAPSHOTS_KEY = "subscriptionSnapshots";
-  var snapshots = GM_getValue(SNAPSHOTS_KEY, {});
-  function saveSubscriptions(subs) {
-    mySubs = subs;
-    GM_setValue(SUBS_KEY, mySubs);
-    hooks.updateReviewButtons();
-  }
-  function replaceSubscriptions(items) {
-    saveSubscriptions({ fetchedAt: Date.now(), items });
-  }
-  function addSubscriptions(items) {
-    saveSubscriptions({ ...mySubs, items: [...mySubs.items, ...items] });
-  }
-  function removeSubscription(id) {
-    if (mySubs) saveSubscriptions({ ...mySubs, items: mySubs.items.filter((item) => item.id !== id) });
-  }
-  function availableSubscriptions() {
-    return mySubs.items.filter((item) => itemDetails.get(item.id));
-  }
-  function vanishedSubscriptions() {
-    return mySubs.items.filter((item) => !itemDetails.get(item.id));
-  }
-  function markVersionsSeen(items) {
-    for (const { id } of items) updateTimes[id] = itemDetails.get(id).time_updated;
-    GM_setValue(UPDATES_KEY, updateTimes);
-  }
-  function updatedSinceSeen(items) {
-    if (!items.some(({ id }) => updateTimes[id] !== void 0)) return null;
-    return items.filter(
-      ({ id }) => updateTimes[id] !== void 0 && itemDetails.get(id).time_updated > updateTimes[id]
-    );
-  }
-  function saveSnapshot(name) {
-    snapshots[name] = { at: Date.now(), items: mySubs.items };
-    GM_setValue(SNAPSHOTS_KEY, snapshots);
-  }
-  function deleteSnapshot(name) {
-    delete snapshots[name];
-    GM_setValue(SNAPSHOTS_KEY, snapshots);
-  }
-  function compareWithSnapshot({ items }) {
-    const current = new Set(mySubs.items.map(({ id }) => id));
-    const before = new Set(items.map(({ id }) => id));
-    return {
-      added: mySubs.items.filter(({ id }) => !before.has(id)),
-      missing: items.filter(({ id }) => !current.has(id))
-    };
-  }
-
   // src/subscriptions.js
   var subsDialog = null;
   var subsBody = null;
   var NOT_LOADED = "Load your subscriptions from Steam first.";
   var NO_SESSION = "Steam session not found; reload the page.";
-  function renderSubscriptions(status2 = "") {
+  function renderSubscriptions(status = "") {
     const statusText = document.createElement("div");
     const report = (text) => setText(statusText, text);
-    report(status2);
+    report(status);
     subsBody.replaceChildren(
       ...loadSection(report),
       statusText,
@@ -2600,7 +2997,7 @@ ${text}`;
     });
     return listRow(label, compare, restore, exportButton, remove, compareBox);
   }
-  async function restoreSnapshot(snapshot, button2, report) {
+  async function restoreSnapshot(snapshot, button, report) {
     if (!mySubs) {
       report(NOT_LOADED);
       return;
@@ -2615,7 +3012,7 @@ ${text}`;
       report("Nothing to restore; the snapshot is fully subscribed.");
       return;
     }
-    button2.disabled = true;
+    button.disabled = true;
     const restored = [];
     for (const [index, item] of missing.entries()) {
       report(`Restoring ${index + 1}/${missing.length}…`);
@@ -2687,226 +3084,10 @@ ${text}`;
     return subsDialog;
   }
 
-  // src/view-details.js
-  var FIND_VERSIONS = "find";
-  var detailsBusy = false;
-  var detailsFailed = false;
-  async function loadViewDetails() {
-    detailsBusy = true;
-    try {
-      await fetchDetails(knownItems, hooks.setDetailsStatus);
-      hooks.setDetailsStatus("");
-    } catch (error) {
-      console.error("[HideSubscribed] fetching details failed:", error);
-      detailsFailed = true;
-      hooks.setDetailsStatus("Details Fetch Failed");
-    } finally {
-      detailsBusy = false;
-    }
-    hooks.applyFilter();
-  }
-  function loadMissingDetails() {
-    if (!detailsBusy && !detailsFailed && knownItems.some((item) => !itemDetails.has(item.id))) loadViewDetails();
-  }
-  function allowDetailsRetry() {
-    detailsFailed = false;
-  }
-  function viewDetailsChanged() {
-    allowDetailsRetry();
-    hooks.applyFilter();
-  }
-  async function findVersions() {
-    if (detailsBusy) return;
-    detailsFailed = false;
-    await loadViewDetails();
-    if (detailsFailed) return;
-    hooks.setDetailsStatus(
-      knownVersions.length > 0 ? `${knownVersions.length} Versions Found` : "No Version Tags Found"
-    );
-  }
-  function changeVersion(value) {
-    if (value === FIND_VERSIONS) {
-      hooks.updateVersionSelects();
-      findVersions();
-      return;
-    }
-    saveVersion(value);
-    if (!detailsBusy) hooks.setDetailsStatus("");
-    viewDetailsChanged();
-  }
-  function changeVersionMode(value) {
-    saveSetting("versionMode", value);
-    viewDetailsChanged();
-  }
-  function changeCardInfo(enabled) {
-    saveSetting("cardInfo", enabled);
-    viewDetailsChanged();
-  }
-
-  // src/main.js
-  var DIM_OPACITY = "0.3";
-  var panel = null;
-  var button = null;
-  var openButton = null;
-  var modeSelect = null;
-  var formatSelect = null;
-  var copyRow = null;
-  var copyButton = null;
-  var titlesToggle = null;
-  var header = null;
-  var content = null;
-  var itemSubscribeButton = null;
-  var hasList = true;
-  var status = null;
-  var collectButton = null;
-  var forgetButton = null;
-  var reviewButton = null;
-  var pasteButton = null;
-  var resumeButton = null;
-  var reviewRow = null;
-  var reviewNextButton = null;
-  var reviewStopButton = null;
-  var reviewRejectButton = null;
-  var reviewLaterButton = null;
-  var notInterestedButton = null;
-  var compareButton = null;
-  var notesButton = null;
-  var hideRulesButton = null;
-  var seenSelect = null;
-  var seenClearButton = null;
-  var collectionButton = null;
-  var subsButton = null;
-  var collectKey = null;
-  var versionSelect = null;
-  var versionModeSelect = null;
-  var railVersionSelect = null;
-  var cardInfoToggle = null;
-  var sortSelect = null;
-  var ageSelect = null;
-  var detailsStatus = null;
-  var subscribeAllButton = null;
-  var rail = null;
-  var collapseButton = null;
-  var layoutButton = null;
+  // src/rail.js
   var configPopover = null;
   var configAnchor = null;
   var configKind = null;
-  var railDetailsStatus = null;
-  var railCollectButton = null;
-  var railCollectInput = null;
-  var railForgetButton = null;
-  var railFilterCount = null;
-  var collectCountInput = null;
-  var railButtons = {};
-  function updateVersionSelects() {
-    const entries = [["", "Any Game Version"], ...knownVersions.map((v) => [v, `For ${v}`])];
-    if (version && !knownVersions.includes(version)) entries.push([version, `For ${version}`]);
-    if (knownItems.some((item) => !itemDetails.has(item.id))) entries.push([FIND_VERSIONS, "Find Versions…"]);
-    const key = JSON.stringify(entries);
-    for (const select of [versionSelect, railVersionSelect]) {
-      if (!select) continue;
-      if (select.dataset.key !== key) {
-        select.dataset.key = key;
-        select.replaceChildren(...entries.map(([value, label]) => new Option(label, value)));
-      }
-      select.value = version;
-    }
-  }
-  function applyFilter() {
-    forgetOtherListing();
-    const cards = findCards();
-    const appid = pageAppId();
-    selectListingApp(appid);
-    const known = /* @__PURE__ */ new Map();
-    const cardsById2 = /* @__PURE__ */ new Map();
-    for (const card of cards) {
-      const item = cardItem(card, appid);
-      if (item.id) {
-        known.set(item.id, item);
-        cardsById2.set(item.id, card);
-      }
-      const view = itemView(item);
-      const display = view === "hide" ? "none" : "";
-      const faded = settings.seenMode === "fade" && seenIds.has(item.id);
-      const opacity = view === "dim" || faded ? DIM_OPACITY : "";
-      if (card.style.display !== display) card.style.display = display;
-      if (card.style.opacity !== opacity) card.style.opacity = opacity;
-      updateNote(card, item);
-      updateCardActions(card, item);
-      watchSeen(card, item);
-    }
-    for (const [id, item] of collected) if (!known.has(id)) known.set(id, item);
-    const items = [...known.values()];
-    setKnownItems(items, cardsById2);
-    updateKnownVersions(items);
-    updateVersionSelects();
-    if (settings.sortOrder !== "page") {
-      items.sort(sortComparator(settings.sortOrder));
-      sortCards(items, cardsById2);
-    }
-    const subscribedCount = items.filter((item) => item.subscribed).length;
-    setListedItems(items.filter((item) => itemView(item) === "show"));
-    updateOpenButton();
-    updateReviewButtons();
-    updateSubscribeAllButton();
-    updateCopyButton();
-    updateCollectButtons();
-    updateButton();
-    updateStatus(cards.length, subscribedCount, items.length);
-    if (needsDetails()) loadMissingDetails();
-    log(`processed ${items.length} items, ${subscribedCount} subscribed`);
-    return { cards: cards.length, subscribed: subscribedCount };
-  }
-  function forgetOtherListing() {
-    const key = listingKey();
-    if (key === collectKey) return;
-    collectKey = key;
-    allowDetailsRetry();
-    forgetListingApp();
-    resetCollected();
-    abandonBulkSubscribe();
-  }
-  function changeCollectCount(value) {
-    const count = Math.round(Number(value));
-    if (count >= 1 && count <= 50) {
-      saveSetting("collectCount", count);
-    }
-    if (collectCountInput) collectCountInput.value = settings.collectCount;
-    if (railCollectInput) railCollectInput.value = settings.collectCount;
-    updateCollectButtons();
-  }
-  function openListedItems() {
-    if (listedItems.length === 0) return;
-    for (const { id } of listedItems) window.open(ITEM_URL_PREFIX + id, "_blank");
-  }
-  async function copyListedItems() {
-    if (listedItems.length === 0) return;
-    const format = COPY_FORMATS[settings.copyFormat];
-    const skipped = format.skips ? listedItems.filter(format.skips).length : 0;
-    const count = listedItems.length - skipped;
-    try {
-      if (format.details) {
-        copyButton.disabled = true;
-        copyButton.textContent = "Fetching Details…";
-        updateRailButtons();
-        await fetchDetails(listedItems, (text) => {
-          copyButton.textContent = text;
-          updateRailButtons();
-        });
-      }
-      await navigator.clipboard.writeText(format.text(listedItems, settings.copyTitles));
-      copyButton.textContent = `Copied ${count} ${format.noun}` + (skipped ? `, ${skipped} Skipped` : "");
-      updateRailButtons();
-    } catch (error) {
-      console.error("[HideSubscribed] copying to the clipboard failed:", error);
-      copyButton.textContent = "Copy Failed";
-      updateRailButtons();
-    } finally {
-      copyButton.disabled = false;
-      updateRailButtons();
-    }
-    setTimeout(updateCopyButton, skipped ? 4e3 : 1500);
-  }
   function makeRailButton(name, iconName, onClick) {
     const control = document.createElement("button");
     control.type = "button";
@@ -2917,17 +3098,20 @@ ${text}`;
     railButtons[name] = control;
     return control;
   }
+  function isInConfig(node) {
+    return Boolean(configPopover?.contains(node));
+  }
   function closeConfig() {
     configPopover?.remove();
     configPopover = null;
     configAnchor?.setAttribute("aria-expanded", "false");
     configAnchor = null;
     configKind = null;
-    railDetailsStatus = null;
-    railVersionSelect = null;
-    railCollectButton = null;
-    railCollectInput = null;
-    railForgetButton = null;
+    ui.railDetailsStatus = null;
+    ui.railVersionSelect = null;
+    ui.railCollectButton = null;
+    ui.railCollectInput = null;
+    ui.railForgetButton = null;
   }
   function configSelect(options, selected, onChange) {
     const select = document.createElement("select");
@@ -3004,15 +3188,15 @@ ${text}`;
       );
     } else if (kind === "view") {
       title.textContent = "Sort and filter by details";
-      railVersionSelect = configSelect({}, "", changeVersion);
+      ui.railVersionSelect = configSelect({}, "", changeVersion);
       updateVersionSelects();
       const railCardInfo = document.createElement("input");
       railCardInfo.type = "checkbox";
       railCardInfo.checked = settings.cardInfo;
       railCardInfo.addEventListener("change", () => changeCardInfo(railCardInfo.checked));
-      railDetailsStatus = document.createElement("div");
-      railDetailsStatus.className = "swh-config-status";
-      railDetailsStatus.textContent = detailsStatus.textContent;
+      ui.railDetailsStatus = document.createElement("div");
+      ui.railDetailsStatus.className = "swh-config-status";
+      ui.railDetailsStatus.textContent = ui.detailsStatus.textContent;
       configPopover.append(
         configRow(
           "Sort order",
@@ -3028,118 +3212,50 @@ ${text}`;
             viewDetailsChanged();
           })
         ),
-        configRow("Game version", railVersionSelect),
+        configRow("Game version", ui.railVersionSelect),
         configRow("Other versions", configSelect(VERSION_MODES, settings.versionMode, changeVersionMode)),
         configRow("Info on cards", railCardInfo),
-        railDetailsStatus
+        ui.railDetailsStatus
       );
     } else if (kind === "pages") {
       title.textContent = "Collect following pages";
-      railCollectInput = document.createElement("input");
-      railCollectInput.type = "number";
-      railCollectInput.min = "1";
-      railCollectInput.max = "50";
-      railCollectInput.value = settings.collectCount;
-      railCollectInput.addEventListener("change", () => changeCollectCount(railCollectInput.value));
-      railCollectButton = document.createElement("button");
-      railCollectButton.type = "button";
-      railCollectButton.className = "swh-config-action";
-      railCollectButton.textContent = collectButton.textContent;
-      railCollectButton.addEventListener("click", collectPages);
-      railForgetButton = document.createElement("button");
-      railForgetButton.type = "button";
-      railForgetButton.className = "swh-config-action";
-      railForgetButton.textContent = "Forget collected pages";
-      railForgetButton.style.display = collectedPages > 0 ? "" : "none";
-      railForgetButton.addEventListener("click", forgetCollected);
-      configPopover.append(configRow("Pages per run", railCollectInput), railCollectButton, railForgetButton);
+      ui.railCollectInput = document.createElement("input");
+      ui.railCollectInput.type = "number";
+      ui.railCollectInput.min = "1";
+      ui.railCollectInput.max = "50";
+      ui.railCollectInput.value = settings.collectCount;
+      ui.railCollectInput.addEventListener("change", () => changeCollectCount(ui.railCollectInput.value));
+      ui.railCollectButton = document.createElement("button");
+      ui.railCollectButton.type = "button";
+      ui.railCollectButton.className = "swh-config-action";
+      ui.railCollectButton.textContent = ui.collectButton.textContent;
+      ui.railCollectButton.addEventListener("click", collectPages);
+      ui.railForgetButton = document.createElement("button");
+      ui.railForgetButton.type = "button";
+      ui.railForgetButton.className = "swh-config-action";
+      ui.railForgetButton.textContent = "Forget collected pages";
+      ui.railForgetButton.style.display = collectedPages > 0 ? "" : "none";
+      ui.railForgetButton.addEventListener("click", forgetCollected);
+      configPopover.append(
+        configRow("Pages per run", ui.railCollectInput),
+        ui.railCollectButton,
+        ui.railForgetButton
+      );
     }
     document.body.append(configPopover);
     const rect = anchor.getBoundingClientRect();
-    const { left, right } = panel.getBoundingClientRect();
+    const { left, right } = ui.panel.getBoundingClientRect();
     const roomRight = document.documentElement.clientWidth - right - 16;
     const width = Math.min(300, Math.max(left - 16, roomRight));
     configPopover.style.width = `${width}px`;
     configPopover.style.left = `${roomRight >= width ? right + 8 : left - 8 - width}px`;
     configPopover.style.top = `${Math.max(8, Math.min(rect.top, window.innerHeight - configPopover.offsetHeight - 8))}px`;
   }
-  function setDetailsStatus(text) {
-    setText(detailsStatus, text);
-    if (railDetailsStatus) setText(railDetailsStatus, text);
-    updateRailButtons();
-  }
-  function setPanelMode(mode) {
-    saveSetting("panelMode", mode);
-    closeConfig();
-    updatePanelLayout();
-  }
-  function updatePanelLayout() {
-    panel.dataset.panelMode = settings.panelMode;
-    panel.style.padding = settings.panelMode === "rail" ? "6px" : "10px 14px";
-    header.style.gap = settings.panelMode === "rail" ? "0" : "8px";
-    status.style.display = settings.panelMode === "rail" ? "none" : "";
-    rail.style.display = settings.panelMode === "rail" && (hasList || itemSubscribeButton.style.display !== "none") ? "grid" : "none";
-    collapseButton.replaceChildren(icon(settings.panelMode === "collapsed" ? "expand" : "collapse"));
-    setControlLabel(collapseButton, settings.panelMode === "collapsed" ? "Use wide panel" : "Collapse panel");
-    layoutButton.replaceChildren(icon(settings.panelMode === "rail" ? "wide" : "rail"));
-    setControlLabel(layoutButton, settings.panelMode === "rail" ? "Use wide panel" : "Use icon side panel");
-    itemSubscribeButton.classList.toggle("swh-rail-button", settings.panelMode === "rail");
-    updateContent();
-    updateItemSubscribeButton();
-    updateReviewRow();
-    updateRailButtons();
-  }
-  function updateRailButtons() {
-    if (!rail || !openButton || !copyButton) return;
-    sortSelect.value = settings.sortOrder;
-    ageSelect.value = settings.ageFilter;
-    versionModeSelect.value = settings.versionMode;
-    cardInfoToggle.checked = settings.cardInfo;
-    rail.style.display = settings.panelMode === "rail" && (hasList || itemSubscribeButton.style.display !== "none") ? "grid" : "none";
-    for (const control of Object.values(railButtons)) {
-      const shown = hasList && (IS_PAGED_LIST || control !== railButtons.collectConfig);
-      control.style.display = shown ? "" : "none";
-    }
-    setControlLabel(railButtons.filter, `${button.textContent} (${status.textContent})`);
-    railButtons.filter.style.background = button.style.background;
-    setControlLabel(railButtons.filterConfig, `Filter options: ${FILTER_MODES[settings.filterMode].label}`);
-    setControlLabel(railButtons.open, openButton.textContent);
-    setControlDisabled(railButtons.open, listedItems.length === 0);
-    setControlLabel(railButtons.review, reviewButton.textContent);
-    setControlDisabled(railButtons.review, listedItems.length === 0);
-    setControlLabel(railButtons.resume, review ? resumeButton.textContent : "No Review to Resume");
-    setControlDisabled(railButtons.resume, !review);
-    setControlLabel(railButtons.notInterested, notInterestedButton.textContent);
-    setControlDisabled(railButtons.notInterested, notInterested.size === 0);
-    setControlLabel(railButtons.compare, compareButton.textContent);
-    setControlDisabled(railButtons.compare, compareSelection.size < 2);
-    setControlLabel(railButtons.notes, notesButton.textContent);
-    setControlLabel(railButtons.hideRules, hideRulesButton.textContent);
-    setControlLabel(railButtons.collection, "Collection tools");
-    setControlLabel(railButtons.subscriptions, subsButton.textContent);
-    setControlLabel(railButtons.paste, "Review a pasted list");
-    railButtons.collection.style.display = IS_DETAILS_PAGE && knownItems.length > 0 ? "" : "none";
-    setControlLabel(railButtons.subscribe, subscribeAllButton.textContent);
-    setControlDisabled(railButtons.subscribe, subscribeAllButton.disabled);
-    setControlLabel(railButtons.copy, copyButton.textContent);
-    setControlDisabled(railButtons.copy, copyButton.disabled || listedItems.length === 0);
-    setControlLabel(
-      railButtons.copyConfig,
-      `Copy options: ${COPY_FORMATS[settings.copyFormat].label}${settings.copyTitles ? ", with titles" : ""}`
-    );
-    const viewLabels = [SORTS[settings.sortOrder].label, AGE_FILTERS[settings.ageFilter].label];
-    if (version) viewLabels.push(`For ${version} (${VERSION_MODES[settings.versionMode].label})`);
-    if (detailsStatus.textContent) viewLabels.push(detailsStatus.textContent);
-    setControlLabel(railButtons.viewConfig, `Sort and filter by details: ${viewLabels.join(", ")}`);
-    setControlLabel(railButtons.collectConfig, `Page collection: ${collectButton.textContent}`);
-    if (railCollectButton) setText(railCollectButton, collectButton.textContent);
-    if (railForgetButton) railForgetButton.style.display = collectedPages > 0 ? "" : "none";
-  }
   function createRailPanel() {
-    rail = document.createElement("div");
-    rail.id = "hide-subscribed-rail";
-    rail.append(
-      makeRailButton("filter", "filter", () => button.click()),
+    ui.rail = document.createElement("div");
+    ui.rail.id = "hide-subscribed-rail";
+    ui.rail.append(
+      makeRailButton("filter", "filter", () => ui.button.click()),
       makeRailButton("filterConfig", "settings", (event) => openConfig(event.currentTarget, "filter")),
       makeRailButton("open", "open", openListedItems),
       makeRailButton("review", "review", startReview),
@@ -3157,10 +3273,10 @@ ${text}`;
       makeRailButton("viewConfig", "sort", (event) => openConfig(event.currentTarget, "view")),
       makeRailButton("collectConfig", "pages", (event) => openConfig(event.currentTarget, "pages"))
     );
-    railFilterCount = document.createElement("span");
-    railFilterCount.className = "swh-rail-count";
+    ui.railFilterCount = document.createElement("span");
+    ui.railFilterCount.className = "swh-rail-count";
     railButtons.filter.classList.add("swh-filter-action", "swh-rail-paired");
-    railButtons.filter.append(railFilterCount);
+    railButtons.filter.append(ui.railFilterCount);
     railButtons.review.classList.add("swh-rail-paired");
     railButtons.resume.classList.add("swh-rail-gear");
     railButtons.copy.classList.add("swh-rail-paired");
@@ -3183,531 +3299,9 @@ ${text}`;
       anchor?.focus();
     });
   }
-  function updateOpenButton() {
-    if (!openButton) return;
-    setText(openButton, `Open Listed Items (${listedItems.length})`);
-    openButton.style.display = listedItems.length === 0 ? "none" : "";
-    updateRailButtons();
-  }
-  function updateReviewButtons() {
-    if (!reviewButton) return;
-    setText(reviewButton, `Review One by One (${listedItems.length})`);
-    reviewButton.style.display = listedItems.length === 0 ? "none" : "";
-    if (review) setText(resumeButton, `Resume Review (${review.items.length - review.position} Left)`);
-    resumeButton.style.display = review ? "" : "none";
-    setText(notInterestedButton, `Not Interested (${notInterested.size})`);
-    notInterestedButton.style.display = notInterested.size === 0 ? "none" : "";
-    setText(compareButton, `Compare Selected (${compareSelection.size})`);
-    compareButton.style.display = compareSelection.size > 0 ? "" : "none";
-    setControlDisabled(compareButton, compareSelection.size < 2);
-    setText(notesButton, `Notes & Tags (${itemNotes.size})`);
-    setText(hideRulesButton, `Hide Rules (${hideRules.length})`);
-    setText(subsButton, `Subscriptions (${mySubs?.items.length ?? 0})`);
-    collectionButton.style.display = IS_DETAILS_PAGE && knownItems.length > 0 ? "" : "none";
-    updateRailButtons();
-  }
-  function updateReviewRow() {
-    const index = reviewIndex();
-    const display = index < 0 ? "none" : "";
-    if (reviewRow.style.display !== display) reviewRow.style.display = display;
-    if (index < 0) return false;
-    const item = review.items[index];
-    const next = review.items[index + 1];
-    const rejected = notInterested.has(item.id);
-    const subscribed = Boolean(document.querySelector(ITEM_SUBSCRIBE_SELECTOR)?.classList.contains("toggled"));
-    const progress = `${index + 1}/${review.items.length}`;
-    const state = [settings.panelMode, progress, next?.id, rejected, subscribed].join(":");
-    if (reviewRow.dataset.state !== state) {
-      reviewRow.dataset.state = state;
-      const isRail = settings.panelMode === "rail";
-      for (const control of reviewRow.children) {
-        control.classList.toggle("swh-rail-button", isRail);
-        control.classList.toggle("swh-review-button", !isRail);
-      }
-      if (isRail) {
-        const count = document.createElement("span");
-        count.className = "swh-rail-count";
-        count.textContent = progress;
-        reviewNextButton.replaceChildren(icon(next ? "next" : "finish"), count);
-      } else reviewNextButton.textContent = `${next ? "Next Item" : "Finish Review"} (${progress})`;
-      setControlLabel(
-        reviewNextButton,
-        next ? `Done here (${progress}); next: ${next.title || next.id}` : `Finish the review (${progress})`
-      );
-      const rejectText = rejected ? "Undo Not Interested" : "Not Interested";
-      reviewRejectButton.replaceChildren(isRail ? icon("reject") : rejectText);
-      setControlLabel(
-        reviewRejectButton,
-        rejected ? rejectText : "Not interested: hide this item from every list, and move on"
-      );
-      setControlDisabled(reviewRejectButton, subscribed && !rejected);
-      reviewLaterButton.replaceChildren(isRail ? icon("later") : "Later");
-      setControlDisabled(reviewLaterButton, !next);
-    }
-    return true;
-  }
-  function updateSubscribeAllButton() {
-    if (!subscribeAllButton) return;
-    const remaining = listedItems.filter((item) => !item.subscribed).length;
-    setText(
-      subscribeAllButton,
-      subscribing ? subscribeProgress : subscribeNotice || `Subscribe to Listed (${remaining})`
-    );
-    setControlDisabled(subscribeAllButton, subscribing || remaining === 0);
-    subscribeAllButton.style.display = remaining === 0 && !subscribing && !subscribeNotice ? "none" : "";
-    updateRailButtons();
-  }
-  function updateCopyButton() {
-    if (!copyButton) return;
-    const format = COPY_FORMATS[settings.copyFormat];
-    setText(copyButton, `Copy Listed ${format.noun} (${listedItems.length})`);
-    formatSelect.value = settings.copyFormat;
-    titlesToggle.checked = settings.copyTitles;
-    setControlDisabled(titlesToggle, !format.titles);
-    copyRow.style.display = listedItems.length === 0 ? "none" : "flex";
-    updateRailButtons();
-  }
-  function updateStatus(cardCount, subscribedCount, itemCount) {
-    if (!status) return;
-    const hasItemButton = updateItemSubscribeButton();
-    const inReview = updateReviewRow();
-    hasList = !(IS_DETAILS_PAGE && cardCount === 0);
-    const display = hasList || hasItemButton || inReview ? "flex" : "none";
-    if (panel.style.display !== display) panel.style.display = display;
-    const headerDisplay = hasList || settings.panelMode === "rail" ? "flex" : "none";
-    if (header.style.display !== headerDisplay) header.style.display = headerDisplay;
-    updateContent();
-    let text = itemCount === 0 ? "no items found" : `${subscribedCount}/${itemCount} subscribed`;
-    const rejectedCount = knownItems.filter(isRejected).length;
-    if (rejectedCount > 0) text += `, ${rejectedCount} not interested`;
-    const ruledCount = knownItems.filter(matchesHideRule).length;
-    if (ruledCount > 0) text += `, ${ruledCount} hidden by rules`;
-    if (collectedPages > 0) text += ` on ${collectedPages + 1} pages`;
-    setText(status, text);
-    if (panel.title !== text) panel.title = text;
-    setText(railFilterCount, `${subscribedCount}/${itemCount}`);
-    updateRailButtons();
-  }
-  function updateContent() {
-    const display = settings.panelMode !== "wide" || !hasList ? "none" : "flex";
-    if (content.style.display !== display) content.style.display = display;
-  }
-  function updateItemSubscribeButton() {
-    const steamButton = document.querySelector(ITEM_SUBSCRIBE_SELECTOR);
-    const display = steamButton ? "" : "none";
-    if (itemSubscribeButton.style.display !== display) itemSubscribeButton.style.display = display;
-    if (!steamButton) return false;
-    const subscribed = steamButton.classList.contains("toggled");
-    const text = subscribed ? "Click to unsubscribe" : "Click to subscribe";
-    const state = `${settings.panelMode}:${subscribed}`;
-    if (itemSubscribeButton.dataset.state !== state) {
-      itemSubscribeButton.dataset.state = state;
-      if (settings.panelMode === "rail")
-        itemSubscribeButton.replaceChildren(icon(subscribed ? "subscribed" : "subscribe"));
-      else itemSubscribeButton.textContent = subscribed ? "✓ Subscribed" : "Subscribe";
-      itemSubscribeButton.style.background = subscribed ? "#5c7e10" : "#67c1f5";
-      setControlLabel(itemSubscribeButton, text);
-    }
-    return true;
-  }
-  function updateCollectButtons() {
-    if (!collectButton) return;
-    if (collecting) setText(collectButton, collectProgress);
-    else {
-      setText(
-        collectButton,
-        collectNotice || `Add Next ${settings.collectCount} ${settings.collectCount === 1 ? "Page" : "Pages"}`
-      );
-      forgetButton.style.display = collectedPages > 0 ? "" : "none";
-    }
-    if (railCollectButton) setText(railCollectButton, collectButton.textContent);
-    if (railForgetButton) railForgetButton.style.display = collectedPages > 0 ? "" : "none";
-    updateRailButtons();
-  }
-  function updateButton() {
-    setText(button, settings.filterEnabled ? "Show All Items" : FILTER_MODES[settings.filterMode].button);
-    button.style.background = settings.filterEnabled ? "#5c7e10" : "#67c1f5";
-    if (modeSelect) modeSelect.value = settings.filterMode;
-    if (seenSelect) seenSelect.value = settings.seenMode;
-    if (seenClearButton) {
-      setText(seenClearButton, `Clear Seen (${seenIds.size})`);
-      setControlDisabled(seenClearButton, seenIds.size === 0);
-    }
-    updateRailButtons();
-  }
-  function createFloatingPanel() {
-    panel = document.createElement("div");
-    panel.id = "hide-subscribed-container";
-    panel.style.cssText = `
-            position: fixed;
-            z-index: 999999;
-            display: flex;
-            flex-direction: column;
-            align-items: stretch;
-            gap: 4px;
-            padding: 10px 14px;
-            background: #1b2838;
-            border: 1px solid #66c0f4;
-            border-radius: 4px;
-            font-family: "Motiva Sans", Arial, sans-serif;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.5);
-        `;
-    button = document.createElement("button");
-    button.id = "hide-subscribed-toggle";
-    button.style.cssText = `
-            color: #ffffff;
-            border: none;
-            padding: 6px 14px;
-            border-radius: 2px;
-            cursor: pointer;
-            font-size: 13px;
-            font-weight: bold;
-            white-space: nowrap;
-            flex: 1;
-        `;
-    updateButton();
-    button.addEventListener("click", () => {
-      saveSetting("filterEnabled", !settings.filterEnabled);
-      updateButton();
-      applyFilter();
-    });
-    const selectStyle = `
-            color: #ffffff;
-            background: #2a475e;
-            border: none;
-            border-radius: 2px;
-            font-size: 13px;
-            cursor: pointer;
-        `;
-    modeSelect = document.createElement("select");
-    modeSelect.id = "hide-subscribed-filter-mode";
-    modeSelect.title = "What the filter does with subscribed items";
-    modeSelect.style.cssText = selectStyle;
-    for (const [value, { label }] of Object.entries(FILTER_MODES)) {
-      modeSelect.add(new Option(label, value, false, value === settings.filterMode));
-    }
-    modeSelect.addEventListener("change", () => {
-      saveSetting("filterMode", modeSelect.value);
-      updateButton();
-      applyFilter();
-    });
-    const filterRow = document.createElement("div");
-    filterRow.style.cssText = `
-            display: flex;
-            gap: 4px;
-        `;
-    filterRow.append(button, modeSelect);
-    status = document.createElement("div");
-    status.id = "hide-subscribed-status";
-    status.style.cssText = `
-            flex: 1;
-            color: #8f98a0;
-            font-size: 11px;
-        `;
-    collapseButton = document.createElement("button");
-    collapseButton.id = "hide-subscribed-collapse";
-    collapseButton.type = "button";
-    collapseButton.className = "swh-header-button";
-    collapseButton.addEventListener(
-      "click",
-      () => setPanelMode(settings.panelMode === "collapsed" ? "wide" : "collapsed")
-    );
-    layoutButton = document.createElement("button");
-    layoutButton.id = "hide-subscribed-layout";
-    layoutButton.type = "button";
-    layoutButton.className = "swh-header-button";
-    layoutButton.addEventListener("click", () => setPanelMode(settings.panelMode === "rail" ? "wide" : "rail"));
-    const moveButton = document.createElement("button");
-    moveButton.id = "hide-subscribed-move";
-    moveButton.type = "button";
-    moveButton.className = "swh-header-button";
-    moveButton.append(icon("move"));
-    setControlLabel(moveButton, "Drag to move the panel, click to send it to the other side");
-    header = document.createElement("div");
-    header.id = "hide-subscribed-header";
-    header.style.cssText = `
-            display: flex;
-            align-items: center;
-        `;
-    header.append(status, moveButton, layoutButton, collapseButton);
-    const listButtonStyle = `
-            color: #ffffff;
-            border: none;
-            padding: 6px 14px;
-            border-radius: 2px;
-            cursor: pointer;
-            font-size: 13px;
-            font-weight: bold;
-            white-space: nowrap;
-            background: #2a475e;
-        `;
-    openButton = document.createElement("button");
-    openButton.id = "hide-subscribed-open-all";
-    openButton.style.cssText = listButtonStyle;
-    openButton.addEventListener("click", openListedItems);
-    updateOpenButton();
-    reviewButton = document.createElement("button");
-    reviewButton.id = "hide-subscribed-review-start";
-    reviewButton.title = "Go through the listed items one at a time in a light preview; asks first if a review is unfinished";
-    reviewButton.style.cssText = listButtonStyle + "flex: 1;";
-    reviewButton.addEventListener("click", startReview);
-    resumeButton = document.createElement("button");
-    resumeButton.id = "hide-subscribed-review-resume";
-    resumeButton.title = "Continue the unfinished review where you left it";
-    resumeButton.style.cssText = listButtonStyle;
-    resumeButton.addEventListener("click", resumeReview);
-    pasteButton = document.createElement("button");
-    pasteButton.id = "hide-subscribed-paste";
-    pasteButton.textContent = "List";
-    pasteButton.title = "Review a pasted list of item IDs or URLs, or every item of a collection";
-    pasteButton.style.cssText = listButtonStyle;
-    pasteButton.addEventListener("click", openPasteList);
-    subsButton = document.createElement("button");
-    subsButton.id = "hide-subscribed-subscriptions";
-    subsButton.title = "Your subscribed items: load them from Steam and manage them";
-    subsButton.style.cssText = listButtonStyle;
-    subsButton.addEventListener("click", openSubscriptions);
-    const reviewStartRow = document.createElement("div");
-    reviewStartRow.style.cssText = `
-            display: flex;
-            gap: 4px;
-        `;
-    reviewStartRow.append(reviewButton, resumeButton, pasteButton);
-    notInterestedButton = document.createElement("button");
-    notInterestedButton.id = "hide-subscribed-not-interested";
-    notInterestedButton.title = "Show the items hidden as not interesting, and restore them";
-    notInterestedButton.style.cssText = listButtonStyle;
-    notInterestedButton.addEventListener("click", openNotInterested);
-    compareButton = document.createElement("button");
-    compareButton.id = "hide-subscribed-compare";
-    compareButton.title = "Show the items picked on cards side by side: update, size, subscribers and ratios";
-    compareButton.style.cssText = listButtonStyle;
-    compareButton.addEventListener("click", openCompare);
-    notesButton = document.createElement("button");
-    notesButton.id = "hide-subscribed-notes";
-    notesButton.title = "Your private notes and tags, with JSON export and import";
-    notesButton.style.cssText = listButtonStyle;
-    notesButton.addEventListener("click", openNotes);
-    hideRulesButton = document.createElement("button");
-    hideRulesButton.id = "hide-subscribed-hide-rules";
-    hideRulesButton.title = "Hide items for good by title or description keyword, or by author";
-    hideRulesButton.style.cssText = listButtonStyle;
-    hideRulesButton.addEventListener("click", openHideRules);
-    collectionButton = document.createElement("button");
-    collectionButton.id = "hide-subscribed-collection";
-    collectionButton.title = "Collection tools: what you have, and the size of what you are missing";
-    collectionButton.style.cssText = listButtonStyle;
-    collectionButton.addEventListener("click", openCollection);
-    updateReviewButtons();
-    subscribeAllButton = document.createElement("button");
-    subscribeAllButton.id = "hide-subscribed-subscribe-all";
-    subscribeAllButton.title = "Subscribe to every unsubscribed listed item, without their required items";
-    subscribeAllButton.style.cssText = listButtonStyle;
-    subscribeAllButton.addEventListener("click", subscribeToListedItems);
-    copyRow = document.createElement("div");
-    copyRow.style.cssText = `
-            display: flex;
-            gap: 4px;
-        `;
-    copyButton = document.createElement("button");
-    copyButton.id = "hide-subscribed-copy-all";
-    copyButton.style.cssText = listButtonStyle + "flex: 1;";
-    copyButton.addEventListener("click", copyListedItems);
-    formatSelect = document.createElement("select");
-    formatSelect.id = "hide-subscribed-copy-format";
-    formatSelect.title = "What to copy for each listed item";
-    formatSelect.style.cssText = selectStyle;
-    for (const [value, { label }] of Object.entries(COPY_FORMATS)) {
-      formatSelect.add(new Option(label, value, false, value === settings.copyFormat));
-    }
-    formatSelect.addEventListener("change", () => {
-      saveSetting("copyFormat", formatSelect.value);
-      updateCopyButton();
-    });
-    titlesToggle = document.createElement("input");
-    titlesToggle.type = "checkbox";
-    titlesToggle.id = "hide-subscribed-copy-titles";
-    titlesToggle.checked = settings.copyTitles;
-    titlesToggle.addEventListener("change", () => {
-      saveSetting("copyTitles", titlesToggle.checked);
-    });
-    const titlesLabel = document.createElement("label");
-    titlesLabel.title = "Add each item’s title after a tab (IDs and URLs formats)";
-    titlesLabel.style.cssText = `
-            display: flex;
-            align-items: center;
-            color: #c6d4df;
-            font-size: 12px;
-            cursor: pointer;
-        `;
-    titlesLabel.append(titlesToggle, "Titles");
-    copyRow.appendChild(copyButton);
-    copyRow.appendChild(formatSelect);
-    copyRow.appendChild(titlesLabel);
-    updateCopyButton();
-    const collectRow = document.createElement("div");
-    collectRow.style.cssText = `
-            display: ${IS_PAGED_LIST ? "flex" : "none"};
-            gap: 4px;
-        `;
-    collectButton = document.createElement("button");
-    collectButton.id = "hide-subscribed-collect";
-    collectButton.title = "Load the following pages of this list in the background, so open and copy cover them too";
-    collectButton.style.cssText = listButtonStyle + "flex: 1;";
-    collectButton.addEventListener("click", collectPages);
-    collectCountInput = document.createElement("input");
-    collectCountInput.id = "hide-subscribed-collect-count";
-    collectCountInput.type = "number";
-    collectCountInput.min = "1";
-    collectCountInput.max = "50";
-    collectCountInput.value = settings.collectCount;
-    collectCountInput.title = "How many pages to add per click";
-    collectCountInput.style.cssText = selectStyle + "width: 3.5em; text-align: center;";
-    collectCountInput.addEventListener("change", () => changeCollectCount(collectCountInput.value));
-    forgetButton = document.createElement("button");
-    forgetButton.id = "hide-subscribed-collect-forget";
-    forgetButton.textContent = "✕";
-    forgetButton.title = "Forget the added pages";
-    forgetButton.style.cssText = listButtonStyle + "padding: 6px 10px;";
-    forgetButton.addEventListener("click", forgetCollected);
-    collectRow.append(collectButton, collectCountInput, forgetButton);
-    updateCollectButtons();
-    const detailsRow2 = document.createElement("div");
-    detailsRow2.style.cssText = `
-            display: flex;
-            align-items: center;
-            gap: 4px;
-        `;
-    sortSelect = document.createElement("select");
-    sortSelect.id = "hide-subscribed-sort";
-    sortSelect.title = "Order the listed items; details sorts fetch Steam Web API data on demand";
-    sortSelect.style.cssText = selectStyle;
-    for (const [value, { label }] of Object.entries(SORTS)) {
-      sortSelect.add(new Option(label, value, false, value === settings.sortOrder));
-    }
-    sortSelect.addEventListener("change", () => {
-      saveSetting("sortOrder", sortSelect.value);
-      viewDetailsChanged();
-    });
-    ageSelect = document.createElement("select");
-    ageSelect.id = "hide-subscribed-age-filter";
-    ageSelect.title = "Show only items updated within this period (Steam Web API data, fetched on demand)";
-    ageSelect.style.cssText = selectStyle;
-    for (const [value, { label }] of Object.entries(AGE_FILTERS)) {
-      ageSelect.add(new Option(label, value, false, value === settings.ageFilter));
-    }
-    ageSelect.addEventListener("change", () => {
-      saveSetting("ageFilter", ageSelect.value);
-      viewDetailsChanged();
-    });
-    detailsStatus = document.createElement("span");
-    detailsStatus.id = "hide-subscribed-details-status";
-    detailsStatus.style.cssText = `
-            color: #8f98a0;
-            font-size: 11px;
-        `;
-    detailsRow2.append(sortSelect, ageSelect, detailsStatus);
-    const versionRow = document.createElement("div");
-    versionRow.style.cssText = `
-            display: flex;
-            align-items: center;
-            gap: 4px;
-        `;
-    versionSelect = document.createElement("select");
-    versionSelect.id = "hide-subscribed-version";
-    versionSelect.title = "Game version the items should be tagged for, remembered per game";
-    versionSelect.style.cssText = selectStyle;
-    versionSelect.addEventListener("change", () => changeVersion(versionSelect.value));
-    updateVersionSelects();
-    versionModeSelect = document.createElement("select");
-    versionModeSelect.id = "hide-subscribed-version-mode";
-    versionModeSelect.title = "What to do with items not tagged for the chosen game version";
-    versionModeSelect.style.cssText = selectStyle;
-    for (const [value, { label }] of Object.entries(VERSION_MODES)) {
-      versionModeSelect.add(new Option(label, value, false, value === settings.versionMode));
-    }
-    versionModeSelect.addEventListener("change", () => changeVersionMode(versionModeSelect.value));
-    cardInfoToggle = document.createElement("input");
-    cardInfoToggle.type = "checkbox";
-    cardInfoToggle.id = "hide-subscribed-card-info";
-    cardInfoToggle.addEventListener("change", () => changeCardInfo(cardInfoToggle.checked));
-    const cardInfoLabel = document.createElement("label");
-    cardInfoLabel.title = "Show versions, last update, subscribers and how many of them stayed on every card (Steam Web API data)";
-    cardInfoLabel.style.cssText = titlesLabel.style.cssText;
-    cardInfoLabel.append(cardInfoToggle, "Card Info");
-    versionRow.append(versionSelect, versionModeSelect, cardInfoLabel);
-    seenSelect = document.createElement("select");
-    seenSelect.id = "hide-subscribed-seen-mode";
-    seenSelect.title = "Fade items you already saw, or show only what is new; seen = a second on screen or opened";
-    seenSelect.style.cssText = selectStyle;
-    for (const [value, { label }] of Object.entries(SEEN_MODES)) {
-      seenSelect.add(new Option(label, value, false, value === settings.seenMode));
-    }
-    seenSelect.addEventListener("change", () => changeSeenMode(seenSelect.value));
-    seenClearButton = document.createElement("button");
-    seenClearButton.id = "hide-subscribed-seen-clear";
-    seenClearButton.title = "Forget every seen item, so everything counts as new again";
-    seenClearButton.style.cssText = listButtonStyle;
-    seenClearButton.addEventListener("click", clearSeen);
-    const seenRow = document.createElement("div");
-    seenRow.style.cssText = `
-            display: flex;
-            align-items: center;
-            gap: 4px;
-        `;
-    seenRow.append(seenSelect, seenClearButton);
-    content = document.createElement("div");
-    content.style.cssText = `
-            flex-direction: column;
-            gap: 4px;
-        `;
-    content.append(
-      filterRow,
-      openButton,
-      reviewStartRow,
-      notInterestedButton,
-      compareButton,
-      notesButton,
-      hideRulesButton,
-      subsButton,
-      collectionButton,
-      subscribeAllButton,
-      copyRow,
-      detailsRow2,
-      versionRow,
-      seenRow,
-      collectRow
-    );
-    itemSubscribeButton = document.createElement("button");
-    itemSubscribeButton.id = "hide-subscribed-item-subscribe";
-    itemSubscribeButton.type = "button";
-    itemSubscribeButton.style.cssText = listButtonStyle;
-    itemSubscribeButton.addEventListener("click", () => document.querySelector(ITEM_SUBSCRIBE_SELECTOR)?.click());
-    reviewRow = document.createElement("div");
-    reviewRow.id = "hide-subscribed-review";
-    reviewNextButton = document.createElement("button");
-    reviewNextButton.id = "hide-subscribed-review-next";
-    reviewNextButton.type = "button";
-    reviewNextButton.addEventListener("click", () => leavePage());
-    reviewStopButton = document.createElement("button");
-    reviewStopButton.id = "hide-subscribed-review-stop";
-    reviewStopButton.type = "button";
-    reviewStopButton.append(icon("stop"));
-    setControlLabel(reviewStopButton, "Stop the review and forget its remaining items");
-    reviewStopButton.addEventListener("click", () => saveReview(null));
-    reviewRejectButton = document.createElement("button");
-    reviewRejectButton.id = "hide-subscribed-review-reject";
-    reviewRejectButton.type = "button";
-    reviewRejectButton.addEventListener("click", rejectPage);
-    reviewLaterButton = document.createElement("button");
-    reviewLaterButton.id = "hide-subscribed-review-later";
-    reviewLaterButton.type = "button";
-    setControlLabel(reviewLaterButton, "Later: move this item to the end of the review");
-    reviewLaterButton.addEventListener("click", () => leavePage(true));
-    reviewRow.append(reviewNextButton, reviewStopButton, reviewRejectButton, reviewLaterButton);
-    createRailPanel();
-    const style = document.createElement("style");
-    style.textContent = `
+
+  // src/styles.js
+  var PANEL_CSS = `
 			#hide-subscribed-container {
 				box-sizing: border-box;
 				max-height: calc(100vh - 40px);
@@ -4170,12 +3764,392 @@ ${text}`;
 				pointer-events: none;
 			}
 		`;
-    panel.append(
-      header,
-      itemSubscribeButton,
-      reviewRow,
-      content,
-      rail,
+
+  // src/panel.js
+  function setPanelMode(mode) {
+    saveSetting("panelMode", mode);
+    closeConfig();
+    updatePanelLayout();
+  }
+  function createFloatingPanel() {
+    ui.panel = document.createElement("div");
+    ui.panel.id = "hide-subscribed-container";
+    ui.panel.style.cssText = `
+            position: fixed;
+            z-index: 999999;
+            display: flex;
+            flex-direction: column;
+            align-items: stretch;
+            gap: 4px;
+            padding: 10px 14px;
+            background: #1b2838;
+            border: 1px solid #66c0f4;
+            border-radius: 4px;
+            font-family: "Motiva Sans", Arial, sans-serif;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.5);
+        `;
+    ui.button = document.createElement("button");
+    ui.button.id = "hide-subscribed-toggle";
+    ui.button.style.cssText = `
+            color: #ffffff;
+            border: none;
+            padding: 6px 14px;
+            border-radius: 2px;
+            cursor: pointer;
+            font-size: 13px;
+            font-weight: bold;
+            white-space: nowrap;
+            flex: 1;
+        `;
+    updateButton();
+    ui.button.addEventListener("click", () => {
+      saveSetting("filterEnabled", !settings.filterEnabled);
+      updateButton();
+      applyFilter();
+    });
+    const selectStyle = `
+            color: #ffffff;
+            background: #2a475e;
+            border: none;
+            border-radius: 2px;
+            font-size: 13px;
+            cursor: pointer;
+        `;
+    ui.modeSelect = document.createElement("select");
+    ui.modeSelect.id = "hide-subscribed-filter-mode";
+    ui.modeSelect.title = "What the filter does with subscribed items";
+    ui.modeSelect.style.cssText = selectStyle;
+    for (const [value, { label }] of Object.entries(FILTER_MODES)) {
+      ui.modeSelect.add(new Option(label, value, false, value === settings.filterMode));
+    }
+    ui.modeSelect.addEventListener("change", () => {
+      saveSetting("filterMode", ui.modeSelect.value);
+      updateButton();
+      applyFilter();
+    });
+    const filterRow = document.createElement("div");
+    filterRow.style.cssText = `
+            display: flex;
+            gap: 4px;
+        `;
+    filterRow.append(ui.button, ui.modeSelect);
+    ui.status = document.createElement("div");
+    ui.status.id = "hide-subscribed-status";
+    ui.status.style.cssText = `
+            flex: 1;
+            color: #8f98a0;
+            font-size: 11px;
+        `;
+    ui.collapseButton = document.createElement("button");
+    ui.collapseButton.id = "hide-subscribed-collapse";
+    ui.collapseButton.type = "button";
+    ui.collapseButton.className = "swh-header-button";
+    ui.collapseButton.addEventListener(
+      "click",
+      () => setPanelMode(settings.panelMode === "collapsed" ? "wide" : "collapsed")
+    );
+    ui.layoutButton = document.createElement("button");
+    ui.layoutButton.id = "hide-subscribed-layout";
+    ui.layoutButton.type = "button";
+    ui.layoutButton.className = "swh-header-button";
+    ui.layoutButton.addEventListener("click", () => setPanelMode(settings.panelMode === "rail" ? "wide" : "rail"));
+    const moveButton = document.createElement("button");
+    moveButton.id = "hide-subscribed-move";
+    moveButton.type = "button";
+    moveButton.className = "swh-header-button";
+    moveButton.append(icon("move"));
+    setControlLabel(moveButton, "Drag to move the panel, click to send it to the other side");
+    ui.header = document.createElement("div");
+    ui.header.id = "hide-subscribed-header";
+    ui.header.style.cssText = `
+            display: flex;
+            align-items: center;
+        `;
+    ui.header.append(ui.status, moveButton, ui.layoutButton, ui.collapseButton);
+    const listButtonStyle = `
+            color: #ffffff;
+            border: none;
+            padding: 6px 14px;
+            border-radius: 2px;
+            cursor: pointer;
+            font-size: 13px;
+            font-weight: bold;
+            white-space: nowrap;
+            background: #2a475e;
+        `;
+    ui.openButton = document.createElement("button");
+    ui.openButton.id = "hide-subscribed-open-all";
+    ui.openButton.style.cssText = listButtonStyle;
+    ui.openButton.addEventListener("click", openListedItems);
+    updateOpenButton();
+    ui.reviewButton = document.createElement("button");
+    ui.reviewButton.id = "hide-subscribed-review-start";
+    ui.reviewButton.title = "Go through the listed items one at a time in a light preview; asks first if a review is unfinished";
+    ui.reviewButton.style.cssText = listButtonStyle + "flex: 1;";
+    ui.reviewButton.addEventListener("click", startReview);
+    ui.resumeButton = document.createElement("button");
+    ui.resumeButton.id = "hide-subscribed-review-resume";
+    ui.resumeButton.title = "Continue the unfinished review where you left it";
+    ui.resumeButton.style.cssText = listButtonStyle;
+    ui.resumeButton.addEventListener("click", resumeReview);
+    ui.pasteButton = document.createElement("button");
+    ui.pasteButton.id = "hide-subscribed-paste";
+    ui.pasteButton.textContent = "List";
+    ui.pasteButton.title = "Review a pasted list of item IDs or URLs, or every item of a collection";
+    ui.pasteButton.style.cssText = listButtonStyle;
+    ui.pasteButton.addEventListener("click", openPasteList);
+    ui.subsButton = document.createElement("button");
+    ui.subsButton.id = "hide-subscribed-subscriptions";
+    ui.subsButton.title = "Your subscribed items: load them from Steam and manage them";
+    ui.subsButton.style.cssText = listButtonStyle;
+    ui.subsButton.addEventListener("click", openSubscriptions);
+    const reviewStartRow = document.createElement("div");
+    reviewStartRow.style.cssText = `
+            display: flex;
+            gap: 4px;
+        `;
+    reviewStartRow.append(ui.reviewButton, ui.resumeButton, ui.pasteButton);
+    ui.notInterestedButton = document.createElement("button");
+    ui.notInterestedButton.id = "hide-subscribed-not-interested";
+    ui.notInterestedButton.title = "Show the items hidden as not interesting, and restore them";
+    ui.notInterestedButton.style.cssText = listButtonStyle;
+    ui.notInterestedButton.addEventListener("click", openNotInterested);
+    ui.compareButton = document.createElement("button");
+    ui.compareButton.id = "hide-subscribed-compare";
+    ui.compareButton.title = "Show the items picked on cards side by side: update, size, subscribers and ratios";
+    ui.compareButton.style.cssText = listButtonStyle;
+    ui.compareButton.addEventListener("click", openCompare);
+    ui.notesButton = document.createElement("button");
+    ui.notesButton.id = "hide-subscribed-notes";
+    ui.notesButton.title = "Your private notes and tags, with JSON export and import";
+    ui.notesButton.style.cssText = listButtonStyle;
+    ui.notesButton.addEventListener("click", openNotes);
+    ui.hideRulesButton = document.createElement("button");
+    ui.hideRulesButton.id = "hide-subscribed-hide-rules";
+    ui.hideRulesButton.title = "Hide items for good by title or description keyword, or by author";
+    ui.hideRulesButton.style.cssText = listButtonStyle;
+    ui.hideRulesButton.addEventListener("click", openHideRules);
+    ui.collectionButton = document.createElement("button");
+    ui.collectionButton.id = "hide-subscribed-collection";
+    ui.collectionButton.title = "Collection tools: what you have, and the size of what you are missing";
+    ui.collectionButton.style.cssText = listButtonStyle;
+    ui.collectionButton.addEventListener("click", openCollection);
+    updateReviewButtons();
+    ui.subscribeAllButton = document.createElement("button");
+    ui.subscribeAllButton.id = "hide-subscribed-subscribe-all";
+    ui.subscribeAllButton.title = "Subscribe to every unsubscribed listed item, without their required items";
+    ui.subscribeAllButton.style.cssText = listButtonStyle;
+    ui.subscribeAllButton.addEventListener("click", subscribeToListedItems);
+    ui.copyRow = document.createElement("div");
+    ui.copyRow.style.cssText = `
+            display: flex;
+            gap: 4px;
+        `;
+    ui.copyButton = document.createElement("button");
+    ui.copyButton.id = "hide-subscribed-copy-all";
+    ui.copyButton.style.cssText = listButtonStyle + "flex: 1;";
+    ui.copyButton.addEventListener("click", copyListedItems);
+    ui.formatSelect = document.createElement("select");
+    ui.formatSelect.id = "hide-subscribed-copy-format";
+    ui.formatSelect.title = "What to copy for each listed item";
+    ui.formatSelect.style.cssText = selectStyle;
+    for (const [value, { label }] of Object.entries(COPY_FORMATS)) {
+      ui.formatSelect.add(new Option(label, value, false, value === settings.copyFormat));
+    }
+    ui.formatSelect.addEventListener("change", () => {
+      saveSetting("copyFormat", ui.formatSelect.value);
+      updateCopyButton();
+    });
+    ui.titlesToggle = document.createElement("input");
+    ui.titlesToggle.type = "checkbox";
+    ui.titlesToggle.id = "hide-subscribed-copy-titles";
+    ui.titlesToggle.checked = settings.copyTitles;
+    ui.titlesToggle.addEventListener("change", () => {
+      saveSetting("copyTitles", ui.titlesToggle.checked);
+    });
+    const titlesLabel = document.createElement("label");
+    titlesLabel.title = "Add each item’s title after a tab (IDs and URLs formats)";
+    titlesLabel.style.cssText = `
+            display: flex;
+            align-items: center;
+            color: #c6d4df;
+            font-size: 12px;
+            cursor: pointer;
+        `;
+    titlesLabel.append(ui.titlesToggle, "Titles");
+    ui.copyRow.appendChild(ui.copyButton);
+    ui.copyRow.appendChild(ui.formatSelect);
+    ui.copyRow.appendChild(titlesLabel);
+    updateCopyButton();
+    const collectRow = document.createElement("div");
+    collectRow.style.cssText = `
+            display: ${IS_PAGED_LIST ? "flex" : "none"};
+            gap: 4px;
+        `;
+    ui.collectButton = document.createElement("button");
+    ui.collectButton.id = "hide-subscribed-collect";
+    ui.collectButton.title = "Load the following pages of this list in the background, so open and copy cover them too";
+    ui.collectButton.style.cssText = listButtonStyle + "flex: 1;";
+    ui.collectButton.addEventListener("click", collectPages);
+    ui.collectCountInput = document.createElement("input");
+    ui.collectCountInput.id = "hide-subscribed-collect-count";
+    ui.collectCountInput.type = "number";
+    ui.collectCountInput.min = "1";
+    ui.collectCountInput.max = "50";
+    ui.collectCountInput.value = settings.collectCount;
+    ui.collectCountInput.title = "How many pages to add per click";
+    ui.collectCountInput.style.cssText = selectStyle + "width: 3.5em; text-align: center;";
+    ui.collectCountInput.addEventListener("change", () => changeCollectCount(ui.collectCountInput.value));
+    ui.forgetButton = document.createElement("button");
+    ui.forgetButton.id = "hide-subscribed-collect-forget";
+    ui.forgetButton.textContent = "✕";
+    ui.forgetButton.title = "Forget the added pages";
+    ui.forgetButton.style.cssText = listButtonStyle + "padding: 6px 10px;";
+    ui.forgetButton.addEventListener("click", forgetCollected);
+    collectRow.append(ui.collectButton, ui.collectCountInput, ui.forgetButton);
+    updateCollectButtons();
+    const detailsRow2 = document.createElement("div");
+    detailsRow2.style.cssText = `
+            display: flex;
+            align-items: center;
+            gap: 4px;
+        `;
+    ui.sortSelect = document.createElement("select");
+    ui.sortSelect.id = "hide-subscribed-sort";
+    ui.sortSelect.title = "Order the listed items; details sorts fetch Steam Web API data on demand";
+    ui.sortSelect.style.cssText = selectStyle;
+    for (const [value, { label }] of Object.entries(SORTS)) {
+      ui.sortSelect.add(new Option(label, value, false, value === settings.sortOrder));
+    }
+    ui.sortSelect.addEventListener("change", () => {
+      saveSetting("sortOrder", ui.sortSelect.value);
+      viewDetailsChanged();
+    });
+    ui.ageSelect = document.createElement("select");
+    ui.ageSelect.id = "hide-subscribed-age-filter";
+    ui.ageSelect.title = "Show only items updated within this period (Steam Web API data, fetched on demand)";
+    ui.ageSelect.style.cssText = selectStyle;
+    for (const [value, { label }] of Object.entries(AGE_FILTERS)) {
+      ui.ageSelect.add(new Option(label, value, false, value === settings.ageFilter));
+    }
+    ui.ageSelect.addEventListener("change", () => {
+      saveSetting("ageFilter", ui.ageSelect.value);
+      viewDetailsChanged();
+    });
+    ui.detailsStatus = document.createElement("span");
+    ui.detailsStatus.id = "hide-subscribed-details-status";
+    ui.detailsStatus.style.cssText = `
+            color: #8f98a0;
+            font-size: 11px;
+        `;
+    detailsRow2.append(ui.sortSelect, ui.ageSelect, ui.detailsStatus);
+    const versionRow = document.createElement("div");
+    versionRow.style.cssText = `
+            display: flex;
+            align-items: center;
+            gap: 4px;
+        `;
+    ui.versionSelect = document.createElement("select");
+    ui.versionSelect.id = "hide-subscribed-version";
+    ui.versionSelect.title = "Game version the items should be tagged for, remembered per game";
+    ui.versionSelect.style.cssText = selectStyle;
+    ui.versionSelect.addEventListener("change", () => changeVersion(ui.versionSelect.value));
+    updateVersionSelects();
+    ui.versionModeSelect = document.createElement("select");
+    ui.versionModeSelect.id = "hide-subscribed-version-mode";
+    ui.versionModeSelect.title = "What to do with items not tagged for the chosen game version";
+    ui.versionModeSelect.style.cssText = selectStyle;
+    for (const [value, { label }] of Object.entries(VERSION_MODES)) {
+      ui.versionModeSelect.add(new Option(label, value, false, value === settings.versionMode));
+    }
+    ui.versionModeSelect.addEventListener("change", () => changeVersionMode(ui.versionModeSelect.value));
+    ui.cardInfoToggle = document.createElement("input");
+    ui.cardInfoToggle.type = "checkbox";
+    ui.cardInfoToggle.id = "hide-subscribed-card-info";
+    ui.cardInfoToggle.addEventListener("change", () => changeCardInfo(ui.cardInfoToggle.checked));
+    const cardInfoLabel = document.createElement("label");
+    cardInfoLabel.title = "Show versions, last update, subscribers and how many of them stayed on every card (Steam Web API data)";
+    cardInfoLabel.style.cssText = titlesLabel.style.cssText;
+    cardInfoLabel.append(ui.cardInfoToggle, "Card Info");
+    versionRow.append(ui.versionSelect, ui.versionModeSelect, cardInfoLabel);
+    ui.seenSelect = document.createElement("select");
+    ui.seenSelect.id = "hide-subscribed-seen-mode";
+    ui.seenSelect.title = "Fade items you already saw, or show only what is new; seen = a second on screen or opened";
+    ui.seenSelect.style.cssText = selectStyle;
+    for (const [value, { label }] of Object.entries(SEEN_MODES)) {
+      ui.seenSelect.add(new Option(label, value, false, value === settings.seenMode));
+    }
+    ui.seenSelect.addEventListener("change", () => changeSeenMode(ui.seenSelect.value));
+    ui.seenClearButton = document.createElement("button");
+    ui.seenClearButton.id = "hide-subscribed-seen-clear";
+    ui.seenClearButton.title = "Forget every seen item, so everything counts as new again";
+    ui.seenClearButton.style.cssText = listButtonStyle;
+    ui.seenClearButton.addEventListener("click", clearSeen);
+    const seenRow = document.createElement("div");
+    seenRow.style.cssText = `
+            display: flex;
+            align-items: center;
+            gap: 4px;
+        `;
+    seenRow.append(ui.seenSelect, ui.seenClearButton);
+    ui.content = document.createElement("div");
+    ui.content.style.cssText = `
+            flex-direction: column;
+            gap: 4px;
+        `;
+    ui.content.append(
+      filterRow,
+      ui.openButton,
+      reviewStartRow,
+      ui.notInterestedButton,
+      ui.compareButton,
+      ui.notesButton,
+      ui.hideRulesButton,
+      ui.subsButton,
+      ui.collectionButton,
+      ui.subscribeAllButton,
+      ui.copyRow,
+      detailsRow2,
+      versionRow,
+      seenRow,
+      collectRow
+    );
+    ui.itemSubscribeButton = document.createElement("button");
+    ui.itemSubscribeButton.id = "hide-subscribed-item-subscribe";
+    ui.itemSubscribeButton.type = "button";
+    ui.itemSubscribeButton.style.cssText = listButtonStyle;
+    ui.itemSubscribeButton.addEventListener("click", () => document.querySelector(ITEM_SUBSCRIBE_SELECTOR)?.click());
+    ui.reviewRow = document.createElement("div");
+    ui.reviewRow.id = "hide-subscribed-review";
+    ui.reviewNextButton = document.createElement("button");
+    ui.reviewNextButton.id = "hide-subscribed-review-next";
+    ui.reviewNextButton.type = "button";
+    ui.reviewNextButton.addEventListener("click", () => leavePage());
+    ui.reviewStopButton = document.createElement("button");
+    ui.reviewStopButton.id = "hide-subscribed-review-stop";
+    ui.reviewStopButton.type = "button";
+    ui.reviewStopButton.append(icon("stop"));
+    setControlLabel(ui.reviewStopButton, "Stop the review and forget its remaining items");
+    ui.reviewStopButton.addEventListener("click", () => saveReview(null));
+    ui.reviewRejectButton = document.createElement("button");
+    ui.reviewRejectButton.id = "hide-subscribed-review-reject";
+    ui.reviewRejectButton.type = "button";
+    ui.reviewRejectButton.addEventListener("click", rejectPage);
+    ui.reviewLaterButton = document.createElement("button");
+    ui.reviewLaterButton.id = "hide-subscribed-review-later";
+    ui.reviewLaterButton.type = "button";
+    setControlLabel(ui.reviewLaterButton, "Later: move this item to the end of the review");
+    ui.reviewLaterButton.addEventListener("click", () => leavePage(true));
+    ui.reviewRow.append(ui.reviewNextButton, ui.reviewStopButton, ui.reviewRejectButton, ui.reviewLaterButton);
+    createRailPanel();
+    const style = document.createElement("style");
+    style.textContent = PANEL_CSS;
+    ui.panel.append(
+      ui.header,
+      ui.itemSubscribeButton,
+      ui.reviewRow,
+      ui.content,
+      ui.rail,
       createPreview(),
       createNotInterestedDialog(),
       createReviewSummary(),
@@ -4189,10 +4163,12 @@ ${text}`;
       createSubscriptionsDialog(),
       style
     );
-    document.body.appendChild(panel);
+    document.body.appendChild(ui.panel);
     updatePanelLayout();
-    makeMovable(panel, header, moveButton, closeConfig);
+    makeMovable(ui.panel, ui.header, moveButton, closeConfig);
   }
+
+  // src/main.js
   function init() {
     createFloatingPanel();
     startSeenTracking();
@@ -4201,7 +4177,7 @@ ${text}`;
       if (!document.hidden) syncReview();
     });
     const observer = new MutationObserver((mutations) => {
-      if (mutations.every((m) => panel && panel.contains(m.target) || configPopover?.contains(m.target))) return;
+      if (mutations.every((m) => ui.panel.contains(m.target) || isInConfig(m.target))) return;
       scheduleApplyFilter();
     });
     observer.observe(document.body, {
