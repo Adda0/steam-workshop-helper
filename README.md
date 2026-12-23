@@ -39,7 +39,9 @@ subscribed.
 
 `nix develop` enters a shell with the tooling: `nixfmt` (also wired up as
 `nix fmt`), `markdownlint-cli2` for Markdown linting, `prettier` for Markdown
-and JavaScript formatting, and `eslint` for JavaScript linting. Configs:
+and JavaScript formatting, and `eslint` for JavaScript linting. With direnv
+installed, `direnv allow` enters that shell automatically when you `cd` here
+(`.envrc` runs `use flake`). Configs:
 `.editorconfig`, `.markdownlint.json`, `.prettierrc.json`, `eslint.config.js`.
 JavaScript and JSON use tabs; Markdown uses 2-space indentation (tabs are legal
 CommonMark but unconventional), and `nixfmt` enforces 2 spaces for Nix.
