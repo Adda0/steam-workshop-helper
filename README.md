@@ -33,6 +33,7 @@ You need to be logged in to Steam Community; logged out, nothing is marked as su
 ## Development
 
 `nix develop` enters a shell with the tooling:
+
 - formatting and linting: `nixfmt` (also wired up as `nix fmt`)
 - With direnv installed, `direnv allow` enters that shell automatically when you `cd` here (`.envrc` runs `use flake`).
 
