@@ -49,7 +49,7 @@ export function updatePanelLayout() {
 	ui.panel.style.padding = settings.panelMode === 'rail' ? '6px' : '10px 14px';
 	// Without gaps the header's buttons fit the rail's width.
 	ui.header.style.gap = settings.panelMode === 'rail' ? '0' : '8px';
-	ui.status.style.display = settings.panelMode === 'rail' ? 'none' : '';
+	updateHeader();
 	ui.rail.style.display =
 		settings.panelMode === 'rail' && (hasList || ui.itemSubscribeButton.style.display !== 'none') ? 'grid' : 'none';
 	ui.collapseButton.replaceChildren(icon(settings.panelMode === 'collapsed' ? 'expand' : 'collapse'));
@@ -209,8 +209,7 @@ export function updateStatus(cardCount, subscribedCount, itemCount) {
 	hasList = !(IS_DETAILS_PAGE && cardCount === 0);
 	const display = hasList || hasItemButton || inReview ? 'flex' : 'none';
 	if (ui.panel.style.display !== display) ui.panel.style.display = display;
-	const headerDisplay = hasList || settings.panelMode === 'rail' ? 'flex' : 'none';
-	if (ui.header.style.display !== headerDisplay) ui.header.style.display = headerDisplay;
+	updateHeader();
 	updateContent();
 	let text = itemCount === 0 ? 'no items found' : `${subscribedCount}/${itemCount} subscribed`;
 	const rejectedCount = knownItems.filter(isRejected).length;
@@ -219,9 +218,20 @@ export function updateStatus(cardCount, subscribedCount, itemCount) {
 	if (ruledCount > 0) text += `, ${ruledCount} hidden by rules`;
 	if (collectedPages > 0) text += ` on ${collectedPages + 1} pages`;
 	setText(ui.status, text);
-	if (ui.panel.title !== text) ui.panel.title = text;
+	const title = hasList ? text : '';
+	if (ui.panel.title !== title) ui.panel.title = title;
 	setText(ui.railFilterCount, `${subscribedCount}/${itemCount}`);
 	updateRailButtons();
+}
+
+// Without a list there is nothing to count or collapse, but the header still
+// moves the panel.
+function updateHeader() {
+	const isRail = settings.panelMode === 'rail';
+	const statusDisplay = hasList && !isRail ? '' : 'none';
+	if (ui.status.style.display !== statusDisplay) ui.status.style.display = statusDisplay;
+	const collapseDisplay = hasList || isRail ? '' : 'none';
+	if (ui.collapseButton.style.display !== collapseDisplay) ui.collapseButton.style.display = collapseDisplay;
 }
 
 function updateContent() {

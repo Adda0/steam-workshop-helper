@@ -139,7 +139,7 @@ function createHeader(moveButton) {
 	for (const button of [ui.layoutButton, ui.collapseButton]) button.className = 'swh-header-button';
 
 	ui.header = makeControl('div', 'header');
-	ui.header.style.cssText = 'display: flex; align-items: center;';
+	ui.header.style.cssText = 'display: flex; align-items: center; justify-content: flex-end;';
 	ui.header.append(ui.status, moveButton, ui.layoutButton, ui.collapseButton);
 	return ui.header;
 }

@@ -2203,7 +2203,7 @@ ${text}`;
     ui.panel.dataset.panelMode = settings.panelMode;
     ui.panel.style.padding = settings.panelMode === "rail" ? "6px" : "10px 14px";
     ui.header.style.gap = settings.panelMode === "rail" ? "0" : "8px";
-    ui.status.style.display = settings.panelMode === "rail" ? "none" : "";
+    updateHeader();
     ui.rail.style.display = settings.panelMode === "rail" && (hasList || ui.itemSubscribeButton.style.display !== "none") ? "grid" : "none";
     ui.collapseButton.replaceChildren(icon(settings.panelMode === "collapsed" ? "expand" : "collapse"));
     setControlLabel(ui.collapseButton, settings.panelMode === "collapsed" ? "Use wide panel" : "Collapse panel");
@@ -2352,8 +2352,7 @@ ${text}`;
     hasList = !(IS_DETAILS_PAGE && cardCount === 0);
     const display = hasList || hasItemButton || inReview ? "flex" : "none";
     if (ui.panel.style.display !== display) ui.panel.style.display = display;
-    const headerDisplay = hasList || settings.panelMode === "rail" ? "flex" : "none";
-    if (ui.header.style.display !== headerDisplay) ui.header.style.display = headerDisplay;
+    updateHeader();
     updateContent();
     let text = itemCount === 0 ? "no items found" : `${subscribedCount}/${itemCount} subscribed`;
     const rejectedCount = knownItems.filter(isRejected).length;
@@ -2362,9 +2361,17 @@ ${text}`;
     if (ruledCount > 0) text += `, ${ruledCount} hidden by rules`;
     if (collectedPages > 0) text += ` on ${collectedPages + 1} pages`;
     setText(ui.status, text);
-    if (ui.panel.title !== text) ui.panel.title = text;
+    const title = hasList ? text : "";
+    if (ui.panel.title !== title) ui.panel.title = title;
     setText(ui.railFilterCount, `${subscribedCount}/${itemCount}`);
     updateRailButtons();
+  }
+  function updateHeader() {
+    const isRail = settings.panelMode === "rail";
+    const statusDisplay = hasList && !isRail ? "" : "none";
+    if (ui.status.style.display !== statusDisplay) ui.status.style.display = statusDisplay;
+    const collapseDisplay = hasList || isRail ? "" : "none";
+    if (ui.collapseButton.style.display !== collapseDisplay) ui.collapseButton.style.display = collapseDisplay;
   }
   function updateContent() {
     const display = settings.panelMode !== "wide" || !hasList ? "none" : "flex";
@@ -3860,7 +3867,7 @@ ${text}`;
     ui.layoutButton = makeButton("layout", () => setPanelMode(settings.panelMode === "rail" ? "wide" : "rail"));
     for (const button of [ui.layoutButton, ui.collapseButton]) button.className = "swh-header-button";
     ui.header = makeControl("div", "header");
-    ui.header.style.cssText = "display: flex; align-items: center;";
+    ui.header.style.cssText = "display: flex; align-items: center; justify-content: flex-end;";
     ui.header.append(ui.status, moveButton, ui.layoutButton, ui.collapseButton);
     return ui.header;
   }
