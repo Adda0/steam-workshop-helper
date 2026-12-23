@@ -132,6 +132,11 @@
 	let copyRow = null;
 	let copyButton = null;
 	let titlesToggle = null;
+	let header = null;
+	let content = null;
+	let itemSubscribeButton = null;
+	// False on a single item page that holds no list (no required items).
+	let hasList = true;
 	let status = null;
 	let collectButton = null;
 	let forgetButton = null;
@@ -467,18 +472,47 @@
 		copyRow.style.display = listedItems.length === 0 ? 'none' : 'flex';
 	}
 
-	// /filedetails/ serves both collections and single items. Hide the panel on
-	// a single item, which has nothing to filter; list pages keep showing
-	// "no items found" so broken selectors stay visible.
+	// /filedetails/ serves both collections and single items. A single item
+	// has nothing to filter: the panel shows just its subscribe button there.
+	// List pages keep showing "no items found" so broken selectors stay visible.
 	const IS_DETAILS_PAGE = /\/filedetails\/?$/.test(location.pathname);
+	// Steam's own subscribe button on a single item page, far down the page.
+	// SubscribeItem() toggles its "toggled" class when the request succeeds.
+	const ITEM_SUBSCRIBE_SELECTOR = '#SubscribeItemBtn';
 
 	function updateStatus(cardCount, subscribedCount, itemCount) {
 		if (!status) return;
-		const display = IS_DETAILS_PAGE && cardCount === 0 ? 'none' : 'flex';
+		const hasItemButton = updateItemSubscribeButton();
+		hasList = !(IS_DETAILS_PAGE && cardCount === 0);
+		const display = hasList || hasItemButton ? 'flex' : 'none';
 		if (panel.style.display !== display) panel.style.display = display;
+		const headerDisplay = hasList ? 'flex' : 'none';
+		if (header.style.display !== headerDisplay) header.style.display = headerDisplay;
+		updateContent();
 		let text = itemCount === 0 ? 'no items found' : `${subscribedCount}/${itemCount} subscribed`;
 		if (collectedPages > 0) text += ` on ${collectedPages + 1} pages`;
 		if (status.textContent !== text) status.textContent = text;
+	}
+
+	function updateContent() {
+		const display = collapsed || !hasList ? 'none' : 'flex';
+		if (content.style.display !== display) content.style.display = display;
+	}
+
+	// Mirrors Steam's subscribe button; returns whether the page has one.
+	function updateItemSubscribeButton() {
+		const steamButton = document.querySelector(ITEM_SUBSCRIBE_SELECTOR);
+		const display = steamButton ? '' : 'none';
+		if (itemSubscribeButton.style.display !== display) itemSubscribeButton.style.display = display;
+		if (!steamButton) return false;
+		const subscribed = steamButton.classList.contains('toggled');
+		const text = subscribed ? '✓ Subscribed' : 'Subscribe';
+		if (itemSubscribeButton.textContent !== text) {
+			itemSubscribeButton.textContent = text;
+			itemSubscribeButton.style.background = subscribed ? '#5c7e10' : '#67c1f5';
+			itemSubscribeButton.title = subscribed ? 'Click to unsubscribe' : 'Click to subscribe';
+		}
+		return true;
 	}
 
 	function updateCollectButtons() {
@@ -588,7 +622,7 @@
             line-height: 1;
         `;
 
-		const header = document.createElement('div');
+		header = document.createElement('div');
 		header.style.cssText = `
             display: flex;
             align-items: center;
@@ -708,7 +742,7 @@
 		collectRow.append(collectButton, countInput, forgetButton);
 		updateCollectButtons();
 
-		const content = document.createElement('div');
+		content = document.createElement('div');
 		content.style.cssText = `
             flex-direction: column;
             gap: 4px;
@@ -716,7 +750,7 @@
 		content.append(filterRow, openButton, copyRow, collectRow);
 
 		const updateCollapsed = () => {
-			content.style.display = collapsed ? 'none' : 'flex';
+			updateContent();
 			collapseButton.textContent = collapsed ? '+' : '−';
 			collapseButton.title = collapsed ? 'Expand the panel' : 'Collapse the panel';
 		};
@@ -727,7 +761,16 @@
 		});
 		updateCollapsed();
 
-		panel.append(header, content);
+		// Outside the collapsible content: it is the point of the panel on a
+		// single item page, and stays visible while the panel is collapsed.
+		itemSubscribeButton = document.createElement('button');
+		itemSubscribeButton.id = 'hide-subscribed-item-subscribe';
+		itemSubscribeButton.style.cssText = listButtonStyle;
+		// Steam's inline onclick (SubscribeItem) does the work, including its
+		// required-items dialog and the login prompt when logged out.
+		itemSubscribeButton.addEventListener('click', () => document.querySelector(ITEM_SUBSCRIBE_SELECTOR)?.click());
+
+		panel.append(header, itemSubscribeButton, content);
 		document.body.appendChild(panel);
 	}
 

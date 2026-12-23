@@ -26,6 +26,9 @@ A small panel in the bottom-left corner offers these actions:
   background, so the subscribed count, **Open Listed Items** and **Copy Listed …** cover them too; the filter applies
   to them the same way. Set `N` in the box next to it. Clicking again continues where the last run stopped, and
   clicking while it runs stops it. **✕** forgets the added pages; changing the search, sort or filter starts over.
+- **Subscribe / ✓ Subscribed** (single item pages) shows whether you are subscribed to the item without scrolling down
+  to Steam's own button, and clicking it subscribes or unsubscribes, just like that button. It stays visible while the
+  panel is collapsed.
 
 ## Supported pages
 
@@ -33,7 +36,9 @@ A small panel in the bottom-left corner offers these actions:
 - User workshop lists: `steamcommunity.com/id/<name>/myworkshopfiles/…` and
   `steamcommunity.com/profiles/<steamid>/myworkshopfiles/…`
 - Collections: `steamcommunity.com/sharedfiles/filedetails/?id=…` and
-  `steamcommunity.com/workshop/filedetails/?id=…` (the panel stays hidden on single item pages)
+  `steamcommunity.com/workshop/filedetails/?id=…`
+- Single items, at the same addresses as collections: only the subscribe button, plus the list tools when the item has
+  required items.
 
 You need to be logged in to Steam Community; logged out, nothing is marked as subscribed.
 
