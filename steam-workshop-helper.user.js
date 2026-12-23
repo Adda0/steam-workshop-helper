@@ -679,7 +679,58 @@
 				sizeButton.disabled = false;
 			}
 		});
-		collectionBody.append(summary, sizeButton, sizeText);
+		const healthText = document.createElement('div');
+		const healthButton = makeDialogButton('collection-health', 'Check Health', async () => {
+			healthButton.disabled = true;
+			try {
+				await fetchDetails(knownItems, (text) => setText(healthText, text));
+				const gone = [];
+				const banned = [];
+				const stale = [];
+				const cutoff = Date.now() / 1000 - 365 * 86400;
+				for (const item of knownItems) {
+					const d = itemDetails.get(item.id);
+					if (!d) gone.push([item.id, item.title, '']);
+					else if (d.banned === 1) banned.push([item.id, d.title, d.ban_reason || 'banned']);
+					else if (d.time_updated < cutoff)
+						stale.push([
+							item.id,
+							d.title,
+							`last updated ${new Date(d.time_updated * 1000).toLocaleDateString()}`,
+						]);
+				}
+				healthText.replaceChildren();
+				if (gone.length + banned.length + stale.length === 0) {
+					setText(healthText, 'Nothing removed, banned or untouched for over a year.');
+					return;
+				}
+				for (const [label, entries] of [
+					['Removed from the Workshop', gone],
+					['Banned', banned],
+					['Not updated for over a year', stale],
+				]) {
+					if (entries.length === 0) continue;
+					const heading = document.createElement('strong');
+					heading.textContent = `${label} (${entries.length})`;
+					const section = document.createElement('div');
+					section.append(heading);
+					for (const [id, title, extra] of entries) {
+						const link = document.createElement('a');
+						link.href = `https://steamcommunity.com/sharedfiles/filedetails/?id=${id}`;
+						link.target = '_blank';
+						link.textContent = `${title || id}${extra ? ` — ${extra}` : ''}`;
+						section.append(document.createElement('br'), link);
+					}
+					healthText.append(section);
+				}
+			} catch (error) {
+				console.error('[HideSubscribed] collection health check failed:', error);
+				setText(healthText, 'Fetching the details failed; try again.');
+			} finally {
+				healthButton.disabled = false;
+			}
+		});
+		collectionBody.append(summary, sizeButton, sizeText, healthButton, healthText);
 		collectionDialog.showModal();
 	}
 
