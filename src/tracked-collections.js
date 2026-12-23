@@ -1,6 +1,8 @@
+import { hooks } from './hooks.js';
+
 const TRACKED_COLLECTIONS_KEY = 'trackedCollections';
 // id -> { title, ids, savedAt }; ids include nested collections' items.
-export let trackedCollections = GM_getValue(TRACKED_COLLECTIONS_KEY, {});
+export const trackedCollections = GM_getValue(TRACKED_COLLECTIONS_KEY, {});
 // Reverse index item id -> collection titles, rebuilt when tracking changes.
 let trackedIndex = null;
 
@@ -17,7 +19,18 @@ export function trackedTitles(itemId) {
 	return trackedIndex.get(itemId) ?? [];
 }
 
-export function saveTrackedCollections() {
+function saveTrackedCollections() {
 	GM_setValue(TRACKED_COLLECTIONS_KEY, trackedCollections);
 	trackedIndex = null;
+	hooks.applyFilter();
+}
+
+export function trackCollection(id, title, ids) {
+	trackedCollections[id] = { title, ids, savedAt: Date.now() };
+	saveTrackedCollections();
+}
+
+export function untrackCollection(id) {
+	delete trackedCollections[id];
+	saveTrackedCollections();
 }

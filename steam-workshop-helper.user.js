@@ -881,6 +881,15 @@ ${text}`;
   function saveTrackedCollections() {
     GM_setValue(TRACKED_COLLECTIONS_KEY, trackedCollections);
     trackedIndex = null;
+    hooks.applyFilter();
+  }
+  function trackCollection(id, title, ids) {
+    trackedCollections[id] = { title, ids, savedAt: Date.now() };
+    saveTrackedCollections();
+  }
+  function untrackCollection(id) {
+    delete trackedCollections[id];
+    saveTrackedCollections();
   }
 
   // src/versions.js
@@ -1158,127 +1167,122 @@ ${text}`;
   // src/collection-tools.js
   var collectionDialog = null;
   var collectionBody = null;
+  var STALE_DAYS = 365;
   function openCollection() {
-    collectionBody.replaceChildren();
-    const items = knownItems;
-    const missing = items.filter((item) => !item.subscribed);
+    const missing = knownItems.filter((item) => !item.subscribed);
     const summary = document.createElement("div");
-    summary.textContent = `You have ${items.length - missing.length} of ${items.length} items in this collection.`;
-    const sizeText = document.createElement("div");
-    const sizeButton = makeDialogButton("collection-size", "Compute Missing Size", async () => {
-      sizeButton.disabled = true;
+    summary.textContent = `You have ${knownItems.length - missing.length} of ${knownItems.length} items in this collection.`;
+    collectionBody.replaceChildren(
+      summary,
+      ...resultSection("collection-size", "Compute Missing Size", (box) => setText(box, missingSizeText(missing))),
+      ...resultSection("collection-health", "Check Health", renderHealth),
+      ...trackingSection()
+    );
+    collectionDialog.showModal();
+  }
+  function resultSection(name, label, renderResult) {
+    const box = document.createElement("div");
+    const check = makeDialogButton(name, label, async () => {
+      check.disabled = true;
       try {
-        await fetchDetails(knownItems, (text) => setText(sizeText, text));
-        const bytes = missing.reduce((sum, item) => sum + Number(itemDetails.get(item.id)?.file_size || 0), 0);
-        const unknown = missing.filter((item) => !itemDetails.get(item.id)).length;
-        setText(
-          sizeText,
-          `The ${missing.length} items you do not have take about ${(bytes / 1e9).toFixed(2)} GB, an estimate; downloads may be compressed.` + (unknown > 0 ? ` ${unknown} of them are unavailable, so their size is unknown.` : "")
-        );
+        await fetchDetails(knownItems, (text) => setText(box, text));
+        renderResult(box);
       } catch (error) {
-        console.error("[HideSubscribed] fetching collection details failed:", error);
-        setText(sizeText, "Fetching the details failed; try again.");
+        console.error(`[HideSubscribed] ${label} failed:`, error);
+        setText(box, "Fetching the details failed; try again.");
       } finally {
-        sizeButton.disabled = false;
+        check.disabled = false;
       }
     });
-    const healthText = document.createElement("div");
-    const healthButton = makeDialogButton("collection-health", "Check Health", async () => {
-      healthButton.disabled = true;
-      try {
-        await fetchDetails(knownItems, (text) => setText(healthText, text));
-        const gone = [];
-        const banned = [];
-        const stale = [];
-        const cutoff = Date.now() / 1e3 - 365 * 86400;
-        for (const item of knownItems) {
-          const d = itemDetails.get(item.id);
-          if (!d) gone.push([item.id, item.title, ""]);
-          else if (d.banned === 1) banned.push([item.id, d.title, d.ban_reason || "banned"]);
-          else if (d.time_updated < cutoff)
-            stale.push([
-              item.id,
-              d.title,
-              `last updated ${new Date(d.time_updated * 1e3).toLocaleDateString()}`
-            ]);
-        }
-        healthText.replaceChildren();
-        if (gone.length + banned.length + stale.length === 0) {
-          setText(healthText, "Nothing removed, banned or untouched for over a year.");
-          return;
-        }
-        for (const [label, entries] of [
-          ["Removed from the Workshop", gone],
-          ["Banned", banned],
-          ["Not updated for over a year", stale]
-        ]) {
-          if (entries.length === 0) continue;
-          const heading = document.createElement("strong");
-          heading.textContent = `${label} (${entries.length})`;
-          const section = document.createElement("div");
-          section.append(heading);
-          for (const [id, title, extra] of entries) {
-            const link = document.createElement("a");
-            link.href = `https://steamcommunity.com/sharedfiles/filedetails/?id=${id}`;
-            link.target = "_blank";
-            link.textContent = `${title || id}${extra ? ` — ${extra}` : ""}`;
-            section.append(document.createElement("br"), link);
-          }
-          healthText.append(section);
-        }
-      } catch (error) {
-        console.error("[HideSubscribed] collection health check failed:", error);
-        setText(healthText, "Fetching the details failed; try again.");
-      } finally {
-        healthButton.disabled = false;
-      }
-    });
-    collectionBody.append(summary, sizeButton, sizeText, healthButton, healthText);
-    const collectionId = new URLSearchParams(location.search).get("id");
-    const trackedList = document.createElement("div");
-    function renderTracked() {
-      trackedList.replaceChildren();
-      for (const [id, collection] of Object.entries(trackedCollections)) {
-        const row = document.createElement("div");
-        const label = document.createElement("span");
-        label.textContent = `${collection.title} (${collection.ids.length} items, saved ${new Date(collection.savedAt).toLocaleDateString()}) `;
-        const refresh = makeDialogButton(null, "Refresh", async () => {
-          refresh.disabled = true;
-          try {
-            collection.ids = await fetchCollectionIds(id);
-            collection.savedAt = Date.now();
-            saveTrackedCollections();
-            hooks.applyFilter();
-          } catch (error) {
-            console.error("[HideSubscribed] refreshing a tracked collection failed:", error);
-            label.textContent = `${collection.title}: refresh failed, kept the old list. `;
-          } finally {
-            renderTracked();
-          }
-        });
-        const remove = makeDialogButton(null, "Remove", () => {
-          delete trackedCollections[id];
-          saveTrackedCollections();
-          hooks.applyFilter();
-          renderTracked();
-        });
-        row.append(label, refresh, remove);
-        trackedList.append(row);
+    return [check, box];
+  }
+  function missingSizeText(missing) {
+    const bytes = missing.reduce((sum, item) => sum + Number(itemDetails.get(item.id)?.file_size || 0), 0);
+    const unknown = missing.filter((item) => !itemDetails.get(item.id)).length;
+    return `The ${missing.length} items you do not have take about ${(bytes / 1e9).toFixed(2)} GB, an estimate; downloads may be compressed.` + (unknown > 0 ? ` ${unknown} of them are unavailable, so their size is unknown.` : "");
+  }
+  function collectionHealth(items) {
+    const removed = [];
+    const banned = [];
+    const stale = [];
+    const cutoff = Date.now() / 1e3 - STALE_DAYS * 86400;
+    for (const { id, title } of items) {
+      const d = itemDetails.get(id);
+      if (!d) removed.push({ id, title, note: "" });
+      else if (d.banned === 1) banned.push({ id, title: d.title, note: d.ban_reason || "banned" });
+      else if (d.time_updated < cutoff) {
+        const updated = new Date(d.time_updated * 1e3).toLocaleDateString();
+        stale.push({ id, title: d.title, note: `last updated ${updated}` });
       }
     }
-    const trackButton = makeDialogButton("collection-track", "Track This Collection", () => {
-      trackedCollections[collectionId] = {
-        title: document.querySelector(".workshopItemTitle")?.textContent.trim() || document.title.split("::")[0].trim() || `Collection ${collectionId}`,
-        ids: knownItems.map((item) => item.id),
-        savedAt: Date.now()
-      };
-      saveTrackedCollections();
-      hooks.applyFilter();
-      renderTracked();
+    return { removed, banned, stale };
+  }
+  function renderHealth(box) {
+    const { removed, banned, stale } = collectionHealth(knownItems);
+    box.replaceChildren(
+      ...[
+        ["Removed from the Workshop", removed],
+        ["Banned", banned],
+        ["Not updated for over a year", stale]
+      ].filter(([, entries]) => entries.length > 0).map(([label, entries]) => healthList(label, entries))
+    );
+    if (!box.hasChildNodes()) setText(box, "Nothing removed, banned or untouched for over a year.");
+  }
+  function healthList(label, entries) {
+    const section = document.createElement("div");
+    const heading = document.createElement("strong");
+    heading.textContent = `${label} (${entries.length})`;
+    section.append(heading);
+    for (const { id, title, note } of entries) {
+      const link = document.createElement("a");
+      link.href = ITEM_URL_PREFIX + id;
+      link.target = "_blank";
+      link.textContent = `${title || id}${note ? ` — ${note}` : ""}`;
+      section.append(document.createElement("br"), link);
+    }
+    return section;
+  }
+  function trackingSection() {
+    const id = new URLSearchParams(location.search).get("id");
+    const list = document.createElement("div");
+    const track = makeDialogButton("collection-track", "Track This Collection", () => {
+      const title = document.querySelector(".workshopItemTitle")?.textContent.trim() || document.title.split("::")[0].trim() || `Collection ${id}`;
+      trackCollection(
+        id,
+        title,
+        knownItems.map((item) => item.id)
+      );
+      renderTracked(list);
     });
-    renderTracked();
-    collectionBody.append(trackButton, trackedList);
-    collectionDialog.showModal();
+    renderTracked(list);
+    return [track, list];
+  }
+  function renderTracked(list) {
+    list.replaceChildren(
+      ...Object.entries(trackedCollections).map(([id, collection]) => trackedRow(id, collection, list))
+    );
+  }
+  function trackedRow(id, { title, ids, savedAt }, list) {
+    const row = document.createElement("div");
+    const label = document.createElement("span");
+    label.textContent = `${title} (${ids.length} items, saved ${new Date(savedAt).toLocaleDateString()}) `;
+    const refresh = makeDialogButton(null, "Refresh", async () => {
+      refresh.disabled = true;
+      try {
+        trackCollection(id, title, await fetchCollectionIds(id));
+      } catch (error) {
+        console.error("[HideSubscribed] refreshing a tracked collection failed:", error);
+        label.textContent = `${title}: refresh failed, kept the old list. `;
+      } finally {
+        renderTracked(list);
+      }
+    });
+    const remove = makeDialogButton(null, "Remove", () => {
+      untrackCollection(id);
+      renderTracked(list);
+    });
+    row.append(label, refresh, remove);
+    return row;
   }
   function createCollectionDialog() {
     collectionDialog = makeDialog("collection-tools", "Collection Tools", "Close the collection tools").dialog;
