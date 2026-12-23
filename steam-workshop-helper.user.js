@@ -2,7 +2,7 @@
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
 // @version      2.6.0
-// @description  Adds a toggle to hide items you're already subscribed to on Steam Workshop browse pages, user workshop lists and collections, plus buttons to open or copy all listed items
+// @description  Hides, dims or singles out Steam Workshop items you're subscribed to on browse pages, user workshop lists and collections; opens or copies all listed items, across pages too; shows a subscribe button on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
 // @homepageURL  https://github.com/Adda0/steam-workshop-helper
