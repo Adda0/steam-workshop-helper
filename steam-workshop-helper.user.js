@@ -355,6 +355,24 @@
 	let hideRulesButton = null;
 	let hideRulesDialog = null;
 	let hideRulesList = null;
+	// Seen items fade, or leave the list entirely in only-new mode. An item
+	// counts as seen after a second at least half on screen, or once opened.
+	// The stored list is capped, dropping the oldest IDs first.
+	const SEEN_MODE_KEY = 'seenMode';
+	const SEEN_MODES = { off: { label: 'Ignore Seen' }, fade: { label: 'Fade Seen' }, new: { label: 'Only New' } };
+	let seenMode = GM_getValue(SEEN_MODE_KEY, 'off');
+	if (!Object.hasOwn(SEEN_MODES, seenMode)) seenMode = 'off';
+	const SEEN_KEY = 'seenItems';
+	const SEEN_CAP = 5000;
+	let seenIds = new Set(GM_getValue(SEEN_KEY, []));
+	let seenObserver = null;
+	const seenTimers = new Map();
+	let seenSaveTimer = null;
+	let seenSelect = null;
+	let seenClearButton = null;
+	let collectionButton = null;
+	let collectionDialog = null;
+	let collectionBody = null;
 	// Item IDs the preview fetched the page of: -> the parsed page, or null when
 	// it did not load, so a broken page is not retried on every render.
 	const itemPages = new Map();
@@ -558,6 +576,34 @@
 		return !item.subscribed && notInterested.has(item.id);
 	}
 
+	function markSeen(id) {
+		if (!id || seenIds.has(id)) return;
+		seenIds.add(id);
+		if (seenIds.size > SEEN_CAP) seenIds = new Set([...seenIds].slice(-SEEN_CAP));
+		clearTimeout(seenSaveTimer);
+		seenSaveTimer = setTimeout(() => GM_setValue(SEEN_KEY, [...seenIds]), 2000);
+		scheduleApplyFilter();
+	}
+
+	function watchSeen(card, item) {
+		if (!item.id) return;
+		card.seenItemId = item.id;
+		if (seenMode === 'off' || seenIds.has(item.id)) return;
+		seenObserver?.observe(card);
+	}
+
+	function changeSeenMode(value) {
+		seenMode = value;
+		GM_setValue(SEEN_MODE_KEY, seenMode);
+		applyFilter();
+	}
+
+	function clearSeen() {
+		seenIds = new Set();
+		GM_setValue(SEEN_KEY, []);
+		applyFilter();
+	}
+
 	function matchesHideRule(item) {
 		if (hideRules.length === 0) return false;
 		const d = itemDetails.get(item.id);
@@ -607,10 +653,41 @@
 		hideRulesDialog.showModal();
 	}
 
+	function openCollection() {
+		collectionBody.replaceChildren();
+		const items = knownItems;
+		const missing = items.filter((item) => !item.subscribed);
+		const summary = document.createElement('div');
+		summary.textContent = `You have ${items.length - missing.length} of ${items.length} items in this collection.`;
+		const sizeText = document.createElement('div');
+		const sizeButton = makeDialogButton('collection-size', 'Compute Missing Size', async () => {
+			sizeButton.disabled = true;
+			try {
+				await fetchDetails(knownItems, (text) => setText(sizeText, text));
+				// Downloaded mods can be compressed: this is the size on the Workshop.
+				const bytes = missing.reduce((sum, item) => sum + Number(itemDetails.get(item.id)?.file_size || 0), 0);
+				const unknown = missing.filter((item) => !itemDetails.get(item.id)).length;
+				setText(
+					sizeText,
+					`The ${missing.length} items you do not have take about ${(bytes / 1e9).toFixed(2)} GB, an estimate; downloads may be compressed.` +
+						(unknown > 0 ? ` ${unknown} of them are unavailable, so their size is unknown.` : ''),
+				);
+			} catch (error) {
+				console.error('[HideSubscribed] fetching collection details failed:', error);
+				setText(sizeText, 'Fetching the details failed; try again.');
+			} finally {
+				sizeButton.disabled = false;
+			}
+		});
+		collectionBody.append(summary, sizeButton, sizeText);
+		collectionDialog.showModal();
+	}
+
 	// What the filters do with an item: 'show', 'dim' or 'hide'. Only shown items
 	// count as "listed" for open, copy and subscribe. The age filter always hides.
 	function itemView(item) {
 		if (isRejected(item) || !ageKeep(item) || matchesHideRule(item)) return 'hide';
+		if (seenMode === 'new' && seenIds.has(item.id)) return 'hide';
 		const views = [];
 		if (!keeps(item.subscribed)) views.push(filterMode === 'dim' ? 'dim' : 'hide');
 		if (versionMode !== 'badge' && !matchesVersion(item)) views.push(versionMode);
@@ -1024,11 +1101,13 @@
 
 			const view = itemView(item);
 			const display = view === 'hide' ? 'none' : '';
-			const opacity = view === 'dim' ? DIM_OPACITY : '';
+			const faded = seenMode === 'fade' && seenIds.has(item.id);
+			const opacity = view === 'dim' || faded ? DIM_OPACITY : '';
 			if (card.style.display !== display) card.style.display = display;
 			if (card.style.opacity !== opacity) card.style.opacity = opacity;
 			updateNote(card, item);
 			updateCardActions(card, item);
+			watchSeen(card, item);
 		}
 		// The page's own state wins: it is live, collected pages are snapshots.
 		for (const [id, item] of collected) if (!known.has(id)) known.set(id, item);
@@ -1051,6 +1130,7 @@
 		updateSubscribeAllButton();
 		updateCopyButton();
 		updateCollectButtons();
+		updateButton();
 		updateStatus(cards.length, subscribedCount, items.length);
 		// Items can appear at any time: collected pages, React navigation.
 		if (needsDetails() && !detailsBusy && !detailsFailed && items.some((item) => !itemDetails.has(item.id)))
@@ -2211,6 +2291,7 @@
 						applyFilter();
 					}),
 				),
+				configRow('Seen items', configSelect(SEEN_MODES, seenMode, changeSeenMode)),
 			);
 		} else if (kind === 'copy') {
 			title.textContent = 'Copy options';
@@ -2355,6 +2436,8 @@
 		setControlDisabled(railButtons.compare, compareSelection.size < 2);
 		setControlLabel(railButtons.notes, notesButton.textContent);
 		setControlLabel(railButtons.hideRules, hideRulesButton.textContent);
+		setControlLabel(railButtons.collection, 'Collection tools');
+		railButtons.collection.style.display = IS_DETAILS_PAGE && knownItems.length > 0 ? '' : 'none';
 		setControlLabel(railButtons.subscribe, subscribeAllButton.textContent);
 		setControlDisabled(railButtons.subscribe, subscribeAllButton.disabled);
 		setControlLabel(railButtons.copy, copyButton.textContent);
@@ -2385,6 +2468,7 @@
 			makeRailButton('compare', 'compare', openCompare),
 			makeRailButton('notes', 'note', openNotes),
 			makeRailButton('hideRules', 'hide', openHideRules),
+			makeRailButton('collection', 'pages', openCollection),
 			makeRailButton('subscribe', 'subscribe', subscribeToListedItems),
 			makeRailButton('copy', 'copy', copyListedItems),
 			makeRailButton('copyConfig', 'settings', (event) => openConfig(event.currentTarget, 'copy')),
@@ -2438,6 +2522,7 @@
 		setControlDisabled(compareButton, compareSelection.size < 2);
 		setText(notesButton, `Notes & Tags (${itemNotes.size})`);
 		setText(hideRulesButton, `Hide Rules (${hideRules.length})`);
+		collectionButton.style.display = IS_DETAILS_PAGE && knownItems.length > 0 ? '' : 'none';
 		updateRailButtons();
 	}
 
@@ -2586,6 +2671,11 @@
 		setText(button, filterEnabled ? 'Show All Items' : FILTER_MODES[filterMode].button);
 		button.style.background = filterEnabled ? '#5c7e10' : '#67c1f5';
 		if (modeSelect) modeSelect.value = filterMode;
+		if (seenSelect) seenSelect.value = seenMode;
+		if (seenClearButton) {
+			setText(seenClearButton, `Clear Seen (${seenIds.size})`);
+			setControlDisabled(seenClearButton, seenIds.size === 0);
+		}
 		updateRailButtons();
 	}
 
@@ -2747,6 +2837,11 @@
 		hideRulesButton.title = 'Hide items for good by title or description keyword, or by author';
 		hideRulesButton.style.cssText = listButtonStyle;
 		hideRulesButton.addEventListener('click', openHideRules);
+		collectionButton = document.createElement('button');
+		collectionButton.id = 'hide-subscribed-collection';
+		collectionButton.title = 'Collection tools: what you have, and the size of what you are missing';
+		collectionButton.style.cssText = listButtonStyle;
+		collectionButton.addEventListener('click', openCollection);
 		updateReviewButtons();
 		subscribeAllButton = document.createElement('button');
 		subscribeAllButton.id = 'hide-subscribed-subscribe-all';
@@ -2915,6 +3010,27 @@
 
 		versionRow.append(versionSelect, versionModeSelect, cardInfoLabel);
 
+		seenSelect = document.createElement('select');
+		seenSelect.id = 'hide-subscribed-seen-mode';
+		seenSelect.title = 'Fade items you already saw, or show only what is new; seen = a second on screen or opened';
+		seenSelect.style.cssText = selectStyle;
+		for (const [value, { label }] of Object.entries(SEEN_MODES)) {
+			seenSelect.add(new Option(label, value, false, value === seenMode));
+		}
+		seenSelect.addEventListener('change', () => changeSeenMode(seenSelect.value));
+		seenClearButton = document.createElement('button');
+		seenClearButton.id = 'hide-subscribed-seen-clear';
+		seenClearButton.title = 'Forget every seen item, so everything counts as new again';
+		seenClearButton.style.cssText = listButtonStyle;
+		seenClearButton.addEventListener('click', clearSeen);
+		const seenRow = document.createElement('div');
+		seenRow.style.cssText = `
+            display: flex;
+            align-items: center;
+            gap: 4px;
+        `;
+		seenRow.append(seenSelect, seenClearButton);
+
 		content = document.createElement('div');
 		content.style.cssText = `
             flex-direction: column;
@@ -2928,10 +3044,12 @@
 			compareButton,
 			notesButton,
 			hideRulesButton,
+			collectionButton,
 			subscribeAllButton,
 			copyRow,
 			detailsRow,
 			versionRow,
+			seenRow,
 			collectRow,
 		);
 
@@ -3055,6 +3173,11 @@
 		hideRulesList = document.createElement('div');
 		hideRulesList.className = 'swh-dialog-body';
 		hideRulesDialog.append(ruleForm, hideRulesList);
+
+		collectionDialog = makeDialog('collection-tools', 'Collection Tools', 'Close the collection tools').dialog;
+		collectionBody = document.createElement('div');
+		collectionBody.className = 'swh-dialog-body';
+		collectionDialog.append(collectionBody);
 
 		createRailPanel();
 		const style = document.createElement('style');
@@ -3528,6 +3651,7 @@
 			notesDialog,
 			noteEditor,
 			hideRulesDialog,
+			collectionDialog,
 			style,
 		);
 		document.body.appendChild(panel);
@@ -3536,6 +3660,33 @@
 
 	function init() {
 		createFloatingPanel();
+		seenObserver = new IntersectionObserver(
+			(entries) => {
+				for (const entry of entries) {
+					const card = entry.target;
+					clearTimeout(seenTimers.get(card));
+					seenTimers.delete(card);
+					if (!entry.isIntersecting || seenMode === 'off') continue;
+					seenTimers.set(
+						card,
+						setTimeout(() => {
+							seenTimers.delete(card);
+							seenObserver.unobserve(card);
+							markSeen(card.seenItemId);
+						}, 1000),
+					);
+				}
+			},
+			{ threshold: [0.5] },
+		);
+		document.addEventListener(
+			'click',
+			(event) => {
+				const link = event.target.closest?.('a[href*="/sharedfiles/filedetails/"]');
+				if (link) markSeen(itemId(link));
+			},
+			true,
+		);
 		applyFilter();
 		document.addEventListener('visibilitychange', () => {
 			if (!document.hidden) syncReview();

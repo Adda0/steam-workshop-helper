@@ -10,6 +10,7 @@ export default [
 				console: 'readonly',
 				location: 'readonly',
 				MutationObserver: 'readonly',
+				IntersectionObserver: 'readonly',
 				requestAnimationFrame: 'readonly',
 				getComputedStyle: 'readonly',
 				navigator: 'readonly',
