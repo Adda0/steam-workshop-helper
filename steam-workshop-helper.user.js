@@ -585,6 +585,44 @@
 		else card.append(note);
 	}
 
+	// Small buttons in the card's corner, revealed on hover or keyboard focus.
+	// The click must not reach the card's own link.
+	function cardAction(name, iconName, title, onClick) {
+		const control = document.createElement('button');
+		control.type = 'button';
+		control.className = 'swh-card-action';
+		control.dataset.action = name;
+		control.append(icon(iconName));
+		setControlLabel(control, title);
+		control.addEventListener('click', (event) => {
+			event.preventDefault();
+			event.stopPropagation();
+			onClick();
+		});
+		return control;
+	}
+
+	function updateCardActions(card, item) {
+		if (!item.id) return;
+		let actions = card.querySelector(':scope > .swh-card-actions');
+		if (!actions) {
+			// Cards of collected pages live in a frame: use that frame's styles.
+			if (card.ownerDocument.defaultView.getComputedStyle(card).position === 'static')
+				card.style.position = 'relative';
+			actions = document.createElement('div');
+			actions.className = 'swh-card-actions';
+			actions.append(
+				cardAction('reject', 'reject', 'Not interested: hide this item everywhere until you restore it', () =>
+					setNotInterested(actions.item, !notInterested.has(actions.item.id)),
+				),
+			);
+			card.append(actions);
+		}
+		// Current item without a DOM write: React can reuse a card for another item.
+		actions.item = item;
+		setControlDisabled(actions.querySelector('[data-action="reject"]'), item.subscribed);
+	}
+
 	function compareItems(a, b) {
 		const sort = SORTS[sortOrder];
 		if (sort.text) return (a.title || '').localeCompare(b.title || '');
@@ -702,6 +740,7 @@
 			if (card.style.display !== display) card.style.display = display;
 			if (card.style.opacity !== opacity) card.style.opacity = opacity;
 			updateNote(card, item);
+			updateCardActions(card, item);
 		}
 		// The page's own state wins: it is live, collected pages are snapshots.
 		for (const [id, item] of collected) if (!known.has(id)) known.set(id, item);
@@ -2950,6 +2989,48 @@
 				background: #e5b143;
 				border-radius: 2px;
 				font-weight: bold;
+			}
+			.swh-card-actions {
+				position: absolute;
+				top: 4px;
+				right: 4px;
+				z-index: 6;
+				display: flex;
+				gap: 4px;
+				opacity: 0;
+			}
+			*:hover > .swh-card-actions,
+			.swh-card-actions:focus-within {
+				opacity: 1;
+			}
+			.swh-card-action {
+				width: 24px;
+				height: 24px;
+				padding: 3px;
+				color: #ffffff;
+				background: rgba(27, 40, 56, 0.92);
+				border: 1px solid #66c0f4;
+				border-radius: 3px;
+				cursor: pointer;
+			}
+			.swh-card-action:hover:not(:disabled) {
+				color: #1b2838;
+				background: #67c1f5;
+			}
+			.swh-card-action:disabled {
+				opacity: 0.4;
+				cursor: default;
+			}
+			.swh-card-action .swh-icon {
+				width: 16px;
+				height: 16px;
+				display: block;
+				fill: none;
+				stroke: currentColor;
+				stroke-width: 1.8;
+				stroke-linecap: round;
+				stroke-linejoin: round;
+				pointer-events: none;
 			}
 		`;
 
