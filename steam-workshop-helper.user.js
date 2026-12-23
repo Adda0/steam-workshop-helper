@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.8.0
-// @description  Hides, dims or singles out Steam Workshop items you're subscribed to on browse pages, user workshop lists and collections; opens or copies all listed items, across pages too; copies item details as CSV/JSON via the Steam Web API and sorts or filters items by update date, subscribers or size; shows a subscribe button on item pages
+// @version      2.9.0
+// @description  Hides, dims or singles out Steam Workshop items you're subscribed to on browse pages, user workshop lists and collections; opens, copies or subscribes to all listed items, across pages too; copies item details as CSV/JSON via the Steam Web API and sorts or filters items by update date, subscribers or size; shows a subscribe button on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
 // @homepageURL  https://github.com/Adda0/steam-workshop-helper
@@ -256,6 +256,14 @@
 	let ageSelect = null;
 	let detailsStatus = null;
 	let detailsBusy = false;
+	let subscribeAllButton = null;
+	let subscribing = false;
+	let subscribeProgress = '';
+	let subscribeNotice = '';
+	let subscribeRun = 0;
+	// Steam's list endpoints do not add a React badge after subscribing.
+	const subscribedItemIds = new Set();
+	let cardsById = new Map();
 
 	function log(...args) {
 		if (debugMode) console.log('[HideSubscribed]', ...args);
@@ -422,12 +430,13 @@
 
 	function cardItem(card, appid) {
 		const link = card.querySelector(ITEM_LINK_SELECTOR);
+		const id = link && itemId(link);
 		return {
-			id: link && itemId(link),
+			id,
 			// User workshop lists can mix apps; their cards carry their own.
 			appid: card.querySelector('[data-appid]')?.dataset.appid ?? appid,
 			title: cardTitle(card),
-			subscribed: isSubscribed(card),
+			subscribed: isSubscribed(card) || subscribedItemIds.has(id),
 		};
 	}
 
@@ -442,7 +451,7 @@
 			const item = cardItem(card, appid);
 			if (item.id) {
 				known.set(item.id, item);
-				cardById.set(item.id, card);
+				cardsById.set(item.id, card);
 			}
 
 			// Kept items are the ones the filter is after: all of them while it is
@@ -467,6 +476,7 @@
 		const subscribedCount = items.filter((item) => item.subscribed).length;
 		listedItems = items.filter((item) => keeps(item.subscribed) && ageKeep(item));
 		updateOpenButton();
+		updateSubscribeAllButton();
 		updateCopyButton();
 		updateCollectButtons();
 		updateStatus(cards.length, subscribedCount, items.length);
@@ -491,6 +501,9 @@
 		collectedPages = 0;
 		lastCollectedPage = 0;
 		stopCollecting();
+		subscribeRun++;
+		subscribing = false;
+		subscribeNotice = '';
 	}
 
 	function stopCollecting() {
@@ -627,6 +640,87 @@
 		// blocker sees every window.open as part of the same user gesture.
 		for (const { id } of listedItems) window.open(ITEM_URL_PREFIX + id, '_blank');
 	}
+	function steamSessionId() {
+		for (const script of document.scripts) {
+			const match = /\bg_sessionID\s*=\s*"([0-9a-f]+)"/.exec(script.textContent);
+			if (match) return match[1];
+		}
+		return null;
+	}
+
+	function markItemSubscribed(item) {
+		subscribedItemIds.add(item.id);
+		const collectedItem = collected.get(item.id);
+		if (collectedItem) collected.set(item.id, { ...collectedItem, subscribed: true });
+		const card = cardsById.get(item.id);
+		if (!card) return;
+		for (const icon of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR)) icon.style.display = 'block';
+		card.querySelector('.general_btn.subscribe')?.classList.add('toggled');
+	}
+
+	function showSubscribeNotice(text) {
+		subscribeNotice = text;
+		updateSubscribeAllButton();
+		const run = subscribeRun;
+		setTimeout(() => {
+			if (run !== subscribeRun) return;
+			subscribeNotice = '';
+			updateSubscribeAllButton();
+		}, 4000);
+	}
+
+	async function subscribeToListedItems() {
+		if (subscribing) return;
+		// Freeze the targets: each success can hide its card and change listedItems.
+		const items = listedItems.filter((item) => !item.subscribed);
+		if (items.length === 0) return;
+		const sessionid = steamSessionId();
+		if (!sessionid) {
+			showSubscribeNotice('Steam Session Not Found; Reload the Page');
+			return;
+		}
+
+		subscribing = true;
+		subscribeNotice = '';
+		const run = ++subscribeRun;
+		let subscribed = 0;
+		let failed = 0;
+		for (let index = 0; index < items.length; index++) {
+			const item = items[index];
+			subscribeProgress = `Subscribing ${index + 1}/${items.length}`;
+			updateSubscribeAllButton();
+			try {
+				if (!item.appid) throw new Error('item has no app ID');
+				const response = await fetch('https://steamcommunity.com/sharedfiles/subscribe', {
+					method: 'POST',
+					credentials: 'same-origin',
+					headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+					body: new URLSearchParams({
+						id: item.id,
+						appid: item.appid,
+						include_dependencies: 'false',
+						sessionid,
+					}),
+				});
+				if (run !== subscribeRun) return;
+				if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
+				const data = await response.json();
+				if (run !== subscribeRun) return;
+				if (Number(data.success) !== 1) throw new Error(`Steam answered success ${data.success}`);
+				markItemSubscribed(item);
+				subscribed++;
+			} catch (error) {
+				if (run !== subscribeRun) return;
+				failed++;
+				console.error(`[HideSubscribed] subscribing to ${item.id} failed:`, error);
+			}
+			applyFilter();
+		}
+		if (run !== subscribeRun) return;
+		subscribing = false;
+		applyFilter();
+		showSubscribeNotice(`Subscribed ${subscribed}` + (failed ? `, ${failed} Failed` : ''));
+	}
 
 	async function copyListedItems() {
 		if (listedItems.length === 0) return;
@@ -666,6 +760,15 @@
 		if (!openButton) return;
 		openButton.textContent = `Open Listed Items (${listedItems.length})`;
 		openButton.style.display = listedItems.length === 0 ? 'none' : '';
+	}
+	function updateSubscribeAllButton() {
+		if (!subscribeAllButton) return;
+		const remaining = listedItems.filter((item) => !item.subscribed).length;
+		subscribeAllButton.textContent = subscribing
+			? subscribeProgress
+			: subscribeNotice || `Subscribe to Listed (${remaining})`;
+		subscribeAllButton.disabled = subscribing || remaining === 0;
+		subscribeAllButton.style.display = remaining === 0 && !subscribing && !subscribeNotice ? 'none' : '';
 	}
 
 	function updateCopyButton() {
@@ -851,6 +954,11 @@
 		openButton.style.cssText = listButtonStyle;
 		openButton.addEventListener('click', openListedItems);
 		updateOpenButton();
+		subscribeAllButton = document.createElement('button');
+		subscribeAllButton.id = 'hide-subscribed-subscribe-all';
+		subscribeAllButton.title = 'Subscribe to every unsubscribed listed item, without their required items';
+		subscribeAllButton.style.cssText = listButtonStyle;
+		subscribeAllButton.addEventListener('click', subscribeToListedItems);
 
 		copyRow = document.createElement('div');
 		copyRow.style.cssText = `
@@ -993,7 +1101,7 @@
             flex-direction: column;
             gap: 4px;
         `;
-		content.append(filterRow, openButton, copyRow, detailsRow, collectRow);
+		content.append(filterRow, openButton, subscribeAllButton, copyRow, detailsRow, collectRow);
 
 		const updateCollapsed = () => {
 			updateContent();

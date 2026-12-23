@@ -16,6 +16,10 @@ A small panel in the bottom-left corner offers these actions:
 - **Open Listed Items (N)** opens the `N` items the filter keeps in new tabs: all items while it is off, otherwise the
   unsubscribed ones (or the subscribed ones in **Only subscribed** mode; dimmed items are not listed). Your browser may
   need you to allow multiple pop-ups for the site.
+- **Subscribe to Listed (N)** subscribes to the `N` unsubscribed items among them, including items from collected
+  pages, and skips those already subscribed. It requests one item at a time and reports progress and failures; retry
+  after a failure to process the remaining items. Required items are not subscribed automatically. Successfully
+  subscribed items update the filter immediately.
 - **Copy Listed … (N)** copies the same `N` items to the clipboard instead of opening them. The drop-down next to it
   picks the format, remembered across pages:
   - **IDs** / **URLs**: one workshop ID or item URL per line. Tick **Titles** to add each item's title after a tab, so
