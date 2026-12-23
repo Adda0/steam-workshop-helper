@@ -179,24 +179,18 @@ contain independently testable logic. `userscript-meta.txt` holds the userscript
 `steam-workshop-helper.user.js` is generated from these sources with esbuild; reinstall or reload that file after
 building.
 
-`nix develop` enters a shell with the tooling:
+`nix develop` enters a shell with the tooling. The usual commands are:
 
-- `node` and `esbuild`: `npm run build` regenerates the userscript, `npm test` runs the unit tests
-- formatting and linting: `nixfmt` (also wired up as `nix fmt`), `prettier`, `eslint` and `markdownlint-cli2`
-- `chromium` for headless live-page tests (`--headless=new --remote-debugging-port=9922` for CDP)
+- `just build`: regenerate the userscript with esbuild
+- `just test`: run the Node unit tests
+- `just lint`: run Prettier, ESLint and markdownlint
+- `just check`: build, test, lint and run `nix flake check`
+- `just commit "message"`: build, then commit the source and generated bundle together
+- `just push`: run all checks, reject uncommitted bundle changes, then run `jj git push`
 
-Run the checks with:
-
-```sh
-npm test
-npm run build
-prettier --check .
-eslint .
-markdownlint-cli2 README.md
-nix flake check
-```
-
-The flake's `bundle` check also verifies that the committed userscript is exactly what the current sources build.
+For headless live-page tests, the shell also provides `chromium` (`--headless=new --remote-debugging-port=9922` for
+CDP). `nix fmt` formats the Nix sources. The flake's `bundle` check verifies that the committed userscript is exactly
+what the current sources build, and CI runs the full `just check` recipe for pull requests and pushes to `main`.
 
 With direnv installed, `direnv allow` enters that shell automatically when you `cd` here (`.envrc` runs `use flake`).
 

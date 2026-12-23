@@ -1,0 +1,23 @@
+name: check
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+
+permissions:
+    contents: read
+
+jobs:
+    check:
+        runs-on: ubuntu-latest
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+            - name: Install Nix
+              uses: cachix/install-nix-action@d698718aa798980d17dd749f03beae0b51183399 # v31
+              with:
+                  extra_nix_config: |
+                      experimental-features = nix-command flakes
+            - name: Run checks
+              run: nix develop --command just check

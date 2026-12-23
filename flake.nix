@@ -58,6 +58,7 @@
               markdownlint-cli2
               nodejs
               esbuild
+              just
               prettier
               eslint
               chromium
