@@ -1219,7 +1219,10 @@
 		cardInfoToggle.checked = cardInfo;
 		rail.style.display =
 			panelMode === 'rail' && (hasList || itemSubscribeButton.style.display !== 'none') ? 'grid' : 'none';
-		for (const control of Object.values(railButtons)) control.style.display = hasList ? '' : 'none';
+		for (const control of Object.values(railButtons)) {
+			const shown = hasList && (IS_PAGED_LIST || control !== railButtons.collectConfig);
+			control.style.display = shown ? '' : 'none';
+		}
 		setControlLabel(railButtons.filter, `${button.textContent} (${status.textContent})`);
 		railButtons.filter.style.background = button.style.background;
 		setControlLabel(railButtons.filterConfig, `Filter options: ${FILTER_MODES[filterMode].label}`);
@@ -1237,7 +1240,6 @@
 		if (version) viewLabels.push(`For ${version} (${VERSION_MODES[versionMode].label})`);
 		if (detailsStatus.textContent) viewLabels.push(detailsStatus.textContent);
 		setControlLabel(railButtons.viewConfig, `Sort and filter by details: ${viewLabels.join(', ')}`);
-		railButtons.collectConfig.style.display = IS_PAGED_LIST && hasList ? '' : 'none';
 		setControlLabel(railButtons.collectConfig, `Page collection: ${collectButton.textContent}`);
 		if (railCollectButton) railCollectButton.textContent = collectButton.textContent;
 		if (railForgetButton) railForgetButton.style.display = collectedPages > 0 ? '' : 'none';
@@ -1331,7 +1333,8 @@
 		if (collectedPages > 0) text += ` on ${collectedPages + 1} pages`;
 		if (status.textContent !== text) status.textContent = text;
 		panel.title = text;
-		railFilterCount.textContent = `${subscribedCount}/${itemCount}`;
+		const count = `${subscribedCount}/${itemCount}`;
+		if (railFilterCount.textContent !== count) railFilterCount.textContent = count;
 		updateRailButtons();
 	}
 
