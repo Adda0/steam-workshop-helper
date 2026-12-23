@@ -192,7 +192,7 @@
 	}
 
 	// Sorting by title uses the cards' own titles; every other sort and the age
-	// filter need the Web API details, fetched on demand by ensureViewDetails.
+	// filter need the Web API details, fetched on demand by loadViewDetails.
 	// Keys return null for items without details, which always sort last.
 	const SORT_KEY = 'sortOrder';
 	const AGE_FILTER_KEY = 'ageFilter';
@@ -260,6 +260,10 @@
 	let ageSelect = null;
 	let detailsStatus = null;
 	let detailsBusy = false;
+	// Set after a failed fetch, so passes do not retry it in a loop.
+	let detailsFailed = false;
+	// Every item of the page and the collected pages, listed or not.
+	let knownItems = [];
 	let subscribeAllButton = null;
 	let subscribing = false;
 	let subscribeProgress = '';
@@ -406,41 +410,26 @@
 		return sort.asc ? av - bv : bv - av;
 	}
 
-	// Fetch details for every known item (listed or not, collected pages too),
-	// then re-apply. Sorting and the age filter are only as good as full data.
-	async function ensureViewDetails() {
-		if (detailsBusy || !needsDetails()) {
-			applyFilter();
-			return;
-		}
+	// Fetch details for every known item, then re-apply. Sorting and the age
+	// filter are only as good as full data.
+	async function loadViewDetails() {
 		detailsBusy = true;
-		sortSelect.disabled = ageSelect.disabled = true;
 		try {
-			const appid = pageAppId();
-			const items = [...collected.values()];
-			const seen = new Set(items.map((item) => item.id));
-			for (const card of findCards()) {
-				const item = cardItem(card, appid);
-				if (item.id && !seen.has(item.id)) {
-					seen.add(item.id);
-					items.push(item);
-				}
-			}
-			await fetchDetails(items, setDetailsStatus);
+			await fetchDetails(knownItems, setDetailsStatus);
 			setDetailsStatus('');
 		} catch (error) {
 			console.error('[HideSubscribed] fetching details failed:', error);
+			detailsFailed = true;
 			setDetailsStatus('Details Fetch Failed');
 		} finally {
 			detailsBusy = false;
-			sortSelect.disabled = ageSelect.disabled = false;
 		}
 		applyFilter();
 	}
 
 	function viewDetailsChanged() {
-		if (needsDetails()) ensureViewDetails();
-		else applyFilter();
+		detailsFailed = false;
+		applyFilter();
 	}
 
 	function cardItem(card, appid) {
@@ -484,6 +473,7 @@
 		for (const [id, item] of collected) if (!known.has(id)) known.set(id, item);
 
 		const items = [...known.values()];
+		knownItems = items;
 		if (sortOrder !== 'page') {
 			items.sort(compareItems);
 			sortCards(items, cardById);
@@ -495,6 +485,9 @@
 		updateCopyButton();
 		updateCollectButtons();
 		updateStatus(cards.length, subscribedCount, items.length);
+		// Items can appear at any time: collected pages, React navigation.
+		if (needsDetails() && !detailsBusy && !detailsFailed && items.some((item) => !itemDetails.has(item.id)))
+			loadViewDetails();
 		log(`processed ${items.length} items, ${subscribedCount} subscribed`);
 		return { cards: cards.length, subscribed: subscribedCount };
 	}
@@ -512,6 +505,7 @@
 		const key = listingKey();
 		if (key === collectKey) return;
 		collectKey = key;
+		detailsFailed = false;
 		collected.clear();
 		collectedPages = 0;
 		lastCollectedPage = 0;
@@ -1599,9 +1593,6 @@
 	function init() {
 		createFloatingPanel();
 		applyFilter();
-		// A sort or age filter remembered from the last page needs the details
-		// again: they are cached only for this page's lifetime.
-		if (needsDetails()) ensureViewDetails();
 
 		const observer = new MutationObserver((mutations) => {
 			// Ignore our own panel updates, otherwise the status text feeds the
