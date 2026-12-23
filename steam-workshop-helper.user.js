@@ -272,6 +272,8 @@
 	const REVIEW_TAB = 'steam-workshop-helper-review';
 	// Asks Steam's image server for a scaled-down copy; originals can be megabytes.
 	const PREVIEW_IMAGE_QUERY = '?imw=640&imh=360&ima=fit&impolicy=Letterbox&letterbox=false';
+	// The strip's thumbnails: a long row of them has to stay cheap.
+	const PREVIEW_SHOT_QUERY = '?imw=150&imh=150&ima=fit&impolicy=Letterbox&letterbox=false';
 	let review = GM_getValue(REVIEW_KEY, null);
 	let reviewButton = null;
 	let resumeButton = null;
@@ -1089,7 +1091,22 @@
 			const title = link.textContent.trim().replace(/\s+/g, ' ');
 			if (match && title) required.push({ id: match[1], title, subscribed: link.dataset.subscribed === '1' });
 		}
-		return { required };
+		return { required, shots: parseScreenshots(html) };
+	}
+
+	// Steam lists an item's screenshots in a page script rather than in its
+	// markup, and the Web API gives only the one preview image.
+	function parseScreenshots(html) {
+		const block = /rgFullScreenshotURLs\s*=\s*\[([\s\S]*?)\]/.exec(html);
+		const shots = [];
+		if (!block) return shots;
+		for (const match of block[1].matchAll(/'url'\s*:\s*'(https:[^']+)'/g)) {
+			// Steam's URLs already carry an imw=5000 query: the thumbnail and
+			// preview sizes are chosen here, so only the base URL is kept.
+			const url = match[1].split('?')[0];
+			if (!shots.includes(url)) shots.push(url);
+		}
+		return shots;
 	}
 
 	// An unknown page yields none, so nothing is claimed about an item whose
@@ -1157,6 +1174,8 @@
 			title,
 			body,
 			image,
+			shotsBox,
+			shotsToggle,
 			meta,
 			description,
 			required: requiredBox,
@@ -1177,6 +1196,11 @@
 		if (preview.dataset.shown !== shown) {
 			preview.dataset.shown = shown;
 			title.textContent = details?.title || item.title || item.id;
+			const shots = page?.shots ?? [];
+			setText(shotsToggle, shots.length > 1 ? `Screenshots (${shots.length})` : '');
+			shotsToggle.hidden = shots.length < 2;
+			shotsBox.hidden = true;
+			shotsBox.replaceChildren();
 			if (page === null || missing.length > 0) {
 				requiredBox.hidden = false;
 				requiredBox.replaceChildren(
@@ -1266,6 +1290,39 @@
 		dialog.append(row);
 		return { dialog, title };
 	}
+	// The strip is built on the first click, so an item's screenshots cost
+	// nothing unless they are asked for.
+	function toggleShots() {
+		const { id } = review.items[review.position];
+		const shots = itemPages.get(id)?.shots ?? [];
+		const { image, shotsBox, shotsToggle } = previewParts;
+		if (!shotsBox.hidden) {
+			shotsBox.hidden = true;
+			setText(shotsToggle, `Screenshots (${shots.length})`);
+			const previewUrl = itemDetails.get(id)?.preview_url;
+			if (previewUrl) image.src = previewUrl + PREVIEW_IMAGE_QUERY;
+			return;
+		}
+		if (shotsBox.childElementCount === 0) {
+			for (const [index, shot] of shots.entries()) {
+				const thumb = document.createElement('img');
+				thumb.src = shot + PREVIEW_SHOT_QUERY;
+				thumb.alt = `Screenshot ${index + 1} of ${shots.length}`;
+				thumb.loading = 'lazy';
+				thumb.addEventListener('click', () => {
+					image.style.display = '';
+					image.src = shot + PREVIEW_IMAGE_QUERY;
+					[...shotsBox.children].forEach((other, otherIndex) =>
+						other.classList.toggle('swh-shot-active', otherIndex === index),
+					);
+				});
+				shotsBox.append(thumb);
+			}
+		}
+		shotsBox.hidden = false;
+		setText(shotsToggle, `Hide Screenshots (${shots.length})`);
+	}
+
 	const PREVIEW_KEYS = {
 		arrowleft: 'previous',
 		arrowright: 'next',
@@ -1304,6 +1361,8 @@
 			title,
 			body: makePart('div', 'body'),
 			image: makePart('img', 'image'),
+			shotsBox: makePart('div', 'shots'),
+			shotsToggle: makeDialogButton('preview-screenshots', '', toggleShots),
 			meta: makePart('div', 'meta'),
 			description: makePart('div', 'description'),
 			required: makePart('div', 'required'),
@@ -1324,6 +1383,8 @@
 		const {
 			body,
 			image,
+			shotsBox,
+			shotsToggle,
 			meta,
 			description,
 			required: requiredBox,
@@ -1338,13 +1399,17 @@
 		body.className = 'swh-dialog-body';
 		previous.title = 'Go back to the item before (←)';
 		subscribeRequired.title = 'Subscribe to this item and to everything it requires, however deep, and move on (A)';
+		shotsToggle.className = 'swh-shots-toggle';
+		shotsToggle.hidden = true;
+		shotsToggle.title = 'Show every screenshot of this item, and click one to enlarge it';
+		shotsBox.hidden = true;
 		requiredBox.hidden = true;
 		reject.title = 'Hide this item from every list until you restore it, and move on (X)';
 		later.title = 'Move this item to the end of the review (L)';
 		page.title = 'Open the item’s Steam page in the review tab, where the review can continue too (O)';
 		next.title = 'Move on without deciding (→)';
 		image.alt = '';
-		body.append(image, meta, requiredBox, description);
+		body.append(image, shotsToggle, shotsBox, meta, requiredBox, description);
 		const actions = document.createElement('div');
 		actions.className = 'swh-dialog-row';
 		actions.append(previous, subscribe, subscribeRequired, reject, later, page, next);
@@ -2696,6 +2761,36 @@
 			#hide-subscribed-preview-required a {
 				color: #67c1f5;
 				text-decoration: underline;
+			}
+			#hide-subscribed-preview-screenshots {
+				align-self: center;
+				color: #8f98a0;
+				background: none;
+				border: none;
+				font-size: 12px;
+				text-decoration: underline;
+				cursor: pointer;
+			}
+			#hide-subscribed-preview-screenshots:hover {
+				color: #67c1f5;
+			}
+			#hide-subscribed-preview-shots {
+				display: flex;
+				flex-wrap: wrap;
+				justify-content: center;
+				gap: 6px;
+				margin-bottom: 10px;
+			}
+			#hide-subscribed-preview-shots img {
+				width: 96px;
+				height: 96px;
+				object-fit: cover;
+				border: 2px solid transparent;
+				border-radius: 3px;
+				cursor: pointer;
+			}
+			#hide-subscribed-preview-shots img.swh-shot-active {
+				border-color: #67c1f5;
 			}
 			#hide-subscribed-preview-meta {
 				margin-bottom: 10px;

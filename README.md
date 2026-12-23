@@ -36,6 +36,9 @@ A small panel in the bottom-left corner offers these actions:
   If the item requires other items you are not subscribed to, the preview lists them with links, and offers
   **Subscribe with Required** next to **Subscribe**. If the item's page could not be read, the preview says its
   required items are unknown instead of claiming there are none.
+  Items with more than one screenshot get a **Screenshots (N)** toggle: it shows their thumbnails, and clicking a
+  thumbnail enlarges it in place of the preview image. Steam's Web API only provides the single preview image, so the
+  screenshots are read from the same item page fetch as the required items.
   - **Subscribe** subscribes to the item and moves on. Its required items are not subscribed.
   - **Subscribe with Required** also subscribes to everything the item requires, however deep the chain goes, like
     Steam's own **Subscribe to All** button.
@@ -50,8 +53,8 @@ A small panel in the bottom-left corner offers these actions:
   **→** next, **←** previous, **O** full page, **↑**/**↓** scroll, **Escape** close.
 
   Preview details come from the Steam Web API, 100 items per request, and each reviewed item's own page is fetched
-  once to read its required items (no images or scripts from it are loaded). Only the next item's image is loaded
-  ahead.
+  once to read its required items and screenshots (no images or scripts from it are loaded). Only the next item's
+  image is loaded ahead.
 
   Closing the preview (**✕** or **Escape**) keeps your place: **Resume Review (N Left)** continues from there on any
   list, even after a browser restart. There is one review at a time: starting another while one is unfinished asks
