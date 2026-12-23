@@ -76,9 +76,11 @@ A small panel in the bottom-left corner offers these actions:
     date, file size, subscriber and favorite counts, tags and URL, fetched from the Steam Web API (no key needed).
     Fetching happens on the first copy, 100 items per request, with a progress label; later copies reuse the cache.
 - **Page Order** drop-down sorts the listed items, on the page and in open/copy order: by last update, subscriber
-  count or file size (either direction), or by title. The drop-down next to it shows only items updated within the
-  last 30 days, 6 months or year. Both fetch the Steam Web API details on demand and are remembered across pages;
-  items whose details are unavailable sort last and are hidden while an age filter is on.
+  count or file size (either direction), by title, by share of subscribers who stayed, by favourites per subscriber,
+  or by subscribers per day since release (which surfaces new mods that "most subscribed" buries). The ratio sorts
+  require at least 100 subscribers so tiny mods do not fill the top. The drop-down next to it shows only items
+  updated within the last 30 days, 6 months or year. Both fetch the Steam Web API details on demand and are
+  remembered across pages; items whose details are unavailable sort last and are hidden while an age filter is on.
 - **Any Game Version** drop-down looks for items tagged for one game version, such as `1.7` or `Build 42`. **Find
   Versions…** loads the versions the listed items are tagged with. The chosen version is remembered per game. The
   drop-down next to it picks what happens to the other items:
@@ -100,6 +102,53 @@ A small panel in the bottom-left corner offers these actions:
 - **Subscribe / ✓ Subscribed** (single item pages) shows whether you are subscribed to the item without scrolling down
   to Steam's own button, and clicking it subscribes or unsubscribes, just like that button. It stays visible while the
   panel is collapsed.
+
+## Card actions
+
+Hovering or keyboard-focusing a card reveals small icon buttons: add a private note, pick the item for comparison,
+preview it on its own, or mark it **Not interested** without starting a review.
+
+- **Compare (N)** shows up to three picked items side by side: last update, size, subscribers, favourites and the
+  ratios.
+- **Notes & Tags (N)** stores private notes and tags per item, shown on its cards, with JSON export and import for
+  backup.
+- **Hide Rules (N)** hides items for good by title or description keyword, or by author Steam ID. **Hide Author** in
+  a preview adds such a rule. Rules can be removed again in the dialog.
+- **Seen** marks items you scrolled past for a second or opened. The drop-down fades them or shows only new items;
+  the list is capped at 5000 IDs and can be cleared.
+- **Conflict Hint** is a badge on cards whose description warns about incompatibility; hover it for the sentence.
+  It never hides anything.
+
+## Collection tools
+
+On a collection page, **Collection** opens a dialog that shows how much of the collection you already have,
+estimates the total size of the items you are missing (downloads may be compressed), checks the collection's health
+(removed, banned, or not updated for over a year, each linked), and tracks the collection: items of tracked
+collections get an **In N tracked collections** badge on browse pages. **Refresh** re-reads a tracked collection,
+including nested collections.
+
+## My subscriptions
+
+**Subscriptions (N)** loads your own subscribed items from your Steam workshop pages and caches them with titles.
+Loading requires a Steam login; every button that changes subscriptions acts only when you click it.
+
+- Each row offers **Unsubscribe**, with a title filter to find candidates; failures offer a retry.
+- **Undo Bulk Subscribe** unsubscribes exactly what the last **Subscribe to Listed** run added, keeping failures for
+  another try.
+- **What Changed?** lists subscribed mods updated since the saved baseline, with each one's changelog, and **Mark All
+  Seen** resets the baseline.
+- **Find Vanished Mods** lists subscribed items that are gone from the Workshop, still with their remembered titles,
+  and offers unsubscribing them.
+- **Save Snapshot** remembers the list under a name. Snapshots can be compared with the current list (new and gone
+  items), restored (**Restore Missing** subscribes what is missing), exported as JSON to the clipboard, and deleted.
+
+## Review extras
+
+- **List** (next to Review) starts a review from pasted item IDs or URLs, or from every item of a collection.
+- **Endless** (a toggle in the unfinished-review prompt, or **Keep Going** on the summary) loads the next pages into
+  the review instead of stopping at the queue's end.
+- Finishing a review shows a summary: kept and rejected counts, **Copy Kept List**, and **Undo Last Step**, which
+  reopens the review at the last item.
 
 ## Supported pages
 
