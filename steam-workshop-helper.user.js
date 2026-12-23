@@ -292,6 +292,12 @@
 	let previewParts = null;
 	let previewLoading = false;
 	let previewFailed = false;
+	// A card previewed on its own, without a review queue: same dialog, but
+	// nothing is stored and moving on just closes it.
+	let singlePreview = null;
+	function previewQueue() {
+		return singlePreview ?? review;
+	}
 	// Never shown: loads the next item's image ahead, into the browser's cache.
 	const previewPreload = document.createElement('img');
 	// Asks what to do with an unfinished review before starting another.
@@ -612,6 +618,9 @@
 			actions = document.createElement('div');
 			actions.className = 'swh-card-actions';
 			actions.append(
+				cardAction('preview', 'eye', 'Preview this item here, without starting a review', () =>
+					openCardPreview(actions.item),
+				),
 				cardAction('reject', 'reject', 'Not interested: hide this item everywhere until you restore it', () =>
 					setNotInterested(actions.item, !notInterested.has(actions.item.id)),
 				),
@@ -1073,10 +1082,19 @@
 	// The preview shows Web API details instead of loading item pages: one
 	// request covers DETAILS_BATCH items, against ~100 requests per item page.
 	function openPreview() {
+		singlePreview = null;
 		previewFailed = false;
 		if (!preview.open) preview.showModal();
 		updatePreview();
 		previewParts.next.focus();
+	}
+
+	function openCardPreview(item) {
+		singlePreview = { items: [{ id: item.id, title: item.title }], position: 0 };
+		previewFailed = false;
+		if (!preview.open) preview.showModal();
+		updatePreview();
+		previewParts.subscribe.focus();
 	}
 
 	function previousPreview() {
@@ -1086,9 +1104,10 @@
 
 	async function loadPreviewDetails() {
 		previewLoading = true;
-		const start = review.position - (review.position % DETAILS_BATCH);
+		const queue = previewQueue();
+		const start = queue.position - (queue.position % DETAILS_BATCH);
 		try {
-			await fetchDetails(review.items.slice(start, start + DETAILS_BATCH), () => {});
+			await fetchDetails(queue.items.slice(start, start + DETAILS_BATCH), () => {});
 		} catch (error) {
 			console.error('[HideSubscribed] fetching preview details failed:', error);
 			previewFailed = true;
@@ -1156,7 +1175,8 @@
 	}
 
 	async function subscribeFromPreview(includeRequired = false) {
-		const item = review.items[review.position];
+		const queue = previewQueue();
+		const item = queue.items[queue.position];
 		const { id } = item;
 		previewSubscribes.set(id, 'busy');
 		updatePreview();
@@ -1181,7 +1201,7 @@
 			else applyFilter();
 			// The user may have moved on while Steam answered.
 			syncReview();
-			if (review?.items[review.position].id === id) leaveItem(review.position);
+			if (!singlePreview && review?.items[review.position].id === id) leaveItem(review.position);
 		} catch (error) {
 			console.error(`[HideSubscribed] subscribing to ${id} failed:`, error);
 			previewSubscribes.set(id, 'failed');
@@ -1200,11 +1220,13 @@
 
 	function updatePreview() {
 		if (!preview?.open) return;
-		if (!review) {
+		const queue = previewQueue();
+		if (!queue) {
 			preview.close();
 			return;
 		}
-		const { items, position } = review;
+		const single = Boolean(singlePreview);
+		const { items, position } = queue;
 		const item = items[position];
 		const details = itemDetails.get(item.id);
 		if (details === undefined && !previewLoading && !previewFailed) loadPreviewDetails();
@@ -1294,8 +1316,14 @@
 		const rejected = notInterested.has(item.id);
 		reject.textContent = rejected ? 'Undo Not Interested' : 'Not Interested';
 		reject.disabled = subscribed && !rejected;
-		later.disabled = position + 1 === items.length;
-		previous.disabled = position === 0;
+		// A lone card preview has no queue to move through. Disabled buttons
+		// also swallow the keyboard shortcuts, which click them.
+		for (const control of [previous, later, next]) {
+			control.hidden = single;
+			control.disabled = single;
+		}
+		later.disabled ||= position + 1 === items.length;
+		previous.disabled ||= position === 0;
 		next.textContent = `${position + 1 < items.length ? 'Next Item' : 'Finish Review'} (${position + 1}/${items.length})`;
 	}
 
@@ -1332,7 +1360,8 @@
 	// The strip is built on the first click, so an item's screenshots cost
 	// nothing unless they are asked for.
 	function toggleShots() {
-		const { id } = review.items[review.position];
+		const queue = previewQueue();
+		const { id } = queue.items[queue.position];
 		const shots = itemPages.get(id)?.shots ?? [];
 		const { image, shotsBox, shotsToggle } = previewParts;
 		if (!shotsBox.hidden) {
@@ -1411,12 +1440,16 @@
 				subscribeFromPreview(true),
 			),
 			reject: makeDialogButton('preview-reject', '', () => {
-				if (toggleNotInterested(review.position)) leaveItem(review.position);
+				if (singlePreview) {
+					const item = singlePreview.items[0];
+					setNotInterested(item, !notInterested.has(item.id));
+				} else if (toggleNotInterested(review.position)) leaveItem(review.position);
 			}),
 			later: makeDialogButton('preview-later', 'Later', () => leaveItem(review.position, true)),
-			page: makeDialogButton('preview-page', 'Full Page', () =>
-				window.open(ITEM_URL_PREFIX + review.items[review.position].id, REVIEW_TAB),
-			),
+			page: makeDialogButton('preview-page', 'Full Page', () => {
+				const queue = previewQueue();
+				window.open(ITEM_URL_PREFIX + queue.items[queue.position].id, singlePreview ? '_blank' : REVIEW_TAB);
+			}),
 			next: makeDialogButton('preview-next', '', () => leaveItem(review.position)),
 		};
 		const {
@@ -1453,6 +1486,9 @@
 		actions.className = 'swh-dialog-row';
 		actions.append(previous, subscribe, subscribeRequired, reject, later, page, next);
 		preview.append(body, actions);
+		preview.addEventListener('close', () => {
+			singlePreview = null;
+		});
 		// On the document: a click into the text or a disabled button takes the
 		// focus, and with it key events, out of the dialog.
 		document.addEventListener('keydown', handlePreviewKey);
@@ -1755,6 +1791,7 @@
 			'<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/>',
 		open: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/>',
 		review: '<rect x="3" y="5" width="12" height="14" rx="1"/><path d="M18 7v10M21 9v6"/>',
+		eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
 		resume: '<path d="m7 4 12 8-12 8z"/>',
 		next: '<path d="m5 5 9 7-9 7zM19 5v14"/>',
 		finish: '<path d="m5 12 5 5 9-10"/>',
