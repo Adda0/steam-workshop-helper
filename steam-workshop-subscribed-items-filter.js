@@ -1,0 +1,235 @@
+// ==UserScript==
+// @name         Steam Workshop - Hide Subscribed Items
+// @namespace    https://github.com/yourname
+// @version      2.0.0
+// @description  Adds a toggle button to hide items you're already subscribed to on Steam Workshop browse pages
+// @author       you
+// @match        https://steamcommunity.com/workshop/browse/*
+// @match        https://steamcommunity.com/app/*/workshop/*
+// @grant        GM_setValue
+// @grant        GM_getValue
+// @run-at       document-idle
+// ==/UserScript==
+
+(function () {
+    'use strict';
+
+    const STORAGE_KEY = 'hideSubscribedItems';
+
+    // Steam's workshop UI is a React app whose CSS-module class names are
+    // content hashes ("tmIrUKf-Mh8-"): every Steam deploy changes them, which is
+    // what broke earlier versions of this script. Nothing below depends on a
+    // hashed class name.
+    //
+    // Item cards are found structurally, from the workshop item links they
+    // contain. Subscription state is read from the status badge Steam renders in
+    // the card's badge strip: the badge markup is <div class="<hash>"><svg
+    // class="SVGIcon_Button SVGIcon_Check">. SVGIcon_* names are hand-written in
+    // Steam's icon components, not hashed, so they survive rebuilds.
+    //
+    // Two badges use the checkmark icon: "Subscribed" (neutral #333 background)
+    // and "Accepted" (Steam green #5c7e10). They are told apart by background
+    // colour, not by class: a checkmark badge only counts as "subscribed" when
+    // its background is dark and achromatic. A palette change therefore fails
+    // visibly (nothing gets hidden) instead of silently hiding accepted items.
+    const ITEM_LINK_SELECTOR = 'a[href*="/sharedfiles/filedetails/"]';
+    const CHECK_ICON_SELECTOR = 'svg.SVGIcon_Check';
+    const ITEM_ID_RE = /\/sharedfiles\/filedetails\/\?id=(\d+)/;
+    const MULTI = Symbol('multiple items');
+
+    let hideEnabled = GM_getValue(STORAGE_KEY, false);
+    let debugMode = false;
+    let applyScheduled = false;
+    let panel = null;
+    let button = null;
+    let status = null;
+
+    function log(...args) {
+        if (debugMode) console.log('[HideSubscribed]', ...args);
+    }
+
+    function itemId(anchor) {
+        const match = ITEM_ID_RE.exec(anchor.getAttribute('href') || '');
+        return match ? match[1] : null;
+    }
+
+    // A card is the largest ancestor of an item link that still covers exactly
+    // one workshop item, and only when the ancestor above it covers several -
+    // i.e. the card is one cell of a repeated group. Without that second
+    // condition a page holding a single item would climb up to <body>.
+    function findCards() {
+        const anchors = [];
+        const coverage = new Map();
+
+        for (const anchor of document.querySelectorAll(ITEM_LINK_SELECTOR)) {
+            const id = itemId(anchor);
+            if (!id) continue;
+            anchors.push([anchor, id]);
+            for (let el = anchor.parentElement; el && el !== document.body; el = el.parentElement) {
+                const seen = coverage.get(el);
+                if (seen === undefined) coverage.set(el, id);
+                else if (seen !== id) coverage.set(el, MULTI);
+            }
+        }
+
+        const groups = new Map();
+        for (const [anchor, id] of anchors) {
+            let card = null;
+            for (let el = anchor.parentElement; el && el !== document.body; el = el.parentElement) {
+                if (coverage.get(el) === MULTI) break;
+                card = el;
+            }
+            // Climb ended at <body> rather than at a shared container: not a grid
+            // cell, so there is nothing safe to hide.
+            if (!card || !card.parentElement || coverage.get(card.parentElement) !== MULTI) continue;
+            let siblings = groups.get(card.parentElement);
+            if (!siblings) groups.set(card.parentElement, (siblings = new Set()));
+            siblings.add(card);
+        }
+
+        const cards = [];
+        for (const siblings of groups.values()) {
+            if (siblings.size < 2) continue;
+            for (const card of siblings) cards.push(card);
+        }
+        return cards;
+    }
+
+    // #333 -> subscribed. Steam green (#5c7e10, "accepted") and gold (#bd9751)
+    // are rejected, as is a transparent background.
+    function isNeutralBadge(color) {
+        const match = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)\s*(?:[,/]\s*([\d.]+))?/.exec(color || '');
+        if (!match) return false;
+        const alpha = match[4] === undefined ? 1 : parseFloat(match[4]);
+        if (!(alpha > 0.5)) return false;
+        const rgb = [+match[1], +match[2], +match[3]];
+        const max = Math.max(...rgb);
+        return max <= 110 && max - Math.min(...rgb) <= 24;
+    }
+
+    function isSubscribed(card) {
+        for (const icon of card.querySelectorAll(CHECK_ICON_SELECTOR)) {
+            const badge = icon.parentElement;
+            if (badge && isNeutralBadge(getComputedStyle(badge).backgroundColor)) return true;
+        }
+        return false;
+    }
+
+    function applyFilter() {
+        const cards = findCards();
+        let subscribedCount = 0;
+
+        for (const card of cards) {
+            const subscribed = isSubscribed(card);
+            if (subscribed) subscribedCount++;
+
+            const shouldHide = hideEnabled && subscribed;
+            const currentlyHidden = card.style.display === 'none';
+            if (shouldHide && !currentlyHidden) card.style.display = 'none';
+            else if (!shouldHide && currentlyHidden) card.style.display = '';
+        }
+
+        updateStatus(cards.length, subscribedCount);
+        log(`processed ${cards.length} items, ${subscribedCount} subscribed`);
+        return { cards: cards.length, subscribed: subscribedCount };
+    }
+
+    function scheduleApplyFilter() {
+        if (applyScheduled) return;
+        applyScheduled = true;
+        requestAnimationFrame(() => {
+            applyScheduled = false;
+            applyFilter();
+        });
+    }
+
+    function updateStatus(cardCount, subscribedCount) {
+        if (!status) return;
+        const text = cardCount === 0
+            ? 'no items found'
+            : `${subscribedCount}/${cardCount} subscribed`;
+        if (status.textContent !== text) status.textContent = text;
+    }
+
+    function updateButton() {
+        button.textContent = hideEnabled ? 'Show Subscribed Items' : 'Hide Subscribed Items';
+        button.style.background = hideEnabled ? '#5c7e10' : '#67c1f5';
+    }
+
+    function createFloatingPanel() {
+        panel = document.createElement('div');
+        panel.id = 'hide-subscribed-container';
+        panel.style.cssText = `
+            position: fixed;
+            bottom: 20px;
+            left: 20px;
+            z-index: 999999;
+            display: flex;
+            flex-direction: column;
+            align-items: stretch;
+            gap: 4px;
+            padding: 10px 14px;
+            background: #1b2838;
+            border: 1px solid #66c0f4;
+            border-radius: 4px;
+            font-family: "Motiva Sans", Arial, sans-serif;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.5);
+        `;
+
+        button = document.createElement('button');
+        button.id = 'hide-subscribed-toggle';
+        button.style.cssText = `
+            color: #ffffff;
+            border: none;
+            padding: 6px 14px;
+            border-radius: 2px;
+            cursor: pointer;
+            font-size: 13px;
+            font-weight: bold;
+            white-space: nowrap;
+        `;
+        updateButton();
+
+        button.addEventListener('click', () => {
+            hideEnabled = !hideEnabled;
+            GM_setValue(STORAGE_KEY, hideEnabled);
+            updateButton();
+            applyFilter();
+        });
+
+        // Makes the "selectors went stale again" failure mode obvious instead of
+        // silent: it reads "no items found" or "0/30 subscribed".
+        status = document.createElement('div');
+        status.id = 'hide-subscribed-status';
+        status.style.cssText = `
+            color: #8f98a0;
+            font-size: 11px;
+            text-align: center;
+        `;
+
+        panel.appendChild(button);
+        panel.appendChild(status);
+        document.body.appendChild(panel);
+    }
+
+    function init() {
+        createFloatingPanel();
+        applyFilter();
+
+        const observer = new MutationObserver((mutations) => {
+            // Ignore our own panel updates, otherwise the status text feeds the
+            // observer back into another pass.
+            if (mutations.every((m) => panel && panel.contains(m.target))) return;
+            scheduleApplyFilter();
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+
+        log('script initialized');
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', init);
+    } else {
+        init();
+    }
+})();
