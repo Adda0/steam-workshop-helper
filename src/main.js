@@ -210,6 +210,7 @@ const PREVIEW_IMAGE_QUERY = '?imw=640&imh=360&ima=fit&impolicy=Letterbox&letterb
 const PREVIEW_SHOT_QUERY = '?imw=150&imh=150&ima=fit&impolicy=Letterbox&letterbox=false';
 let review = GM_getValue(REVIEW_KEY, null);
 let reviewButton = null;
+let pasteButton = null;
 let resumeButton = null;
 let reviewRow = null;
 let reviewNextButton = null;
@@ -295,6 +296,10 @@ let trackedIndex = null;
 let reviewSummaryDialog = null;
 let reviewSummaryBody = null;
 let lastFinishedReview = null;
+let pasteDialog = null;
+let pasteText = null;
+let pasteCollection = null;
+let pasteStatus = null;
 // Item IDs the preview fetched the page of: -> the parsed page, or null when
 // it did not load, so a broken page is not retried on every render.
 const itemPages = new Map();
@@ -1448,6 +1453,42 @@ function leaveItem(index, postpone = false) {
 	if (position >= items.length) showReviewSummary(items);
 }
 
+function openPasteList() {
+	setText(pasteStatus, '');
+	pasteDialog.showModal();
+	pasteText.focus();
+}
+
+async function startPastedReview() {
+	const raw = pasteText.value.trim();
+	if (!raw) return;
+	let ids;
+	if (pasteCollection.checked) {
+		const match = raw.match(/\d{5,}/);
+		if (!match) {
+			setText(pasteStatus, 'No collection ID found.');
+			return;
+		}
+		setText(pasteStatus, 'Loading the collection…');
+		try {
+			ids = await fetchCollectionIds(match[0]);
+		} catch (error) {
+			console.error('[HideSubscribed] loading a pasted collection failed:', error);
+			setText(pasteStatus, 'Loading the collection failed; try again.');
+			return;
+		}
+	} else {
+		ids = [...new Set([...raw.matchAll(/\d{5,}/g)].map((match) => match[0]))];
+	}
+	if (ids.length === 0) {
+		setText(pasteStatus, 'No item IDs found.');
+		return;
+	}
+	saveReview({ items: ids.map((id) => ({ id, title: '' })), position: 0 });
+	pasteDialog.close();
+	openPreview();
+}
+
 function showReviewSummary(items) {
 	lastFinishedReview = items;
 	const rejected = items.filter((item) => notInterested.has(item.id));
@@ -1924,6 +1965,24 @@ function createReviewSummary() {
 	reviewSummaryDialog.append(reviewSummaryBody);
 }
 
+function createPasteDialog() {
+	pasteDialog = makeDialog('paste-list', 'Review a List', 'Cancel').dialog;
+	const body = document.createElement('div');
+	body.className = 'swh-dialog-body';
+	pasteText = document.createElement('textarea');
+	pasteText.rows = 8;
+	pasteText.placeholder = 'Workshop item IDs or URLs, one per line or mixed with other text';
+	pasteText.style.width = '100%';
+	const collectionLabel = document.createElement('label');
+	pasteCollection = document.createElement('input');
+	pasteCollection.type = 'checkbox';
+	collectionLabel.append(pasteCollection, ' The input is a collection: review its items');
+	pasteStatus = document.createElement('div');
+	const start = makeDialogButton('paste-start', 'Start Review', startPastedReview);
+	body.append(pasteText, collectionLabel, start, pasteStatus);
+	pasteDialog.append(body);
+}
+
 function createNotInterestedDialog() {
 	notInterestedDialog = makeDialog('not-interested-list', 'Not Interested', 'Close the list').dialog;
 	notInterestedList = document.createElement('div');
@@ -2369,6 +2428,7 @@ function updateRailButtons() {
 	setControlLabel(railButtons.notes, notesButton.textContent);
 	setControlLabel(railButtons.hideRules, hideRulesButton.textContent);
 	setControlLabel(railButtons.collection, 'Collection tools');
+	setControlLabel(railButtons.paste, 'Review a pasted list');
 	railButtons.collection.style.display = IS_DETAILS_PAGE && knownItems.length > 0 ? '' : 'none';
 	setControlLabel(railButtons.subscribe, subscribeAllButton.textContent);
 	setControlDisabled(railButtons.subscribe, subscribeAllButton.disabled);
@@ -2395,6 +2455,7 @@ function createRailPanel() {
 		makeRailButton('filterConfig', 'settings', (event) => openConfig(event.currentTarget, 'filter')),
 		makeRailButton('open', 'open', openListedItems),
 		makeRailButton('review', 'review', startReview),
+		makeRailButton('paste', 'pages', openPasteList),
 		makeRailButton('resume', 'resume', resumeReview),
 		makeRailButton('notInterested', 'reject', openNotInterested),
 		makeRailButton('compare', 'compare', openCompare),
@@ -2739,12 +2800,18 @@ function createFloatingPanel() {
 	resumeButton.title = 'Continue the unfinished review where you left it';
 	resumeButton.style.cssText = listButtonStyle;
 	resumeButton.addEventListener('click', resumeReview);
+	pasteButton = document.createElement('button');
+	pasteButton.id = 'hide-subscribed-paste';
+	pasteButton.textContent = 'List';
+	pasteButton.title = 'Review a pasted list of item IDs or URLs, or every item of a collection';
+	pasteButton.style.cssText = listButtonStyle;
+	pasteButton.addEventListener('click', openPasteList);
 	const reviewStartRow = document.createElement('div');
 	reviewStartRow.style.cssText = `
             display: flex;
             gap: 4px;
         `;
-	reviewStartRow.append(reviewButton, resumeButton);
+	reviewStartRow.append(reviewButton, resumeButton, pasteButton);
 	notInterestedButton = document.createElement('button');
 	notInterestedButton.id = 'hide-subscribed-not-interested';
 	notInterestedButton.title = 'Show the items hidden as not interesting, and restore them';
@@ -3016,6 +3083,7 @@ function createFloatingPanel() {
 	createPreview();
 	createNotInterestedDialog();
 	createReviewSummary();
+	createPasteDialog();
 	createReviewChoice();
 	compareDialog = makeDialog('compare', 'Compare Items', 'Close the comparison').dialog;
 	compareBody = document.createElement('div');
@@ -3575,6 +3643,7 @@ function createFloatingPanel() {
 		preview,
 		notInterestedDialog,
 		reviewSummaryDialog,
+		pasteDialog,
 		reviewChoice,
 		compareDialog,
 		notesDialog,
