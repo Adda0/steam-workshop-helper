@@ -1548,12 +1548,12 @@ ${text}`;
             page === null ? "Steam's page for this item did not load, so its required items are unknown." : `This item requires ${missing.length === 1 ? "1 other item" : `${missing.length} other items`} you are not subscribed to: `
           )
         );
-        for (const [index, required] of missing.entries()) {
+        missing.forEach((required, index) => {
           if (index > 0) requiredBox.append(document.createTextNode(", "));
           const link = bbLink(ITEM_URL_PREFIX + required.id);
           link.textContent = required.title;
           requiredBox.append(link);
-        }
+        });
       } else {
         requiredBox.hidden = true;
         requiredBox.replaceChildren();
@@ -1606,7 +1606,7 @@ ${text}`;
       return;
     }
     if (shotsBox.childElementCount === 0) {
-      for (const [index, shot] of shots.entries()) {
+      shots.forEach((shot, index) => {
         const thumb = document.createElement("img");
         thumb.src = shot + PREVIEW_SHOT_QUERY;
         thumb.alt = `Screenshot ${index + 1} of ${shots.length}`;
@@ -1619,7 +1619,7 @@ ${text}`;
           );
         });
         shotsBox.append(thumb);
-      }
+      });
     }
     shotsBox.hidden = false;
     setText(shotsToggle, `Hide Screenshots (${shots.length})`);
@@ -3064,8 +3064,9 @@ ${text}`;
       undo.disabled = true;
       const remaining = [];
       const { items } = lastBulk;
-      for (const [index, item] of items.entries()) {
-        report(`Unsubscribing ${index + 1}/${items.length}…`);
+      let position = 0;
+      for (const item of items) {
+        report(`Unsubscribing ${++position}/${items.length}…`);
         try {
           await requestUnsubscribe(item, sessionid);
           removeSubscription(item.id);
@@ -3222,8 +3223,9 @@ ${text}`;
     }
     button.disabled = true;
     const restored = [];
-    for (const [index, item] of missing.entries()) {
-      report(`Restoring ${index + 1}/${missing.length}…`);
+    let position = 0;
+    for (const item of missing) {
+      report(`Restoring ${++position}/${missing.length}…`);
       try {
         await requestSubscribe(item, sessionid);
         restored.push(item);

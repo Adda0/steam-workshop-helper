@@ -73,8 +73,10 @@ function undoSection(report) {
 		undo.disabled = true;
 		const remaining = [];
 		const { items } = lastBulk;
-		for (const [index, item] of items.entries()) {
-			report(`Unsubscribing ${index + 1}/${items.length}…`);
+		// No items.entries() here or below: Prototype.js on old pages replaces it.
+		let position = 0;
+		for (const item of items) {
+			report(`Unsubscribing ${++position}/${items.length}…`);
 			try {
 				await requestUnsubscribe(item, sessionid);
 				removeSubscription(item.id);
@@ -243,8 +245,9 @@ async function restoreSnapshot(snapshot, button, report) {
 	}
 	button.disabled = true;
 	const restored = [];
-	for (const [index, item] of missing.entries()) {
-		report(`Restoring ${index + 1}/${missing.length}…`);
+	let position = 0;
+	for (const item of missing) {
+		report(`Restoring ${++position}/${missing.length}…`);
 		try {
 			await requestSubscribe(item, sessionid);
 			restored.push(item);

@@ -207,12 +207,13 @@ export function updatePreview() {
 						: `This item requires ${missing.length === 1 ? '1 other item' : `${missing.length} other items`} you are not subscribed to: `,
 				),
 			);
-			for (const [index, required] of missing.entries()) {
+			// No missing.entries(): Prototype.js on old pages replaces it.
+			missing.forEach((required, index) => {
 				if (index > 0) requiredBox.append(document.createTextNode(', '));
 				const link = bbLink(ITEM_URL_PREFIX + required.id);
 				link.textContent = required.title;
 				requiredBox.append(link);
-			}
+			});
 		} else {
 			requiredBox.hidden = true;
 			requiredBox.replaceChildren();
@@ -278,7 +279,7 @@ function toggleShots() {
 		return;
 	}
 	if (shotsBox.childElementCount === 0) {
-		for (const [index, shot] of shots.entries()) {
+		shots.forEach((shot, index) => {
 			const thumb = document.createElement('img');
 			thumb.src = shot + PREVIEW_SHOT_QUERY;
 			thumb.alt = `Screenshot ${index + 1} of ${shots.length}`;
@@ -291,7 +292,7 @@ function toggleShots() {
 				);
 			});
 			shotsBox.append(thumb);
-		}
+		});
 	}
 	shotsBox.hidden = false;
 	setText(shotsToggle, `Hide Screenshots (${shots.length})`);
