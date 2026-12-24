@@ -1,6 +1,41 @@
 import { itemDetails } from './details.js';
 import { hooks } from './hooks.js';
 import { FULL_NUMBER } from './number-formats.js';
+import { IS_DETAILS_PAGE, ITEM_SUBSCRIBE_SELECTOR, pageAppId } from './page.js';
+import { knownItems } from './listing.js';
+export function clearCompare() {
+	compareSelection.clear();
+	compareSort = null;
+	hooks.applyFilter();
+}
+
+// Adds every listed item not in the comparison yet, after the existing ones.
+export function addListedToCompare(items) {
+	let added = 0;
+	for (const item of items)
+		if (item.id && !compareSelection.has(item.id)) {
+			compareSelection.set(item.id, item);
+			added++;
+		}
+	if (added > 0) hooks.applyFilter();
+	return added;
+}
+
+// The current item of a single-item page, so the panel can offer adding it.
+export function detailsPageItem() {
+	if (!IS_DETAILS_PAGE) return null;
+	const id = new URLSearchParams(location.search).get('id');
+	if (!id) return null;
+	const known = knownItems.find((item) => item.id === id);
+	return (
+		known ?? {
+			id,
+			appid: pageAppId(),
+			title: document.querySelector('.workshopItemTitle')?.textContent.trim() || id,
+			subscribed: Boolean(document.querySelector(ITEM_SUBSCRIBE_SELECTOR)?.classList.contains('toggled')),
+		}
+	);
+}
 
 // Items picked on cards, in the user's order, session only: a comparison is a
 // question about what is on the screen now, not a saved list.

@@ -1,6 +1,6 @@
 import { subscribeNotice, subscribeProgress, subscribing } from './bulk-subscribe.js';
 import { collectedPages, collecting, collectNotice, collectProgress } from './collect.js';
-import { compareSelection } from './compare.js';
+import { compareSelection, detailsPageItem } from './compare.js';
 import { COPY_FORMATS } from './copy-formats.js';
 import { itemDetails } from './details.js';
 import { setControlDisabled, setControlLabel, setText } from './dom.js';
@@ -57,6 +57,7 @@ export function updatePanelLayout() {
 	ui.layoutButton.replaceChildren(icon(settings.panelMode === 'rail' ? 'wide' : 'rail'));
 	setControlLabel(ui.layoutButton, settings.panelMode === 'rail' ? 'Use wide panel' : 'Use icon side panel');
 	ui.itemSubscribeButton.classList.toggle('swh-rail-button', settings.panelMode === 'rail');
+	ui.itemCompareButton.classList.toggle('swh-rail-button', settings.panelMode === 'rail');
 	updateContent();
 	updateItemSubscribeButton();
 	updateReviewRow();
@@ -87,7 +88,8 @@ export function updateRailButtons() {
 	setControlLabel(railButtons.notInterested, ui.notInterestedButton.textContent);
 	setControlDisabled(railButtons.notInterested, notInterested.size === 0);
 	setControlLabel(railButtons.compare, ui.compareButton.textContent);
-	setControlDisabled(railButtons.compare, compareSelection.size < 2);
+	railButtons.itemCompare.style.display = IS_DETAILS_PAGE ? '' : 'none';
+	setControlLabel(railButtons.itemCompare, 'Add this item to the comparison');
 	setControlLabel(railButtons.notes, ui.notesButton.textContent);
 	setControlLabel(railButtons.hideRules, ui.hideRulesButton.textContent);
 	setControlLabel(railButtons.collection, 'Collection tools');
@@ -128,7 +130,6 @@ export function updateReviewButtons() {
 	ui.notInterestedButton.style.display = notInterested.size === 0 ? 'none' : '';
 	setText(ui.compareButton, `Compare Selected (${compareSelection.size})`);
 	ui.compareButton.style.display = compareSelection.size > 0 ? '' : 'none';
-	setControlDisabled(ui.compareButton, compareSelection.size < 2);
 	setText(ui.notesButton, `Notes & Tags (${itemNotes.size})`);
 	setText(ui.hideRulesButton, `Hide Rules (${hideRules.length})`);
 	setText(ui.subsButton, `Subscriptions (${mySubs?.items.length ?? 0})`);
@@ -245,6 +246,24 @@ function updateItemSubscribeButton() {
 	const display = steamButton ? '' : 'none';
 	if (ui.itemSubscribeButton.style.display !== display) ui.itemSubscribeButton.style.display = display;
 	if (!steamButton) return false;
+	const item = detailsPageItem();
+	const picked = item !== null && compareSelection.has(item.id);
+	const itemDisplay = steamButton ? '' : 'none';
+	if (ui.itemCompareButton.style.display !== itemDisplay) ui.itemCompareButton.style.display = itemDisplay;
+	setControlDisabled(ui.itemCompareButton, !item || picked);
+	setControlDisabled(railButtons.itemCompare, !item || picked);
+	setControlLabel(
+		ui.itemCompareButton,
+		!item
+			? 'No item to add'
+			: picked
+				? 'This item is already in the comparison'
+				: 'Add this item to the comparison',
+	);
+	setControlLabel(
+		railButtons.itemCompare,
+		!item ? 'No item to add' : picked ? 'Already in the comparison' : 'Add this item to the comparison',
+	);
 	const subscribed = steamButton.classList.contains('toggled');
 	const text = subscribed ? 'Click to unsubscribe' : 'Click to subscribe';
 	const state = `${settings.panelMode}:${subscribed}`;

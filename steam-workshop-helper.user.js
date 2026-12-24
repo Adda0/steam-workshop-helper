@@ -395,7 +395,52 @@ ${text}`;
   var COMPACT_NUMBER = new Intl.NumberFormat("en", { notation: "compact" });
   var FULL_NUMBER = new Intl.NumberFormat("en");
 
+  // src/page.js
+  function pageAppId() {
+    const fromQuery = new URLSearchParams(location.search).get("appid");
+    if (fromQuery && fromQuery !== "0") return fromQuery;
+    const fromPath = /^\/app\/(\d+)\//.exec(location.pathname);
+    if (fromPath) return fromPath[1];
+    return document.querySelector("[data-appid]")?.dataset.appid ?? null;
+  }
+  function listingKey() {
+    const url = new URL(location.href);
+    url.searchParams.delete("p");
+    url.hash = "";
+    return url.href;
+  }
+  var IS_PAGED_LIST = /^\/workshop\/browse\/|\/myworkshopfiles/.test(location.pathname);
+  var IS_DETAILS_PAGE = /\/filedetails\/?$/.test(location.pathname);
+  var ITEM_SUBSCRIBE_SELECTOR = "#SubscribeItemBtn";
+
   // src/compare.js
+  function clearCompare() {
+    compareSelection.clear();
+    compareSort = null;
+    hooks.applyFilter();
+  }
+  function addListedToCompare(items) {
+    let added = 0;
+    for (const item of items)
+      if (item.id && !compareSelection.has(item.id)) {
+        compareSelection.set(item.id, item);
+        added++;
+      }
+    if (added > 0) hooks.applyFilter();
+    return added;
+  }
+  function detailsPageItem() {
+    if (!IS_DETAILS_PAGE) return null;
+    const id = new URLSearchParams(location.search).get("id");
+    if (!id) return null;
+    const known = knownItems.find((item) => item.id === id);
+    return known ?? {
+      id,
+      appid: pageAppId(),
+      title: document.querySelector(".workshopItemTitle")?.textContent.trim() || id,
+      subscribed: Boolean(document.querySelector(ITEM_SUBSCRIBE_SELECTOR)?.classList.contains("toggled"))
+    };
+  }
   var compareSelection = /* @__PURE__ */ new Map();
   var compareSort = null;
   var COMPARE_COLUMNS = {
@@ -913,24 +958,6 @@ ${text}`;
     }
     return shots;
   }
-
-  // src/page.js
-  function pageAppId() {
-    const fromQuery = new URLSearchParams(location.search).get("appid");
-    if (fromQuery && fromQuery !== "0") return fromQuery;
-    const fromPath = /^\/app\/(\d+)\//.exec(location.pathname);
-    if (fromPath) return fromPath[1];
-    return document.querySelector("[data-appid]")?.dataset.appid ?? null;
-  }
-  function listingKey() {
-    const url = new URL(location.href);
-    url.searchParams.delete("p");
-    url.hash = "";
-    return url.href;
-  }
-  var IS_PAGED_LIST = /^\/workshop\/browse\/|\/myworkshopfiles/.test(location.pathname);
-  var IS_DETAILS_PAGE = /\/filedetails\/?$/.test(location.pathname);
-  var ITEM_SUBSCRIBE_SELECTOR = "#SubscribeItemBtn";
 
   // src/review-queue.js
   var REVIEW_KEY = "reviewQueue";
@@ -2190,6 +2217,7 @@ ${text}`;
     ui.layoutButton.replaceChildren(icon(settings.panelMode === "rail" ? "wide" : "rail"));
     setControlLabel(ui.layoutButton, settings.panelMode === "rail" ? "Use wide panel" : "Use icon side panel");
     ui.itemSubscribeButton.classList.toggle("swh-rail-button", settings.panelMode === "rail");
+    ui.itemCompareButton.classList.toggle("swh-rail-button", settings.panelMode === "rail");
     updateContent();
     updateItemSubscribeButton();
     updateReviewRow();
@@ -2218,7 +2246,8 @@ ${text}`;
     setControlLabel(railButtons.notInterested, ui.notInterestedButton.textContent);
     setControlDisabled(railButtons.notInterested, notInterested.size === 0);
     setControlLabel(railButtons.compare, ui.compareButton.textContent);
-    setControlDisabled(railButtons.compare, compareSelection.size < 2);
+    railButtons.itemCompare.style.display = IS_DETAILS_PAGE ? "" : "none";
+    setControlLabel(railButtons.itemCompare, "Add this item to the comparison");
     setControlLabel(railButtons.notes, ui.notesButton.textContent);
     setControlLabel(railButtons.hideRules, ui.hideRulesButton.textContent);
     setControlLabel(railButtons.collection, "Collection tools");
@@ -2257,7 +2286,6 @@ ${text}`;
     ui.notInterestedButton.style.display = notInterested.size === 0 ? "none" : "";
     setText(ui.compareButton, `Compare Selected (${compareSelection.size})`);
     ui.compareButton.style.display = compareSelection.size > 0 ? "" : "none";
-    setControlDisabled(ui.compareButton, compareSelection.size < 2);
     setText(ui.notesButton, `Notes & Tags (${itemNotes.size})`);
     setText(ui.hideRulesButton, `Hide Rules (${hideRules.length})`);
     setText(ui.subsButton, `Subscriptions (${mySubs?.items.length ?? 0})`);
@@ -2362,6 +2390,20 @@ ${text}`;
     const display = steamButton ? "" : "none";
     if (ui.itemSubscribeButton.style.display !== display) ui.itemSubscribeButton.style.display = display;
     if (!steamButton) return false;
+    const item = detailsPageItem();
+    const picked = item !== null && compareSelection.has(item.id);
+    const itemDisplay = steamButton ? "" : "none";
+    if (ui.itemCompareButton.style.display !== itemDisplay) ui.itemCompareButton.style.display = itemDisplay;
+    setControlDisabled(ui.itemCompareButton, !item || picked);
+    setControlDisabled(railButtons.itemCompare, !item || picked);
+    setControlLabel(
+      ui.itemCompareButton,
+      !item ? "No item to add" : picked ? "This item is already in the comparison" : "Add this item to the comparison"
+    );
+    setControlLabel(
+      railButtons.itemCompare,
+      !item ? "No item to add" : picked ? "Already in the comparison" : "Add this item to the comparison"
+    );
     const subscribed = steamButton.classList.contains("toggled");
     const text = subscribed ? "Click to unsubscribe" : "Click to subscribe";
     const state = `${settings.panelMode}:${subscribed}`;
@@ -2590,9 +2632,27 @@ ${text}`;
   // src/compare-dialog.js
   var compareDialog = null;
   var compareBody = null;
+  var addAll = null;
+  var clear = null;
   var draggedRow = null;
+  function toolbar() {
+    const row = document.createElement("div");
+    row.className = "swh-dialog-row";
+    addAll = makeDialogButton("compare-add-all", "Add All Listed", () => {
+      addListedToCompare(listedItems);
+      openCompare();
+    });
+    clear = makeDialogButton("compare-clear", "Clear", () => {
+      clearCompare();
+      renderCompare();
+    });
+    row.append(addAll, clear);
+    return row;
+  }
   function renderCompare(progress = "") {
     if (draggedRow) return;
+    setControlDisabled(addAll, listedItems.length === 0);
+    setControlDisabled(clear, compareSelection.size === 0);
     const focusKey = compareBody.contains(document.activeElement) ? document.activeElement.dataset.key : null;
     const table = document.createElement("table");
     table.className = "swh-compare-table";
@@ -2608,6 +2668,14 @@ ${text}`;
     table.append(head, rows);
     compareBody.replaceChildren(table, progress);
     if (focusKey) compareBody.querySelector(`[data-key="${focusKey}"]`)?.focus();
+  }
+  function addDetailsItemToCompare() {
+    const item = detailsPageItem();
+    if (item && !compareSelection.has(item.id)) {
+      compareSelection.set(item.id, item);
+      openCompare();
+    }
+    return item;
   }
   function columnHeader(column) {
     const { label } = COMPARE_COLUMNS[column];
@@ -2708,7 +2776,7 @@ ${text}`;
     compareDialog = makeDialog("compare-items", "Compare Items", "Close the comparison").dialog;
     compareBody = document.createElement("div");
     compareBody.className = "swh-dialog-body";
-    compareDialog.append(compareBody);
+    compareDialog.append(toolbar(), compareBody);
     return compareDialog;
   }
 
@@ -3377,6 +3445,7 @@ ${text}`;
       makeRailButton("resume", "resume", resumeReview),
       makeRailButton("notInterested", "reject", openNotInterested),
       makeRailButton("compare", "compare", openCompare),
+      makeRailButton("itemCompare", "compare", addDetailsItemToCompare),
       makeRailButton("notes", "note", openNotes),
       makeRailButton("hideRules", "hide", openHideRules),
       makeRailButton("collection", "pages", openCollection),
@@ -4082,7 +4151,7 @@ ${text}`;
     );
     ui.compareButton = makeListButton(
       "compare",
-      "Show the items picked on cards side by side: update, size, subscribers and ratios",
+      "Show the picked items side by side, one row each: update, size, subscribers and ratios",
       openCompare
     );
     ui.notesButton = makeListButton("notes", "Your private notes and tags, with JSON export and import", openNotes);
@@ -4241,6 +4310,11 @@ ${text}`;
     ui.itemSubscribeButton.style.cssText = LIST_BUTTON_STYLE;
     return ui.itemSubscribeButton;
   }
+  function createItemCompareButton() {
+    ui.itemCompareButton = makeListButton("item-compare", "Add this item to the comparison", addDetailsItemToCompare);
+    ui.itemCompareButton.style.cssText = LIST_BUTTON_STYLE;
+    return ui.itemCompareButton;
+  }
   function createReviewRow() {
     ui.reviewNextButton = makeButton("review-next", () => leavePage());
     const stopButton = makeButton("review-stop", () => saveReview(null));
@@ -4279,6 +4353,7 @@ ${text}`;
     ui.panel.append(
       createHeader(moveButton),
       createItemSubscribeButton(),
+      createItemCompareButton(),
       createReviewRow(),
       createContent(),
       createRailPanel(),

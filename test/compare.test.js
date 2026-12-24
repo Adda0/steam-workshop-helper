@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
+import './userscript-stub.js';
 import * as compare from '../src/compare.js';
 import { itemDetails } from '../src/details.js';
 
@@ -19,7 +20,8 @@ beforeEach(() => {
 
 afterEach(() => {
 	itemDetails.clear();
-	compare.moveCompared([...compare.compareSelection.keys()][0], 0);
+	const first = [...compare.compareSelection.keys()][0];
+	if (first !== undefined) compare.moveCompared(first, 0);
 	compare.compareSelection.clear();
 });
 
@@ -52,4 +54,21 @@ test('details that arrive later take their place in the sorted order', () => {
 	compare.changeCompareSort('subscribers');
 	itemDetails.set('c', { title: 'Late', subscriptions: 50 });
 	assert.equal(shown(), 'bcad');
+});
+
+test('clearing empties the comparison and forgets the sorting', () => {
+	compare.changeCompareSort('subscribers');
+	compare.clearCompare();
+	assert.equal(shown(), '');
+	assert.equal(compare.compareSort, null);
+});
+
+test('adding listed items appends the ones not in yet, keeping the order', () => {
+	assert.equal(compare.addListedToCompare([{ id: 'a' }, { id: 'e', title: 'E' }, { id: '' }]), 1);
+	assert.equal(shown(), 'abcde', 'the pick order stays');
+	assert.equal(compare.addListedToCompare([{ id: 'b', title: 'B' }]), 0, 'nothing new');
+});
+
+test('outside a single item page there is no current item', () => {
+	assert.equal(compare.detailsPageItem(), null);
 });

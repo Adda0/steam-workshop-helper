@@ -1,7 +1,7 @@
 import { subscribeToListedItems } from './bulk-subscribe.js';
 import { collectPages, forgetCollected } from './collect.js';
 import { createCollectionDialog, openCollection } from './collection-tools.js';
-import { createCompareDialog, openCompare } from './compare-dialog.js';
+import { addDetailsItemToCompare, createCompareDialog, openCompare } from './compare-dialog.js';
 import { COPY_FORMATS } from './copy-formats.js';
 import { setControlLabel } from './dom.js';
 import { applyFilter } from './filter-pass.js';
@@ -202,7 +202,7 @@ function createToolButtons() {
 	);
 	ui.compareButton = makeListButton(
 		'compare',
-		'Show the items picked on cards side by side: update, size, subscribers and ratios',
+		'Show the picked items side by side, one row each: update, size, subscribers and ratios',
 		openCompare,
 	);
 	ui.notesButton = makeListButton('notes', 'Your private notes and tags, with JSON export and import', openNotes);
@@ -364,8 +364,8 @@ function createContent() {
 	return ui.content;
 }
 
-// Outside the collapsible content: it is the point of the panel on a single
-// item page, and stays visible while the panel is collapsed.
+// Outside the collapsible content: they are the point of the panel on a
+// single item page, and stay visible while the panel is collapsed.
 function createItemSubscribeButton() {
 	// Steam's inline onclick (SubscribeItem) does the work, including its
 	// required-items dialog and the login prompt when logged out.
@@ -374,6 +374,12 @@ function createItemSubscribeButton() {
 	);
 	ui.itemSubscribeButton.style.cssText = LIST_BUTTON_STYLE;
 	return ui.itemSubscribeButton;
+}
+
+function createItemCompareButton() {
+	ui.itemCompareButton = makeListButton('item-compare', 'Add this item to the comparison', addDetailsItemToCompare);
+	ui.itemCompareButton.style.cssText = LIST_BUTTON_STYLE;
+	return ui.itemCompareButton;
 }
 
 // Outside the collapsible content for the same reason.
@@ -416,6 +422,7 @@ export function createFloatingPanel() {
 	ui.panel.append(
 		createHeader(moveButton),
 		createItemSubscribeButton(),
+		createItemCompareButton(),
 		createReviewRow(),
 		createContent(),
 		createRailPanel(),

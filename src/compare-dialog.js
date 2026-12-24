@@ -1,27 +1,51 @@
 import { bbLink } from './bbcode.js';
 import {
+	addListedToCompare,
 	changeCompareSort,
 	COMPARE_COLUMNS,
 	comparedItems,
 	compareSelection,
 	compareSort,
 	compareValue,
+	clearCompare,
+	detailsPageItem,
 	moveCompared,
 	toggleCompare,
 } from './compare.js';
 import { fetchDetails } from './details.js';
-import { makeDialog, makeDialogButton, setControlLabel } from './dom.js';
+import { makeDialog, makeDialogButton, setControlDisabled, setControlLabel } from './dom.js';
 import { icon } from './icons.js';
+import { listedItems } from './listing.js';
 import { ITEM_URL_PREFIX } from './steam.js';
 
 let compareDialog = null;
 let compareBody = null;
+let addAll = null;
+let clear = null;
 // The row being dragged. Rendering would replace it, so it waits for the drop.
 let draggedRow = null;
 
-// One row per item, one column per fact; details arrive in batches.
+// One row per item, one column per fact; details arrive in batches. The
+// buttons above the table manage the set.
+function toolbar() {
+	const row = document.createElement('div');
+	row.className = 'swh-dialog-row';
+	addAll = makeDialogButton('compare-add-all', 'Add All Listed', () => {
+		addListedToCompare(listedItems);
+		openCompare();
+	});
+	clear = makeDialogButton('compare-clear', 'Clear', () => {
+		clearCompare();
+		renderCompare();
+	});
+	row.append(addAll, clear);
+	return row;
+}
+
 function renderCompare(progress = '') {
 	if (draggedRow) return;
+	setControlDisabled(addAll, listedItems.length === 0);
+	setControlDisabled(clear, compareSelection.size === 0);
 	const focusKey = compareBody.contains(document.activeElement) ? document.activeElement.dataset.key : null;
 	const table = document.createElement('table');
 	table.className = 'swh-compare-table';
@@ -39,6 +63,16 @@ function renderCompare(progress = '') {
 	table.append(head, rows);
 	compareBody.replaceChildren(table, progress);
 	if (focusKey) compareBody.querySelector(`[data-key="${focusKey}"]`)?.focus();
+}
+
+// Adds the current item of a single-item page to the comparison and opens it.
+export function addDetailsItemToCompare() {
+	const item = detailsPageItem();
+	if (item && !compareSelection.has(item.id)) {
+		compareSelection.set(item.id, item);
+		openCompare();
+	}
+	return item;
 }
 
 function columnHeader(column) {
@@ -148,6 +182,6 @@ export function createCompareDialog() {
 	compareDialog = makeDialog('compare-items', 'Compare Items', 'Close the comparison').dialog;
 	compareBody = document.createElement('div');
 	compareBody.className = 'swh-dialog-body';
-	compareDialog.append(compareBody);
+	compareDialog.append(toolbar(), compareBody);
 	return compareDialog;
 }

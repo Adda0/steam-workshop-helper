@@ -1,7 +1,7 @@
 import { subscribeToListedItems } from './bulk-subscribe.js';
 import { collectedPages, collectPages, forgetCollected } from './collect.js';
 import { openCollection } from './collection-tools.js';
-import { openCompare } from './compare-dialog.js';
+import { addDetailsItemToCompare, openCompare } from './compare-dialog.js';
 import { COPY_FORMATS } from './copy-formats.js';
 import { setControlLabel } from './dom.js';
 import { applyFilter } from './filter-pass.js';
@@ -216,6 +216,7 @@ export function createRailPanel() {
 		makeRailButton('resume', 'resume', resumeReview),
 		makeRailButton('notInterested', 'reject', openNotInterested),
 		makeRailButton('compare', 'compare', openCompare),
+		makeRailButton('itemCompare', 'compare', addDetailsItemToCompare),
 		makeRailButton('notes', 'note', openNotes),
 		makeRailButton('hideRules', 'hide', openHideRules),
 		makeRailButton('collection', 'pages', openCollection),
