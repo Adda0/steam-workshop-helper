@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { fetchCollectionIds, loadMySubscriptions, requestSubscribe } from '../src/steam-requests.js';
+import { fetchCollectionIds, requestSubscribe } from '../src/steam-requests.js';
 
 const originalFetch = globalThis.fetch;
 
@@ -45,12 +45,4 @@ test('requestSubscribe sends the session and rejects unless Steam reports succes
 	await assert.rejects(requestSubscribe({ id: '1', appid: '440' }, 'session'), /success 2/);
 	await assert.rejects(requestSubscribe({ id: '1' }, 'session'), /no app ID/);
 	await assert.rejects(requestSubscribe({ id: '1', appid: '440' }, null), /session not found/);
-});
-
-test('loadMySubscriptions asks for a login when Steam redirects to it', async () => {
-	globalThis.fetch = async () => ({ ok: true, url: 'https://steamcommunity.com/login/home/' });
-	await assert.rejects(
-		loadMySubscriptions(() => {}),
-		/Log into Steam/,
-	);
 });

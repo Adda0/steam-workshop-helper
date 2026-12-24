@@ -188,39 +188,6 @@
     }
     return [...new Set(ids)];
   }
-  async function loadMySubscriptions(report) {
-    const items = [];
-    const seen = /* @__PURE__ */ new Set();
-    for (let page = 1; page <= 100; page++) {
-      report(`Loading subscribed items, page ${page}…`);
-      const response = await fetch(
-        `https://steamcommunity.com/my/myworkshopfiles/?browsefilter=mysubscriptions&p=${page}`,
-        {
-          credentials: "same-origin"
-        }
-      );
-      if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
-      if (response.url && new URL(response.url).pathname.startsWith("/login"))
-        throw new Error("Log into Steam in this browser first.");
-      const doc = new DOMParser().parseFromString(await response.text(), "text/html");
-      const cards = doc.querySelectorAll(".workshopItem, .workshopItemSubscription");
-      let added = 0;
-      for (const card of cards) {
-        const link = card.querySelector("a.ugc[data-publishedfileid]");
-        const id = link?.dataset.publishedfileid;
-        if (!id || seen.has(id)) continue;
-        seen.add(id);
-        items.push({
-          id,
-          title: card.querySelector(".workshopItemTitle")?.textContent.trim() || id,
-          appid: link.dataset.appid || ""
-        });
-        added++;
-      }
-      if (added === 0) break;
-    }
-    return items;
-  }
   async function fetchChangelog(id) {
     const response = await fetch(`https://steamcommunity.com/sharedfiles/filedetails/changelog/${id}`);
     if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
@@ -2986,6 +2953,67 @@ ${text}`;
     body.append(pasteText, collectionLabel, start, pasteStatus);
     pasteDialog.append(body);
     return pasteDialog;
+  }
+
+  // src/subscription-loader.js
+  var LIST_URL = "https://steamcommunity.com/my/myworkshopfiles/?browsefilter=mysubscriptions&numperpage=30";
+  function hasMorePages(pagingText) {
+    const numbers = (pagingText.match(/\d+(?:[.,\s]\d{3}(?!\d))*/g) ?? []).map((number) => Number(number.replace(/\D/g, ""))).sort((a, b) => b - a);
+    return numbers.length === 3 ? numbers[0] > numbers[1] : null;
+  }
+  async function collectPages2(readPage) {
+    const items = /* @__PURE__ */ new Map();
+    let more = null;
+    for (let page = 1; more !== false; page++) {
+      const read = await readPage(page);
+      const known = items.size;
+      for (const item of read.items) items.set(item.id, item);
+      if (items.size === known) {
+        if (page === 1) throw new Error("Steam listed no subscribed items.");
+        if (more)
+          throw new Error(`Steam listed no items on page ${page}, but there should be more. Try again later.`);
+        break;
+      }
+      more = read.more;
+    }
+    return [...items.values()];
+  }
+  function subscriptionItem(row) {
+    const id = row.id.replace("Subscription", "");
+    const handler = row.querySelector('[onclick*="UnsubscribeItem"]')?.getAttribute("onclick") ?? "";
+    return {
+      id,
+      title: row.querySelector(".workshopItemTitle")?.textContent.trim() || id,
+      appid: /UnsubscribeItem\(\s*['"]?\d+['"]?\s*,\s*['"]?(\d+)/.exec(handler)?.[1] ?? ""
+    };
+  }
+  async function readSubscriptionsPage(page) {
+    const response = await fetch(`${LIST_URL}&p=${page}`, { credentials: "same-origin" });
+    if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
+    if (response.url && new URL(response.url).pathname.startsWith("/login"))
+      throw new Error("Log into Steam in this browser first.");
+    const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+    return {
+      items: [...doc.querySelectorAll('.workshopItemSubscription[id^="Subscription"]')].map(subscriptionItem),
+      more: hasMorePages(doc.querySelector(".workshopBrowsePagingInfo")?.textContent ?? "")
+    };
+  }
+  async function addMissingApps(items, report) {
+    const incomplete = items.filter((item) => !item.appid);
+    try {
+      await fetchDetails(incomplete, report);
+    } catch (error) {
+      console.error("[HideSubscribed] loading the apps of subscriptions failed:", error);
+    }
+    for (const item of incomplete) item.appid = String(itemDetails.get(item.id)?.consumer_app_id ?? "");
+  }
+  async function loadMySubscriptions(report) {
+    const items = await collectPages2((page) => {
+      report(`Loading subscribed items, page ${page}…`);
+      return readSubscriptionsPage(page);
+    });
+    await addMissingApps(items, report);
+    return items;
   }
 
   // src/subscriptions.js

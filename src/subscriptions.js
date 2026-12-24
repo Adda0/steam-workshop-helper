@@ -1,14 +1,9 @@
 import { lastBulk, saveLastBulk } from './bulk-subscribe.js';
 import { fetchDetails, itemDetails } from './details.js';
 import { makeDialog, makeDialogButton, setText } from './dom.js';
-import {
-	fetchChangelog,
-	loadMySubscriptions,
-	requestSubscribe,
-	requestUnsubscribe,
-	steamSessionId,
-} from './steam-requests.js';
+import { fetchChangelog, requestSubscribe, requestUnsubscribe, steamSessionId } from './steam-requests.js';
 import { ITEM_URL_PREFIX } from './steam.js';
+import { loadMySubscriptions } from './subscription-loader.js';
 import {
 	addSubscriptions,
 	availableSubscriptions,
