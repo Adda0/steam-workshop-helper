@@ -1,3 +1,7 @@
+// Scratch trees under .workspaces/ and .tmp/ are ignored user-wide; eslint
+// does not read the global git ignore, so they are excluded here.
+const ignores = { ignores: ['.workspaces/**', '.tmp/**'] };
+
 const rules = {
 	'no-undef': 'error',
 	'no-unused-vars': 'warn',
@@ -29,8 +33,8 @@ const browserGlobals = {
 	GM_getValue: 'readonly',
 	GM_setValue: 'readonly',
 };
-
 export default [
+	ignores,
 	{
 		files: ['**/*.user.js'],
 		languageOptions: {
