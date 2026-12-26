@@ -1,3 +1,4 @@
+import { createActiveProfileDialog, openActiveProfile } from './active-profile-dialog.js';
 import { subscribeToListedItems } from './bulk-subscribe.js';
 import { collectPages, forgetCollected } from './collect.js';
 import { createCollectionDialog, openCollection } from './collection-tools.js';
@@ -10,6 +11,7 @@ import { createHideRulesDialog, openHideRules } from './hide-rules.js';
 import { icon } from './icons.js';
 import { createNoteEditor, createNotesDialog, openNoteEditor, openNotes } from './item-notes.js';
 import { changeCollectCount, copyListedItems, openListedItems } from './list-actions.js';
+import { createManagerExportDialog, openManagerExport } from './manager-export.js';
 import { createNotInterestedDialog, openNotInterested } from './not-interested-dialog.js';
 import { IS_PAGED_LIST, ITEM_SUBSCRIBE_SELECTOR } from './page.js';
 import { ui } from './panel-parts.js';
@@ -224,6 +226,18 @@ function createToolButtons() {
 		openCollection,
 	);
 	ui.collectionButton.textContent = 'Collection';
+	ui.managerExportButton = makeListButton(
+		'manager-export',
+		'Copy listed RimWorld items for RimStack or RimSort',
+		() => openManagerExport(),
+	);
+	ui.managerExportButton.textContent = 'Copy for Mod Manager';
+	ui.activeProfileButton = makeListButton(
+		'active-profile',
+		'Import a RimWorld active-list snapshot',
+		openActiveProfile,
+	);
+	ui.activeProfileButton.textContent = 'Import Active List';
 	return [
 		ui.notInterestedButton,
 		ui.compareButton,
@@ -231,6 +245,8 @@ function createToolButtons() {
 		ui.hideRulesButton,
 		ui.subsButton,
 		ui.collectionButton,
+		ui.managerExportButton,
+		ui.activeProfileButton,
 	];
 }
 
@@ -378,6 +394,12 @@ function createItemSubscribeButton() {
 	return ui.itemSubscribeButton;
 }
 
+function createItemActiveStatus() {
+	ui.itemActiveStatus = makeControl('div', 'item-active-status');
+	ui.itemActiveStatus.style.cssText = 'color: #a4d7f5; font-size: 12px; white-space: normal;';
+	return ui.itemActiveStatus;
+}
+
 function createItemCompareButton() {
 	ui.itemCompareButton = makeListButton('item-compare', 'Add this item to the comparison', addDetailsItemToCompare);
 	ui.itemCompareButton.style.cssText = LIST_BUTTON_STYLE;
@@ -434,6 +456,7 @@ export function createFloatingPanel() {
 		createItemSubscribeButton(),
 		createItemCompareButton(),
 		createItemActions(),
+		createItemActiveStatus(),
 		...createItemReplacements(),
 		...createItemCompatibility(),
 		createReviewRow(),
@@ -450,6 +473,8 @@ export function createFloatingPanel() {
 		createHideRulesDialog(),
 		createCollectionDialog(),
 		createSubscriptionsDialog(),
+		createManagerExportDialog(),
+		createActiveProfileDialog(),
 		style,
 	);
 	document.body.appendChild(ui.panel);

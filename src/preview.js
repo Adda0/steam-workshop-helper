@@ -1,3 +1,4 @@
+import { activeListStatus } from './active-profile-status.js';
 import { bbLink, renderBBCode } from './bbcode.js';
 import { createPreviewCompatibility } from './compatibility-reports.js';
 import { DETAILS_BATCH, fetchDetails, itemDetails } from './details.js';
@@ -173,6 +174,7 @@ export function updatePreview() {
 		previewParts.description.textContent = '';
 		updatePreviewReplacements(previewParts.replacements, '');
 		previewParts.compatibility.update('');
+		setText(previewParts.activeStatus, '');
 		previewParts.image.removeAttribute('src');
 		previewParts.page.removeAttribute('href');
 		previewParts.next.disabled = true;
@@ -187,6 +189,7 @@ export function updatePreview() {
 	const rimworldId = String(appid) === RIMWORLD_APP_ID ? item.id : '';
 	updatePreviewReplacements(previewParts.replacements, rimworldId);
 	previewParts.compatibility.update(rimworldId);
+	setText(previewParts.activeStatus, activeListStatus(rimworldId, isKnownSubscribed(item.id)));
 
 	const {
 		title,
@@ -386,6 +389,7 @@ export function createPreview() {
 		description: makePart('div', 'description'),
 		required: makePart('div', 'required'),
 		replacements: makePart('div', 'replacements'),
+		activeStatus: makePart('div', 'active-status'),
 		compatibility: createPreviewCompatibility(),
 		previous: makeDialogButton('preview-previous', 'Previous', previousPreview),
 		subscribe: makeDialogButton('preview-subscribe', 'Subscribe', () => subscribeFromPreview()),
@@ -454,6 +458,7 @@ export function createPreview() {
 		meta,
 		replacements,
 		previewParts.compatibility.control,
+		previewParts.activeStatus,
 		requiredBox,
 		description,
 	);

@@ -149,6 +149,19 @@ and known conflicts in [RimSort Community Rules](https://github.com/RimSort/Comm
 It includes nested collections, distinguishes required DLC from Workshop dependencies, and says when metadata is missing.
 The databases are loaded on demand, matched locally, and never change subscriptions or the load order.
 
+## Mod manager handoff
+
+For RimWorld pages, **Copy for Mod Manager** copies the listed items (or the compared items, or the kept items of a
+finished review) as a mod list that [RimSort](https://github.com/RimSort/RimSort) and
+[RimStack](https://github.com/AdamChlupacek/RimStack) can import: each line is `Name [package.id][Workshop URL]`.
+Package IDs are not on the Workshop page; they come from the RimSort Steam Workshop Database, loaded on demand.
+Items without a known package ID are reported and skipped.
+
+**Import Active List** pastes or loads a RimWorld active-mod list (RimSort/RimStack text lists, `ModsConfig.xml`, or
+RimSort JSON) and remembers it as a snapshot. Items whose package ID or Workshop ID appears in the snapshot get an
+**Active in imported list** badge on cards, in the preview, and next to the subscribe button on item pages. Both
+features are read-only: they never change subscriptions or any mod manager's load order.
+
 ## My subscriptions
 
 **Subscriptions (N)** loads your own subscribed items from your Steam workshop pages and caches them with titles.

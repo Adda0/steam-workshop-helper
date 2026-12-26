@@ -229,6 +229,8 @@ export function createRailPanel() {
 		makeRailButton('subscriptions', 'subscribe', openSubscriptions),
 		makeRailButton('subscribe', 'subscribe', subscribeToListedItems),
 		makeRailButton('copy', 'copy', copyListedItems),
+		makeRailButton('managerExport', 'copy', () => ui.managerExportButton.click()),
+		makeRailButton('activeProfile', 'pages', () => ui.activeProfileButton.click()),
 		makeRailButton('copyConfig', 'settings', (event) => openConfig(event.currentTarget, 'copy')),
 		makeRailButton('viewConfig', 'sort', (event) => openConfig(event.currentTarget, 'view')),
 		makeRailButton('collectConfig', 'pages', (event) => openConfig(event.currentTarget, 'pages')),

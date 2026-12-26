@@ -246,6 +246,16 @@ export const PANEL_CSS = `
 			#hide-subscribed-container .swh-compatibility > div + div {
 				margin-top: 8px;
 			}
+			#hide-subscribed-item-active-status:not(:empty),
+			#hide-subscribed-preview-active-status:not(:empty) {
+				color: #a4d7f5;
+				font-size: 12px;
+				white-space: normal;
+			}
+			#hide-subscribed-container[data-panel-mode="rail"] #hide-subscribed-item-active-status {
+				width: 70px;
+				font-size: 10px;
+			}
 			#hide-subscribed-preview-screenshots {
 				align-self: center;
 				color: #8f98a0;

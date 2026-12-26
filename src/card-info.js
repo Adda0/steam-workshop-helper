@@ -1,6 +1,8 @@
+import { activeListMatch } from './active-profile-status.js';
 import { itemDetails } from './details.js';
 import { itemNotes } from './item-notes.js';
 import { COMPACT_NUMBER, FULL_NUMBER } from './number-formats.js';
+import { RIMWORLD_APP_ID } from './replacements.js';
 import { settings } from './settings.js';
 import { trackedTitles } from './tracked-collections.js';
 import { itemVersions, matchesVersion, version } from './versions.js';
@@ -73,6 +75,8 @@ function noteLines(item) {
 			title: collections.join('\n'),
 		});
 	}
+	const active = String(item.appid) === RIMWORLD_APP_ID ? activeListMatch(item.id) : '';
+	if (active) lines.push({ className: 'swh-note-badge', text: active, title: 'Imported active-list snapshot' });
 	const note = itemNotes.get(item.id);
 	if (note) {
 		const tags = (note.tags ?? []).map((tag) => `#${tag}`).join(' ');

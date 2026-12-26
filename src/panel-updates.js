@@ -1,3 +1,4 @@
+import { activeListStatus } from './active-profile-status.js';
 import { subscribeNotice, subscribeProgress, subscribing } from './bulk-subscribe.js';
 import { collectedPages, collecting, collectNotice, collectProgress } from './collect.js';
 import { compareSelection, detailsPageItem } from './compare.js';
@@ -10,7 +11,7 @@ import { icon } from './icons.js';
 import { itemNotes } from './item-notes.js';
 import { knownItems, listedItems } from './listing.js';
 import { isRejected, notInterested } from './not-interested.js';
-import { IS_DETAILS_PAGE, IS_PAGED_LIST, ITEM_SUBSCRIBE_SELECTOR, IS_USER_LIST } from './page.js';
+import { IS_DETAILS_PAGE, IS_PAGED_LIST, ITEM_SUBSCRIBE_SELECTOR, IS_USER_LIST, pageAppId } from './page.js';
 import { railButtons, ui } from './panel-parts.js';
 import { updateItemReplacements } from './replacement-suggestions.js';
 import { RIMWORLD_APP_ID } from './replacements.js';
@@ -109,6 +110,15 @@ export function updateRailButtons() {
 	setControlDisabled(railButtons.subscribe, ui.subscribeAllButton.disabled);
 	setControlLabel(railButtons.copy, ui.copyButton.textContent);
 	setControlDisabled(railButtons.copy, ui.copyButton.disabled || listedItems.length === 0);
+	setControlLabel(railButtons.managerExport, 'Copy for Mod Manager');
+	setControlLabel(railButtons.activeProfile, 'Import Active List');
+	for (const [control, button] of [
+		[railButtons.managerExport, ui.managerExportButton],
+		[railButtons.activeProfile, ui.activeProfileButton],
+	]) {
+		control.style.display = hasList && !button.hidden ? '' : 'none';
+		setControlDisabled(control, button.disabled);
+	}
 	setControlLabel(
 		railButtons.copyConfig,
 		`Copy options: ${COPY_FORMATS[settings.copyFormat].label}${settings.copyTitles ? ', with titles' : ''}`,
@@ -207,6 +217,11 @@ export function updateStatus(cardCount, subscribedCount, itemCount) {
 	const hasItemButton = updateItemSubscribeButton();
 	const inReview = updateReviewRow();
 	hasList = !(IS_DETAILS_PAGE && cardCount === 0);
+	const rimworld =
+		pageAppId() === RIMWORLD_APP_ID || knownItems.some((item) => String(item.appid) === RIMWORLD_APP_ID);
+	ui.activeProfileButton.hidden = !rimworld;
+	ui.managerExportButton.hidden = !rimworld;
+	setControlDisabled(ui.managerExportButton, !listedItems.some((item) => String(item.appid) === RIMWORLD_APP_ID));
 	const display = hasList || hasItemButton || inReview ? 'flex' : 'none';
 	if (ui.panel.style.display !== display) ui.panel.style.display = display;
 	updateHeader();
@@ -250,12 +265,14 @@ function updateItemSubscribeButton() {
 	if (!steamButton) {
 		updateItemReplacements('');
 		updateItemCompatibility('');
+		setText(ui.itemActiveStatus, '');
 		return false;
 	}
 	const item = detailsPageItem();
 	const rimworldId = String(item?.appid) === RIMWORLD_APP_ID ? item.id : '';
 	updateItemReplacements(rimworldId);
 	updateItemCompatibility(rimworldId);
+	setText(ui.itemActiveStatus, activeListStatus(rimworldId, steamButton.classList.contains('toggled')));
 	const picked = item !== null && compareSelection.has(item.id);
 	const itemDisplay = steamButton ? '' : 'none';
 	if (ui.itemCompareButton.style.display !== itemDisplay) ui.itemCompareButton.style.display = itemDisplay;

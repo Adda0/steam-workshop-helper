@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.25.0
+// @version      2.26.0
 // @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, review one by one, copy or subscribe to listed items across pages; copy Web API details, show them on cards and sort/filter by them, game version included; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -173,8 +173,8 @@
     return fetchInto(itemDetails, (details) => details, items, report2);
   }
   function fetchSummaries(items, report2) {
-    const summary = ({ title, consumer_app_id, time_updated }) => ({ title, consumer_app_id, time_updated });
-    return fetchInto(itemSummaries, summary, items, report2);
+    const summary2 = ({ title, consumer_app_id, time_updated }) => ({ title, consumer_app_id, time_updated });
+    return fetchInto(itemSummaries, summary2, items, report2);
   }
   async function fetchInto(cache, keep, items, report2) {
     const missing = items.filter((item) => !cache.has(item.id));
@@ -957,6 +957,89 @@ ${text2}`;
     hooks.updatePreview();
   }
 
+  // src/active-profile.js
+  var PROFILE_KEY = "activeProfile";
+  var activeProfile = GM_getValue(PROFILE_KEY, null);
+  var activeWorkshopIds = new Set(activeProfile?.workshopIds ?? []);
+  var activePackageMatches = /* @__PURE__ */ new Set();
+  function setActiveProfile(profile) {
+    activeProfile = profile;
+    activeWorkshopIds = new Set(profile?.workshopIds ?? []);
+    GM_setValue(PROFILE_KEY, profile);
+    hooks.applyFilter();
+    hooks.updateReviewButtons();
+  }
+  function matchActivePackages(database) {
+    const wanted = new Set(activeProfile?.packageIds ?? []);
+    activePackageMatches = /* @__PURE__ */ new Set();
+    if (!database) return activePackageMatches;
+    for (const [id, mod] of Object.entries(database)) {
+      const pkg = String(mod?.packageId ?? mod?.packageid ?? "").toLowerCase();
+      if (pkg && wanted.has(pkg)) activePackageMatches.add(id);
+    }
+    return activePackageMatches;
+  }
+  var PACKAGE_ID = /^[a-z0-9][a-z0-9._-]*\.[a-z0-9._-]+$/i;
+  function packageIdToken(token) {
+    const value = token.trim().toLowerCase();
+    return PACKAGE_ID.test(value) && /[a-z]/i.test(value) ? value : null;
+  }
+  function addIds(result, ids) {
+    for (const id of ids) {
+      const pkg = packageIdToken(id);
+      if (pkg) result.packageIds.add(pkg);
+    }
+  }
+  function parseActiveList(text2) {
+    const result = { packageIds: /* @__PURE__ */ new Set(), workshopIds: /* @__PURE__ */ new Set() };
+    const trimmed = text2.trim();
+    if (!trimmed) return result;
+    if (trimmed.startsWith("{")) {
+      try {
+        const json = JSON.parse(trimmed);
+        const mods = json?.activeMods ?? json?.ModsConfigData?.activeMods;
+        const entries = Array.isArray(mods) ? mods : mods?.li ?? [];
+        if (Array.isArray(entries))
+          addIds(
+            result,
+            entries.map((entry2) => String(entry2))
+          );
+        return result;
+      } catch {
+        return result;
+      }
+    }
+    for (const match of trimmed.matchAll(/packageid\s*:\s*([a-z0-9._-]+)/gi)) {
+      const pkg = packageIdToken(match[1]);
+      if (pkg) result.packageIds.add(pkg);
+    }
+    for (const match of trimmed.matchAll(/\[([a-z0-9._-]+\.[a-z0-9._-]+)\]/gi)) {
+      const pkg = packageIdToken(match[1]);
+      if (pkg) result.packageIds.add(pkg);
+    }
+    for (const match of trimmed.matchAll(/<li>\s*([^<]+?)\s*<\/li>/gi)) {
+      const pkg = packageIdToken(match[1]);
+      if (pkg) result.packageIds.add(pkg);
+    }
+    for (const line of trimmed.split(/\r?\n/)) {
+      const pkg = packageIdToken(line);
+      if (pkg) result.packageIds.add(pkg);
+    }
+    for (const match of trimmed.matchAll(/filedetails\/\?id=(\d+)/g)) result.workshopIds.add(match[1]);
+    return result;
+  }
+
+  // src/active-profile-status.js
+  function activeListMatch(id) {
+    if (activeWorkshopIds.has(id)) return "In active-list export";
+    if (activePackageMatches.has(id)) return "Package in active list";
+    return "";
+  }
+  function activeListStatus(id, subscribed) {
+    if (!id || !activeProfile) return "";
+    return activeListMatch(id) || (subscribed ? "Subscribed · no active-list match" : "No active-list match");
+  }
+
   // src/public-data.js
   function publicDataset(url, parse) {
     let data;
@@ -1155,10 +1238,10 @@ ${text2}`;
     const control = document.createElement("details");
     control.id = "hide-subscribed-preview-compatibility";
     control.hidden = true;
-    const summary = document.createElement("summary");
-    summary.textContent = "Compatibility Reports";
+    const summary2 = document.createElement("summary");
+    summary2.textContent = "Compatibility Reports";
     const reports = makeReports();
-    control.append(summary, reports.body);
+    control.append(summary2, reports.body);
     let itemId3 = "";
     control.addEventListener("toggle", () => {
       if (control.open) reports.show(itemId3);
@@ -1890,6 +1973,16 @@ ${text2}`;
       );
     }
   }
+  function createManagerExportDialog() {
+    managerDialog = makeDialog("manager-export", "Export to Mod Manager", "Close the manager export").dialog;
+    managerBody = document.createElement("div");
+    managerBody.className = "swh-dialog-body";
+    managerDialog.append(managerBody);
+    managerDialog.addEventListener("close", () => {
+      ++managerGeneration;
+    });
+    return managerDialog;
+  }
 
   // src/review.js
   var reviewChoice = null;
@@ -2194,6 +2287,7 @@ ${text2}`;
       previewParts.description.textContent = "";
       updatePreviewReplacements(previewParts.replacements, "");
       previewParts.compatibility.update("");
+      setText(previewParts.activeStatus, "");
       previewParts.image.removeAttribute("src");
       previewParts.page.removeAttribute("href");
       previewParts.next.disabled = true;
@@ -2208,6 +2302,7 @@ ${text2}`;
     const rimworldId = String(appid) === RIMWORLD_APP_ID ? item.id : "";
     updatePreviewReplacements(previewParts.replacements, rimworldId);
     previewParts.compatibility.update(rimworldId);
+    setText(previewParts.activeStatus, activeListStatus(rimworldId, isKnownSubscribed(item.id)));
     const {
       title,
       body,
@@ -2377,6 +2472,7 @@ ${text2}`;
       description: makePart("div", "description"),
       required: makePart("div", "required"),
       replacements: makePart("div", "replacements"),
+      activeStatus: makePart("div", "active-status"),
       compatibility: createPreviewCompatibility(),
       previous: makeDialogButton("preview-previous", "Previous", previousPreview),
       subscribe: makeDialogButton("preview-subscribe", "Subscribe", () => subscribeFromPreview()),
@@ -2446,6 +2542,7 @@ ${text2}`;
       meta,
       replacements,
       previewParts.compatibility.control,
+      previewParts.activeStatus,
       requiredBox,
       description
     );
@@ -2641,6 +2738,8 @@ ${text2}`;
         title: collections.join("\n")
       });
     }
+    const active = String(item.appid) === RIMWORLD_APP_ID ? activeListMatch(item.id) : "";
+    if (active) lines2.push({ className: "swh-note-badge", text: active, title: "Imported active-list snapshot" });
     const note = itemNotes.get(item.id);
     if (note) {
       const tags = (note.tags ?? []).map((tag) => `#${tag}`).join(" ");
@@ -2906,6 +3005,15 @@ ${text2}`;
     setControlDisabled(railButtons.subscribe, ui.subscribeAllButton.disabled);
     setControlLabel(railButtons.copy, ui.copyButton.textContent);
     setControlDisabled(railButtons.copy, ui.copyButton.disabled || listedItems.length === 0);
+    setControlLabel(railButtons.managerExport, "Copy for Mod Manager");
+    setControlLabel(railButtons.activeProfile, "Import Active List");
+    for (const [control, button] of [
+      [railButtons.managerExport, ui.managerExportButton],
+      [railButtons.activeProfile, ui.activeProfileButton]
+    ]) {
+      control.style.display = hasList && !button.hidden ? "" : "none";
+      setControlDisabled(control, button.disabled);
+    }
     setControlLabel(
       railButtons.copyConfig,
       `Copy options: ${COPY_FORMATS[settings.copyFormat].label}${settings.copyTitles ? ", with titles" : ""}`
@@ -2996,6 +3104,10 @@ ${text2}`;
     const hasItemButton = updateItemSubscribeButton();
     const inReview = updateReviewRow();
     hasList = !(IS_DETAILS_PAGE && cardCount === 0);
+    const rimworld = pageAppId() === RIMWORLD_APP_ID || knownItems.some((item) => String(item.appid) === RIMWORLD_APP_ID);
+    ui.activeProfileButton.hidden = !rimworld;
+    ui.managerExportButton.hidden = !rimworld;
+    setControlDisabled(ui.managerExportButton, !listedItems.some((item) => String(item.appid) === RIMWORLD_APP_ID));
     const display = hasList || hasItemButton || inReview ? "flex" : "none";
     if (ui.panel.style.display !== display) ui.panel.style.display = display;
     updateHeader();
@@ -3032,12 +3144,14 @@ ${text2}`;
     if (!steamButton) {
       updateItemReplacements("");
       updateItemCompatibility("");
+      setText(ui.itemActiveStatus, "");
       return false;
     }
     const item = detailsPageItem();
     const rimworldId = String(item?.appid) === RIMWORLD_APP_ID ? item.id : "";
     updateItemReplacements(rimworldId);
     updateItemCompatibility(rimworldId);
+    setText(ui.itemActiveStatus, activeListStatus(rimworldId, steamButton.classList.contains("toggled")));
     const picked = item !== null && compareSelection.has(item.id);
     const itemDisplay = steamButton ? "" : "none";
     if (ui.itemCompareButton.style.display !== itemDisplay) ui.itemCompareButton.style.display = itemDisplay;
@@ -3301,6 +3415,90 @@ ${text2}`;
     return isId(id) ? `https://store.steampowered.com/app/${id}` : "";
   }
 
+  // src/active-profile-dialog.js
+  var profileDialog = null;
+  var profileText = null;
+  var profileFile = null;
+  var profileStatus = null;
+  function summary(profile, matches) {
+    if (!profile) return "No active mod list imported.";
+    return `${profile.packageIds.length} package IDs; ${profile.workshopIds.length} explicit Workshop references. ${matches.size} unique package-ID ${matches.size === 1 ? "match" : "matches"} in the Steam Workshop database.`;
+  }
+  async function importProfile() {
+    const text2 = profileText.value.trim() || await profileFile.files[0]?.text();
+    if (!text2) {
+      setText(
+        profileStatus,
+        "Nothing to import; the previous list was kept. Paste a list or choose a local file first."
+      );
+      return;
+    }
+    const parsed = parseActiveList(text2);
+    if (parsed.packageIds.size === 0 && parsed.workshopIds.size === 0) {
+      setText(profileStatus, "No package IDs or Workshop references found; the previous list was kept.");
+      return;
+    }
+    const button = profileDialog.querySelector("#hide-subscribed-active-profile-import");
+    button.disabled = true;
+    setText(profileStatus, "Loading the Steam Workshop database for package-ID matching…");
+    try {
+      setActiveProfile({ at: Date.now(), packageIds: [...parsed.packageIds], workshopIds: [...parsed.workshopIds] });
+      const matches = matchActivePackages(await loadSteamWorkshopDatabase());
+      setText(profileStatus, summary(activeProfile, matches));
+    } catch (error) {
+      console.error("[HideSubscribed] loading the Steam Workshop database failed:", error);
+      setText(
+        profileStatus,
+        "The list was imported, but package-ID lookup failed; explicit Workshop references are available."
+      );
+    } finally {
+      button.disabled = false;
+    }
+  }
+  function openActiveProfile() {
+    profileText.value = "";
+    profileFile.value = "";
+    setText(profileStatus, summary(activeProfile, activePackageMatches));
+    profileDialog.showModal();
+    profileText.focus();
+  }
+  function createActiveProfileDialog() {
+    profileDialog = makeDialog("active-profile", "Import Active List", "Close").dialog;
+    const body = document.createElement("div");
+    body.className = "swh-dialog-body";
+    profileText = document.createElement("textarea");
+    profileText.id = "hide-subscribed-active-profile-text";
+    profileText.rows = 10;
+    profileText.style.width = "100%";
+    profileFile = document.createElement("input");
+    profileFile.id = "hide-subscribed-active-profile-file";
+    profileFile.type = "file";
+    profileFile.addEventListener("change", async () => {
+      try {
+        profileText.value = await profileFile.files[0]?.text();
+      } catch {
+        setText(profileStatus, "Reading the selected file failed; the previous list was kept.");
+      }
+    });
+    const controls = document.createElement("div");
+    controls.className = "swh-dialog-row";
+    controls.append(
+      makeDialogButton("active-profile-import", "Import Active List", importProfile),
+      makeDialogButton("active-profile-clear", "Clear Imported List", () => {
+        setActiveProfile(null);
+        matchActivePackages(null);
+        profileText.value = "";
+        profileFile.value = "";
+        setText(profileStatus, summary(null, /* @__PURE__ */ new Set()));
+      })
+    );
+    profileStatus = document.createElement("div");
+    profileStatus.id = "hide-subscribed-active-profile-status";
+    body.append(profileText, profileFile, controls, profileStatus);
+    profileDialog.append(body);
+    return profileDialog;
+  }
+
   // src/collection-readiness-view.js
   function report(box, text2) {
     const line = document.createElement("div");
@@ -3418,10 +3616,10 @@ ${text2}`;
   var STALE_DAYS = 365;
   function openCollection() {
     const missing = knownItems.filter((item) => !item.subscribed);
-    const summary = document.createElement("div");
-    summary.textContent = `You have ${knownItems.length - missing.length} of ${knownItems.length} items in this collection.`;
+    const summary2 = document.createElement("div");
+    summary2.textContent = `You have ${knownItems.length - missing.length} of ${knownItems.length} items in this collection.`;
     collectionBody.replaceChildren(
-      summary,
+      summary2,
       ...resultSection("collection-size", "Compute Missing Size", (box) => setText(box, missingSizeText(missing))),
       ...resultSection("collection-health", "Check Health", renderHealth),
       ...readinessSection(),
@@ -4013,9 +4211,9 @@ ${text2}`;
     );
   }
   function loadSection(report2) {
-    const summary = document.createElement("div");
+    const summary2 = document.createElement("div");
     const loaded = Boolean(mySubs?.fetchedAt);
-    summary.textContent = loaded ? `${mySubs.items.length} subscribed items, loaded ${new Date(mySubs.fetchedAt).toLocaleString()} and kept up to date since.` : `Your subscribed items have not been loaded yet; ${mySubs?.items.length ?? 0} are known so far.`;
+    summary2.textContent = loaded ? `${mySubs.items.length} subscribed items, loaded ${new Date(mySubs.fetchedAt).toLocaleString()} and kept up to date since.` : `Your subscribed items have not been loaded yet; ${mySubs?.items.length ?? 0} are known so far.`;
     const refresh = makeDialogButton("subs-refresh", loaded ? "Reload From Steam" : "Load From Steam", async () => {
       refresh.disabled = true;
       try {
@@ -4028,7 +4226,7 @@ ${text2}`;
         refresh.disabled = false;
       }
     });
-    return [summary, refresh];
+    return [summary2, refresh];
   }
   function undoSection(report2) {
     const section = document.createElement("div");
@@ -4504,6 +4702,8 @@ ${text2}`;
       makeRailButton("subscriptions", "subscribe", openSubscriptions),
       makeRailButton("subscribe", "subscribe", subscribeToListedItems),
       makeRailButton("copy", "copy", copyListedItems),
+      makeRailButton("managerExport", "copy", () => ui.managerExportButton.click()),
+      makeRailButton("activeProfile", "pages", () => ui.activeProfileButton.click()),
       makeRailButton("copyConfig", "settings", (event) => openConfig(event.currentTarget, "copy")),
       makeRailButton("viewConfig", "sort", (event) => openConfig(event.currentTarget, "view")),
       makeRailButton("collectConfig", "pages", (event) => openConfig(event.currentTarget, "pages"))
@@ -4784,6 +4984,16 @@ ${text2}`;
 			}
 			#hide-subscribed-container .swh-compatibility > div + div {
 				margin-top: 8px;
+			}
+			#hide-subscribed-item-active-status:not(:empty),
+			#hide-subscribed-preview-active-status:not(:empty) {
+				color: #a4d7f5;
+				font-size: 12px;
+				white-space: normal;
+			}
+			#hide-subscribed-container[data-panel-mode="rail"] #hide-subscribed-item-active-status {
+				width: 70px;
+				font-size: 10px;
 			}
 			#hide-subscribed-preview-screenshots {
 				align-self: center;
@@ -5274,13 +5484,27 @@ ${text2}`;
       openCollection
     );
     ui.collectionButton.textContent = "Collection";
+    ui.managerExportButton = makeListButton(
+      "manager-export",
+      "Copy listed RimWorld items for RimStack or RimSort",
+      () => openManagerExport()
+    );
+    ui.managerExportButton.textContent = "Copy for Mod Manager";
+    ui.activeProfileButton = makeListButton(
+      "active-profile",
+      "Import a RimWorld active-list snapshot",
+      openActiveProfile
+    );
+    ui.activeProfileButton.textContent = "Import Active List";
     return [
       ui.notInterestedButton,
       ui.compareButton,
       ui.notesButton,
       ui.hideRulesButton,
       ui.subsButton,
-      ui.collectionButton
+      ui.collectionButton,
+      ui.managerExportButton,
+      ui.activeProfileButton
     ];
   }
   function createCopyRow() {
@@ -5413,6 +5637,11 @@ ${text2}`;
     ui.itemSubscribeButton.style.cssText = LIST_BUTTON_STYLE;
     return ui.itemSubscribeButton;
   }
+  function createItemActiveStatus() {
+    ui.itemActiveStatus = makeControl("div", "item-active-status");
+    ui.itemActiveStatus.style.cssText = "color: #a4d7f5; font-size: 12px; white-space: normal;";
+    return ui.itemActiveStatus;
+  }
   function createItemCompareButton() {
     ui.itemCompareButton = makeListButton("item-compare", "Add this item to the comparison", addDetailsItemToCompare);
     ui.itemCompareButton.style.cssText = LIST_BUTTON_STYLE;
@@ -5465,6 +5694,7 @@ ${text2}`;
       createItemSubscribeButton(),
       createItemCompareButton(),
       createItemActions(),
+      createItemActiveStatus(),
       ...createItemReplacements(),
       ...createItemCompatibility(),
       createReviewRow(),
@@ -5481,6 +5711,8 @@ ${text2}`;
       createHideRulesDialog(),
       createCollectionDialog(),
       createSubscriptionsDialog(),
+      createManagerExportDialog(),
+      createActiveProfileDialog(),
       style
     );
     document.body.appendChild(ui.panel);
