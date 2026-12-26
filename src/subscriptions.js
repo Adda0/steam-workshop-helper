@@ -1,8 +1,8 @@
 import { lastBulk, saveLastBulk } from './bulk-subscribe.js';
 import { fetchDetails, itemDetails } from './details.js';
 import { makeDialog, makeDialogButton, setText } from './dom.js';
+import { itemLink, makeItemList } from './item-list.js';
 import { fetchChangelog, requestSubscribe, requestUnsubscribe, steamSessionId } from './steam-requests.js';
-import { ITEM_URL_PREFIX } from './steam.js';
 import { loadMySubscriptions } from './subscription-loader.js';
 import {
 	addSubscriptions,
@@ -27,6 +27,8 @@ const NO_SESSION = 'Steam session not found; reload the page.';
 
 // The sections report into the status line at the top of the dialog.
 function renderSubscriptions(status = '') {
+	// Closed while something was loading; opening it renders it again.
+	if (!subsDialog.open) return;
 	const statusText = document.createElement('div');
 	const report = (text) => setText(statusText, text);
 	report(status);
@@ -138,7 +140,7 @@ function updatesSection(report) {
 			box.replaceChildren();
 			report('All current versions marked as seen.');
 		});
-		box.append(...updated.map(updatedRow), markSeen);
+		box.append(makeItemList(updated, updatedRow).box, markSeen);
 	});
 }
 
@@ -168,13 +170,15 @@ function vanishedSection(report) {
 			return;
 		}
 		report(`${vanished.length} subscribed items are gone from the Workshop.`);
-		for (const item of vanished) {
-			const label = document.createElement('span');
-			// The Web API no longer returns these; the cached list kept the title.
-			label.textContent = `${item.title} (${item.id}) — removed or hidden `;
-			box.append(subscribedRow(item, label, `${item.title} — Unsubscribed ✓`));
-		}
+		box.append(makeItemList(vanished, vanishedRow).box);
 	});
+}
+
+function vanishedRow(item) {
+	const label = document.createElement('span');
+	// The Web API no longer returns these; the cached list kept the title.
+	label.textContent = `${item.title} (${item.id}) — removed or hidden `;
+	return subscribedRow(item, label, `${item.title} — Unsubscribed ✓`);
 }
 
 function snapshotsSection(report) {
@@ -264,17 +268,11 @@ function listSection() {
 	const filter = document.createElement('input');
 	filter.id = 'hide-subscribed-subs-filter';
 	filter.placeholder = 'Filter by title…';
-	const list = document.createElement('div');
-	const rows = mySubs.items.map((item) => ({
-		row: subscribedRow(item, itemLink(item.id, item.title), 'Unsubscribed ✓'),
-		title: item.title.toLowerCase(),
-	}));
-	list.append(...rows.map(({ row }) => row));
-	filter.addEventListener('input', () => {
-		const query = filter.value.trim().toLowerCase();
-		for (const { row, title } of rows) row.style.display = title.includes(query) ? '' : 'none';
-	});
-	return [filter, list];
+	const list = makeItemList(mySubs.items, (item) =>
+		subscribedRow(item, itemLink(item.id, item.title), 'Unsubscribed ✓'),
+	);
+	filter.addEventListener('input', () => list.show(filter.value));
+	return [filter, list.box];
 }
 
 function subscribedRow(item, label, doneText) {
@@ -301,17 +299,9 @@ function listRow(...parts) {
 	return row;
 }
 
-function itemLink(id, text) {
-	const link = document.createElement('a');
-	link.href = ITEM_URL_PREFIX + id;
-	link.target = '_blank';
-	link.textContent = text;
-	return link;
-}
-
 export function openSubscriptions() {
-	renderSubscriptions();
 	subsDialog.showModal();
+	renderSubscriptions();
 }
 
 export function createSubscriptionsDialog() {
@@ -319,5 +309,9 @@ export function createSubscriptionsDialog() {
 	subsBody = document.createElement('div');
 	subsBody.className = 'swh-dialog-body';
 	subsDialog.append(subsBody);
+	// The event comes late: the dialog may be open again by then.
+	subsDialog.addEventListener('close', () => {
+		if (!subsDialog.open) subsBody.replaceChildren();
+	});
 	return subsDialog;
 }

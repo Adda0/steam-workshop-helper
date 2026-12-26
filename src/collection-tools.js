@@ -1,8 +1,8 @@
 import { fetchDetails, itemDetails } from './details.js';
 import { makeDialog, makeDialogButton, setText } from './dom.js';
+import { itemLink } from './item-list.js';
 import { knownItems } from './listing.js';
 import { fetchCollectionIds } from './steam-requests.js';
-import { ITEM_URL_PREFIX } from './steam.js';
 import { trackCollection, trackedCollections, untrackCollection } from './tracked-collections.js';
 
 let collectionDialog = null;
@@ -90,10 +90,7 @@ function healthList(label, entries) {
 	heading.textContent = `${label} (${entries.length})`;
 	section.append(heading);
 	for (const { id, title, note } of entries) {
-		const link = document.createElement('a');
-		link.href = ITEM_URL_PREFIX + id;
-		link.target = '_blank';
-		link.textContent = `${title || id}${note ? ` — ${note}` : ''}`;
+		const link = itemLink(id, `${title || id}${note ? ` — ${note}` : ''}`);
 		section.append(document.createElement('br'), link);
 	}
 	return section;

@@ -2468,6 +2468,44 @@ ${text}`;
     abandonBulkSubscribe();
   }
 
+  // src/item-list.js
+  var ROWS_STEP = 100;
+  function itemLink(id, text) {
+    const link = bbLink(ITEM_URL_PREFIX + id);
+    link.textContent = text;
+    return link;
+  }
+  function matchingTitles(items, query) {
+    const wanted = query.trim().toLowerCase();
+    return wanted ? items.filter(({ title }) => title.toLowerCase().includes(wanted)) : items;
+  }
+  function makeItemList(items, makeRow2) {
+    const rows = /* @__PURE__ */ new Map();
+    const box = document.createElement("div");
+    let matches = [];
+    let shown = 0;
+    const more = makeDialogButton(null, "", () => showMore());
+    function rowOf(item) {
+      if (!rows.has(item.id)) rows.set(item.id, makeRow2(item));
+      return rows.get(item.id);
+    }
+    function showMore() {
+      const next = matches.slice(shown, shown + ROWS_STEP);
+      more.before(...next.map(rowOf));
+      shown += next.length;
+      setText(more, `Show More (${matches.length - shown} Left)`);
+      more.style.display = shown < matches.length ? "" : "none";
+    }
+    function show(query) {
+      matches = matchingTitles(items, query);
+      shown = 0;
+      box.replaceChildren(more);
+      showMore();
+    }
+    show("");
+    return { box, show };
+  }
+
   // src/collection-tools.js
   var collectionDialog = null;
   var collectionBody = null;
@@ -2538,10 +2576,7 @@ ${text}`;
     heading.textContent = `${label} (${entries.length})`;
     section.append(heading);
     for (const { id, title, note } of entries) {
-      const link = document.createElement("a");
-      link.href = ITEM_URL_PREFIX + id;
-      link.target = "_blank";
-      link.textContent = `${title || id}${note ? ` — ${note}` : ""}`;
+      const link = itemLink(id, `${title || id}${note ? ` — ${note}` : ""}`);
       section.append(document.createElement("br"), link);
     }
     return section;
@@ -3022,6 +3057,7 @@ ${text}`;
   var NOT_LOADED = "Load your subscriptions from Steam first.";
   var NO_SESSION = "Steam session not found; reload the page.";
   function renderSubscriptions(status = "") {
+    if (!subsDialog.open) return;
     const statusText = document.createElement("div");
     const report = (text) => setText(statusText, text);
     report(status);
@@ -3123,7 +3159,7 @@ ${text}`;
         box.replaceChildren();
         report("All current versions marked as seen.");
       });
-      box.append(...updated.map(updatedRow), markSeen2);
+      box.append(makeItemList(updated, updatedRow).box, markSeen2);
     });
   }
   function updatedRow(item) {
@@ -3151,12 +3187,13 @@ ${text}`;
         return;
       }
       report(`${vanished.length} subscribed items are gone from the Workshop.`);
-      for (const item of vanished) {
-        const label = document.createElement("span");
-        label.textContent = `${item.title} (${item.id}) — removed or hidden `;
-        box.append(subscribedRow(item, label, `${item.title} — Unsubscribed ✓`));
-      }
+      box.append(makeItemList(vanished, vanishedRow).box);
     });
+  }
+  function vanishedRow(item) {
+    const label = document.createElement("span");
+    label.textContent = `${item.title} (${item.id}) — removed or hidden `;
+    return subscribedRow(item, label, `${item.title} — Unsubscribed ✓`);
   }
   function snapshotsSection(report) {
     const box = document.createElement("div");
@@ -3241,17 +3278,12 @@ ${text}`;
     const filter = document.createElement("input");
     filter.id = "hide-subscribed-subs-filter";
     filter.placeholder = "Filter by title…";
-    const list = document.createElement("div");
-    const rows = mySubs.items.map((item) => ({
-      row: subscribedRow(item, itemLink(item.id, item.title), "Unsubscribed ✓"),
-      title: item.title.toLowerCase()
-    }));
-    list.append(...rows.map(({ row }) => row));
-    filter.addEventListener("input", () => {
-      const query = filter.value.trim().toLowerCase();
-      for (const { row, title } of rows) row.style.display = title.includes(query) ? "" : "none";
-    });
-    return [filter, list];
+    const list = makeItemList(
+      mySubs.items,
+      (item) => subscribedRow(item, itemLink(item.id, item.title), "Unsubscribed ✓")
+    );
+    filter.addEventListener("input", () => list.show(filter.value));
+    return [filter, list.box];
   }
   function subscribedRow(item, label, doneText) {
     const unsubscribe = makeDialogButton(null, "Unsubscribe", async () => {
@@ -3275,22 +3307,18 @@ ${text}`;
     row.append(...parts);
     return row;
   }
-  function itemLink(id, text) {
-    const link = document.createElement("a");
-    link.href = ITEM_URL_PREFIX + id;
-    link.target = "_blank";
-    link.textContent = text;
-    return link;
-  }
   function openSubscriptions() {
-    renderSubscriptions();
     subsDialog.showModal();
+    renderSubscriptions();
   }
   function createSubscriptionsDialog() {
     subsDialog = makeDialog("subscriptions-list", "My Subscriptions", "Close subscriptions").dialog;
     subsBody = document.createElement("div");
     subsBody.className = "swh-dialog-body";
     subsDialog.append(subsBody);
+    subsDialog.addEventListener("close", () => {
+      if (!subsDialog.open) subsBody.replaceChildren();
+    });
     return subsDialog;
   }
 
