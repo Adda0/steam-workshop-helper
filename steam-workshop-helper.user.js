@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.24.0
+// @version      2.25.0
 // @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, review one by one, copy or subscribe to listed items across pages; copy Web API details, show them on cards and sort/filter by them, game version included; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -62,8 +62,8 @@
   }
   function cardTitle(card) {
     for (const link of card.querySelectorAll(ITEM_LINK_SELECTOR)) {
-      const text = link.textContent.trim() || link.querySelector("img[alt]")?.alt.trim();
-      if (text) return text.replace(/\s+/g, " ");
+      const text2 = link.textContent.trim() || link.querySelector("img[alt]")?.alt.trim();
+      if (text2) return text2.replace(/\s+/g, " ");
     }
     return "";
   }
@@ -169,14 +169,14 @@
       url: ITEM_URL_PREFIX + item.id
     };
   }
-  function fetchDetails(items, report) {
-    return fetchInto(itemDetails, (details) => details, items, report);
+  function fetchDetails(items, report2) {
+    return fetchInto(itemDetails, (details) => details, items, report2);
   }
-  function fetchSummaries(items, report) {
+  function fetchSummaries(items, report2) {
     const summary = ({ title, consumer_app_id, time_updated }) => ({ title, consumer_app_id, time_updated });
-    return fetchInto(itemSummaries, summary, items, report);
+    return fetchInto(itemSummaries, summary, items, report2);
   }
-  async function fetchInto(cache, keep, items, report) {
+  async function fetchInto(cache, keep, items, report2) {
     const missing = items.filter((item) => !cache.has(item.id));
     for (let start = 0; start < missing.length; start += DETAILS_BATCH) {
       const batch = missing.slice(start, start + DETAILS_BATCH);
@@ -193,7 +193,7 @@
       for (const d of data.publishedfiledetails) {
         if (d.result === 1) cache.set(d.publishedfileid, keep(d));
       }
-      report(`Fetching Details ${Math.min(start + batch.length, missing.length)}/${missing.length}`);
+      report2(`Fetching Details ${Math.min(start + batch.length, missing.length)}/${missing.length}`);
     }
   }
 
@@ -334,16 +334,24 @@
 
   // src/steam-requests.js
   var COLLECTION_API_URL = "https://api.steampowered.com/ISteamRemoteStorage/GetCollectionDetails/v1/";
-  async function fetchCollectionIds(id, depth = 0) {
+  function fetchCollectionIds(id, { strict = false } = {}) {
+    return fetchCollectionChildren(id, strict, 0);
+  }
+  async function fetchCollectionChildren(id, strict, depth) {
     const body = new URLSearchParams({ collectioncount: "1", "publishedfileids[0]": id });
     const response = await fetch(COLLECTION_API_URL, { method: "POST", body });
     if (!response.ok) throw new Error(`GetCollectionDetails answered HTTP ${response.status}`);
     const data = await response.json();
-    const children = data.response?.collectiondetails?.[0]?.children ?? [];
+    const collection = data.response?.collectiondetails?.[0];
+    if (strict && (collection?.result !== 1 || !Array.isArray(collection.children)))
+      throw new Error("Steam did not return this collection");
     const ids = [];
-    for (const child of children) {
+    for (const child of collection?.children ?? []) {
+      if (strict && (typeof child?.publishedfileid !== "string" || !/^[1-9]\d*$/.test(child.publishedfileid) || !Number.isInteger(child.filetype)))
+        throw new Error("Steam returned an incomplete collection item");
       if (child.filetype === 2 && depth < 3)
-        ids.push(...await fetchCollectionIds(child.publishedfileid, depth + 1));
+        ids.push(...await fetchCollectionChildren(child.publishedfileid, strict, depth + 1));
+      else if (strict && child.filetype === 2) throw new Error("Steam collection nesting limit reached");
       else ids.push(child.publishedfileid);
     }
     return [...new Set(ids)];
@@ -352,11 +360,11 @@
     const response = await fetch(`https://steamcommunity.com/sharedfiles/filedetails/changelog/${id}`);
     if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
     const doc = new DOMParser().parseFromString(await response.text(), "text/html");
-    return [...doc.querySelectorAll(".changeLogCtn")].slice(0, 3).map((entry) => {
-      const date = entry.querySelector(".headline")?.textContent.trim() || "";
-      const text = entry.querySelector("p")?.textContent.trim() || entry.textContent.trim();
+    return [...doc.querySelectorAll(".changeLogCtn")].slice(0, 3).map((entry2) => {
+      const date = entry2.querySelector(".headline")?.textContent.trim() || "";
+      const text2 = entry2.querySelector("p")?.textContent.trim() || entry2.textContent.trim();
       return `${date}
-${text}`;
+${text2}`;
     });
   }
   function saysLoggedOut(script) {
@@ -422,8 +430,8 @@ ${text}`;
     subscribing = false;
     subscribeNotice = "";
   }
-  function showSubscribeNotice(text) {
-    subscribeNotice = text;
+  function showSubscribeNotice(text2) {
+    subscribeNotice = text2;
     hooks.updateSubscribeAllButton();
     const run = subscribeRun;
     setTimeout(() => {
@@ -650,12 +658,12 @@ ${text}`;
       input.click();
     });
   }
-  function makeDialogButton(name, text, onClick) {
+  function makeDialogButton(name, text2, onClick) {
     const control = document.createElement("button");
     control.type = "button";
     if (name) control.id = `hide-subscribed-${name}`;
     control.className = "swh-review-button";
-    control.textContent = text;
+    control.textContent = text2;
     control.addEventListener("click", onClick);
     return control;
   }
@@ -678,13 +686,13 @@ ${text}`;
     dialog.append(row);
     return { dialog, title };
   }
-  function setControlLabel(control, text) {
-    if (control.title === text) return;
-    control.title = text;
-    control.setAttribute("aria-label", text);
+  function setControlLabel(control, text2) {
+    if (control.title === text2) return;
+    control.title = text2;
+    control.setAttribute("aria-label", text2);
   }
-  function setText(element, text) {
-    if (element.textContent !== text) element.textContent = text;
+  function setText(element, text2) {
+    if (element.textContent !== text2) element.textContent = text2;
   }
   function setControlDisabled(control, disabled) {
     if (control.disabled !== disabled) control.disabled = disabled;
@@ -713,14 +721,14 @@ ${text}`;
     return link;
   }
   var BB_RAW = {
-    noparse: (text) => text,
-    code: (text) => {
+    noparse: (text2) => text2,
+    code: (text2) => {
       const code = document.createElement("pre");
-      code.textContent = text;
+      code.textContent = text2;
       return code;
     },
-    img: (text) => {
-      const src = webUrl(text);
+    img: (text2) => {
+      const src = webUrl(text2);
       if (!src) return "";
       const image = document.createElement("img");
       image.loading = "lazy";
@@ -728,7 +736,7 @@ ${text}`;
       image.src = src;
       return image;
     },
-    previewyoutube: (text, value = "") => {
+    previewyoutube: (text2, value = "") => {
       const link = bbLink(`https://www.youtube.com/watch?v=${encodeURIComponent(value.split(";")[0])}`);
       link.textContent = "YouTube video";
       return link;
@@ -756,20 +764,20 @@ ${text}`;
   };
   var BB_INLINE = /* @__PURE__ */ new Set(["b", "i", "u", "strike", "spoiler", "url", "noparse", "img", "previewyoutube"]);
   function renderBBCode(bbcode) {
-    const source = bbcode.replaceAll("\r", "");
+    const source2 = bbcode.replaceAll("\r", "");
     const root = document.createElement("div");
     const open = [{ tag: "", element: root }];
     const add = (node) => open.at(-1).element.append(node);
     let from = 0;
     let afterBlock = false;
     const addText = (end) => {
-      const text = source.slice(from, end);
-      if (!text) return;
-      add(afterBlock ? text.replace(/^\n/, "") : text);
+      const text2 = source2.slice(from, end);
+      if (!text2) return;
+      add(afterBlock ? text2.replace(/^\n/, "") : text2);
       afterBlock = false;
     };
     const tagRe = /\[(\/?)([a-z0-9]+|\*)(?:=([^\]]*)|\s+\w+=[^\]]*)?\]/gi;
-    for (let match; match = tagRe.exec(source); ) {
+    for (let match; match = tagRe.exec(source2); ) {
       const [, slash, name, value] = match;
       const tag = name.toLowerCase();
       const raw = Object.hasOwn(BB_RAW, tag);
@@ -778,20 +786,20 @@ ${text}`;
       from = tagRe.lastIndex;
       afterBlock = !BB_INLINE.has(tag);
       if (slash) {
-        const depth = open.findLastIndex((entry) => entry.tag === tag);
+        const depth = open.findLastIndex((entry2) => entry2.tag === tag);
         if (depth > 0) open.length = depth;
         continue;
       }
       if (raw) {
         const close = new RegExp(`\\[/${tag}\\]`, "gi");
         close.lastIndex = from;
-        const end = close.exec(source)?.index ?? source.length;
-        add(BB_RAW[tag](source.slice(from, end), value));
-        from = tagRe.lastIndex = close.lastIndex || source.length;
+        const end = close.exec(source2)?.index ?? source2.length;
+        add(BB_RAW[tag](source2.slice(from, end), value));
+        from = tagRe.lastIndex = close.lastIndex || source2.length;
         continue;
       }
       if (tag === "*") {
-        const list = open.findLastIndex((entry) => entry.tag === "list" || entry.tag === "olist");
+        const list = open.findLastIndex((entry2) => entry2.tag === "list" || entry2.tag === "olist");
         if (list < 0) {
           add("• ");
           afterBlock = false;
@@ -799,12 +807,12 @@ ${text}`;
         }
         open.length = list + 1;
       }
-      const element = tag === "url" ? bbLink(value ?? source.slice(from).split("[", 1)[0]) : document.createElement(BB_ELEMENTS[tag]);
+      const element = tag === "url" ? bbLink(value ?? source2.slice(from).split("[", 1)[0]) : document.createElement(BB_ELEMENTS[tag]);
       if (tag === "spoiler") element.className = "swh-spoiler";
       add(element);
       if (tag !== "hr") open.push({ tag, element });
     }
-    addText(source.length);
+    addText(source2.length);
     return root;
   }
 
@@ -853,10 +861,10 @@ ${text}`;
       row.className = "swh-list-row";
       const link = bbLink(ITEM_URL_PREFIX + id);
       link.textContent = id;
-      const text = document.createElement("span");
-      text.textContent = [note, ...(tags ?? []).map((tag) => `#${tag}`)].filter(Boolean).join(" ");
+      const text2 = document.createElement("span");
+      text2.textContent = [note, ...(tags ?? []).map((tag) => `#${tag}`)].filter(Boolean).join(" ");
       const edit = makeDialogButton("", "Edit", () => openNoteEditor({ id, title: id }));
-      row.append(link, text, edit);
+      row.append(link, text2, edit);
       return row;
     });
     notesList.replaceChildren(...rows);
@@ -940,6 +948,248 @@ ${text}`;
     hooks.updatePreview();
   }
 
+  // src/public-data.js
+  function publicDataset(url, parse) {
+    let data;
+    return () => {
+      data ??= new Promise((resolve, reject) => {
+        const failed = () => reject(new Error("Public database request failed"));
+        GM_xmlhttpRequest({
+          method: "GET",
+          url,
+          anonymous: true,
+          timeout: 15e3,
+          onload: ({ status, responseText }) => {
+            if (status >= 200 && status < 300) resolve(responseText);
+            else failed();
+          },
+          onerror: failed,
+          onabort: failed,
+          ontimeout: failed
+        });
+      }).then(parse).catch((error) => {
+        data = void 0;
+        throw error;
+      });
+      return data;
+    };
+  }
+
+  // src/rimworld-evidence.js
+  var VERSION_REPORT_SOURCE = "https://github.com/emipa606/NoVersionWarning/blob/main/MODS.md";
+  var MULTIPLAYER_SOURCE = "https://github.com/General1337/RimworldMP-Compatibility/blob/main/COMPATIBILITY.md";
+  var VERSION_REPORT_URL = "https://raw.githubusercontent.com/emipa606/NoVersionWarning/main/MODS.md";
+  var MULTIPLAYER_URL = "https://raw.githubusercontent.com/General1337/RimworldMP-Compatibility/main/COMPATIBILITY.md";
+  var headingPattern = /^#{1,6}(?:\s+(.*))?$/;
+  var workshopLinkTarget = `](${ITEM_URL_PREFIX}`;
+  function workshopId(link) {
+    if (!link.startsWith("[") || !link.endsWith(")")) return void 0;
+    const target = link.lastIndexOf(workshopLinkTarget);
+    if (target <= 1) return void 0;
+    const id = link.slice(target + workshopLinkTarget.length, -1);
+    return /^[1-9]\d*$/.test(id) ? id : void 0;
+  }
+  function bulletWorkshopId(line) {
+    return line.startsWith("- ") ? workshopId(line.slice(2)) : void 0;
+  }
+  function parseVersionReports(markdown) {
+    const reports = /* @__PURE__ */ new Map();
+    let version2;
+    for (const rawLine of markdown.split("\n")) {
+      const line = rawLine.trim();
+      const heading = headingPattern.exec(line);
+      if (heading) {
+        version2 = /^\d+\.\d+$/.test(heading[1]) ? heading[1] : void 0;
+        continue;
+      }
+      if (!version2) continue;
+      const id = bulletWorkshopId(line);
+      if (!id) continue;
+      const versions = reports.get(id);
+      if (!versions) reports.set(id, [version2]);
+      else if (!versions.includes(version2)) versions.push(version2);
+    }
+    return reports;
+  }
+  var WORKS = "Works in testing";
+  var KNOWN_ISSUES = "Mods with known issues";
+  var COMMUNITY_CLEAN = "Community-clean";
+  var multiplayerHeaders = /* @__PURE__ */ new Map([
+    [WORKS, "Mod|Tested|Mod version|RimWorld tested|Multiplayer tested"],
+    [KNOWN_ISSUES, "Mod|Status|Tested|Mod version|Known issue"]
+  ]);
+  var knownIssueStatuses = /* @__PURE__ */ new Set(["Partial", "Broken", "Broken upstream"]);
+  function detail(value, label) {
+    if (!value || value === "—" || value === "-") return "";
+    const text2 = value.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/<\/?[a-z][^>]*>/gi, " ").replace(/&nbsp;/g, " ").replace(/\\\||&#124;/g, "|").replace(/\s+/g, " ").trim();
+    return label && text2 ? `${label} ${text2}` : text2;
+  }
+  function multiplayerReport(section, cells) {
+    if (section === WORKS) {
+      const [, tested2, modVersion2, rimWorld, multiplayer] = cells;
+      return {
+        status: WORKS,
+        context: [
+          detail(tested2, "Tested"),
+          detail(modVersion2, "Mod version"),
+          detail(rimWorld, "RimWorld"),
+          detail(multiplayer, "Multiplayer")
+        ].filter(Boolean).join(" · ")
+      };
+    }
+    const [, status, tested, modVersion, issue] = cells;
+    if (!knownIssueStatuses.has(status)) return void 0;
+    return {
+      status,
+      context: [detail(tested, "Tested"), detail(modVersion, "Mod version"), detail(issue)].filter(Boolean).join(" · ")
+    };
+  }
+  function parseMultiplayerReports(markdown) {
+    const reports = /* @__PURE__ */ new Map();
+    let section;
+    let header;
+    let inTable = false;
+    for (const rawLine of markdown.split("\n")) {
+      const line = rawLine.trim();
+      const heading = headingPattern.exec(line);
+      if (heading) {
+        section = heading[1];
+        header = multiplayerHeaders.get(section);
+        inTable = false;
+        continue;
+      }
+      if (section === COMMUNITY_CLEAN) {
+        const id2 = bulletWorkshopId(line);
+        if (id2 && !reports.has(id2)) {
+          reports.set(id2, {
+            status: COMMUNITY_CLEAN,
+            context: "Ran cleanly in repeated multiplayer sessions; full compatibility testing still pending."
+          });
+        }
+        continue;
+      }
+      if (!header || !line.startsWith("|")) {
+        inTable = false;
+        continue;
+      }
+      const cells = line.slice(1, line.endsWith("|") ? -1 : void 0).split(/(?<!\\)\|/).map((cell) => cell.trim());
+      if (cells[0] === "Mod") {
+        inTable = cells.join("|") === header;
+        continue;
+      }
+      if (!inTable) continue;
+      const id = workshopId(cells[0]);
+      if (!id) continue;
+      const report2 = multiplayerReport(section, cells);
+      if (report2) reports.set(id, report2);
+    }
+    return reports;
+  }
+  var loadVersionReports = publicDataset(VERSION_REPORT_URL, parseVersionReports);
+  var loadMultiplayerReports = publicDataset(MULTIPLAYER_URL, parseMultiplayerReports);
+
+  // src/compatibility-reports.js
+  function reportSection(id, label, url, load, describe) {
+    const section = document.createElement("div");
+    const source2 = bbLink(url);
+    source2.textContent = label;
+    const result = document.createElement("div");
+    const retry = makeDialogButton(null, "Retry", update);
+    section.append(source2, result, retry);
+    update();
+    return section;
+    async function update() {
+      retry.hidden = true;
+      result.textContent = "Loading report…";
+      try {
+        result.textContent = describe((await load()).get(id));
+      } catch (error) {
+        console.error(`[HideSubscribed] loading ${label} failed:`, error);
+        result.textContent = "Report could not be loaded.";
+        retry.hidden = false;
+      }
+    }
+  }
+  function makeReports() {
+    const body = document.createElement("div");
+    body.className = "swh-compatibility";
+    let shownId = "";
+    return {
+      body,
+      show(id) {
+        if (id === shownId) return;
+        shownId = id;
+        if (!id) {
+          body.replaceChildren();
+          return;
+        }
+        body.replaceChildren(
+          reportSection(
+            id,
+            "Mlie’s No Version Warning",
+            VERSION_REPORT_SOURCE,
+            loadVersionReports,
+            (versions) => versions?.length ? `Reported working on RimWorld ${versions.join(", ")}.` : "No version report for this item."
+          ),
+          reportSection(
+            id,
+            "Rimworld Multiplayer",
+            MULTIPLAYER_SOURCE,
+            loadMultiplayerReports,
+            (report2) => report2 ? [report2.status, report2.context].filter(Boolean).join(" — ") : "Multiplayer compatibility unknown."
+          )
+        );
+      }
+    };
+  }
+  function createPreviewCompatibility() {
+    const control = document.createElement("details");
+    control.id = "hide-subscribed-preview-compatibility";
+    control.hidden = true;
+    const summary = document.createElement("summary");
+    summary.textContent = "Compatibility Reports";
+    const reports = makeReports();
+    control.append(summary, reports.body);
+    let itemId3 = "";
+    control.addEventListener("toggle", () => {
+      if (control.open) reports.show(itemId3);
+    });
+    return {
+      control,
+      update(id) {
+        if (id === itemId3) return;
+        itemId3 = id;
+        control.hidden = !id;
+        if (control.open) reports.show(id);
+      }
+    };
+  }
+  var fullItemId = "";
+  var fullButton;
+  var fullDialog;
+  function createItemCompatibility() {
+    const reports = makeReports();
+    reports.body.classList.add("swh-dialog-body");
+    fullDialog = makeDialog(
+      "item-compatibility-reports",
+      "Compatibility Reports",
+      "Close compatibility reports"
+    ).dialog;
+    fullDialog.append(reports.body);
+    fullButton = makeDialogButton("item-compatibility", "Mod Reports", () => {
+      reports.show(fullItemId);
+      fullDialog.showModal();
+    });
+    fullButton.hidden = true;
+    return [fullButton, fullDialog];
+  }
+  function updateItemCompatibility(id) {
+    if (id === fullItemId) return;
+    fullItemId = id;
+    fullButton.hidden = !id;
+    if (fullDialog.open) fullDialog.close();
+  }
+
   // src/hide-rules.js
   var HIDE_RULES_KEY = "hideRules";
   var hideRules = GM_getValue(HIDE_RULES_KEY, []);
@@ -974,10 +1224,10 @@ ${text}`;
     const rows = hideRules.map((rule, index) => {
       const row = document.createElement("div");
       row.className = "swh-list-row";
-      const text = document.createElement("span");
-      text.textContent = rule.label;
+      const text2 = document.createElement("span");
+      text2.textContent = rule.label;
       row.append(
-        text,
+        text2,
         makeDialogButton("", "Remove", () => removeHideRule(index))
       );
       return row;
@@ -1050,9 +1300,9 @@ ${text}`;
 
   // src/item-list.js
   var ROWS_STEP = 100;
-  function itemLink(id, text) {
+  function itemLink(id, text2) {
     const link = bbLink(ITEM_URL_PREFIX + id);
-    link.textContent = text;
+    link.textContent = text2;
     return link;
   }
   function matchingTitles(items, query) {
@@ -1100,7 +1350,7 @@ ${text}`;
       if (!isWorkshopId(old) || !isWorkshopId(id) || old === id) continue;
       let matches = index.get(old);
       if (!matches) index.set(old, matches = []);
-      let match = matches.find((entry) => entry.id === id);
+      let match = matches.find((entry2) => entry2.id === id);
       if (!match) {
         match = { id, title: typeof rule.newName === "string" ? rule.newName.trim() : "", versions: /* @__PURE__ */ new Set() };
         matches.push(match);
@@ -1113,34 +1363,13 @@ ${text}`;
     }
     return index;
   }
-  var replacements;
-  function loadReplacements() {
-    replacements ??= new Promise((resolve, reject) => {
-      const failed = () => reject(new Error("Replacement database request failed"));
-      GM_xmlhttpRequest({
-        method: "GET",
-        url: REPLACEMENTS_URL,
-        anonymous: true,
-        timeout: 1e4,
-        onload: ({ status, responseText }) => {
-          if (status >= 200 && status < 300) resolve(responseText);
-          else failed();
-        },
-        onerror: failed,
-        ontimeout: failed
-      });
-    }).then((text) => indexReplacements(JSON.parse(text))).catch((error) => {
-      replacements = void 0;
-      throw error;
-    });
-    return replacements;
-  }
+  var loadReplacements = publicDataset(REPLACEMENTS_URL, (text2) => indexReplacements(JSON.parse(text2)));
 
   // src/replacement-suggestions.js
   function replacementSourceLink() {
-    const source = bbLink(REPLACEMENTS_SOURCE);
-    source.textContent = "Source: Mlie’s Use This Instead";
-    return source;
+    const source2 = bbLink(REPLACEMENTS_SOURCE);
+    source2.textContent = "Source: Mlie’s Use This Instead";
+    return source2;
   }
   function replacementLinks(matches) {
     const links = document.createElement("ul");
@@ -1314,8 +1543,8 @@ ${text}`;
     title: { label: "Title A–Z", text: true }
   };
   function sortComparator(sortOrder) {
-    const { text, key, asc } = SORTS[sortOrder];
-    if (text) return (a, b) => (a.title || "").localeCompare(b.title || "");
+    const { text: text2, key, asc } = SORTS[sortOrder];
+    if (text2) return (a, b) => (a.title || "").localeCompare(b.title || "");
     if (!key) return () => 0;
     return (a, b) => {
       const av = key(itemDetails.get(a.id));
@@ -1576,8 +1805,8 @@ ${text}`;
     const rejected = items.filter((item) => notInterested.has(item.id));
     const kept = items.filter((item) => !notInterested.has(item.id));
     reviewSummaryBody.replaceChildren();
-    const text = document.createElement("div");
-    text.textContent = `Reviewed ${items.length} items: ${kept.length} kept, ${rejected.length} marked not interested.`;
+    const text2 = document.createElement("div");
+    text2.textContent = `Reviewed ${items.length} items: ${kept.length} kept, ${rejected.length} marked not interested.`;
     const copy = makeDialogButton("review-summary-copy", "Copy Kept List", async () => {
       try {
         await navigator.clipboard.writeText(kept.map((item) => `${item.id} ${item.title}`).join("\n"));
@@ -1600,7 +1829,7 @@ ${text}`;
       void extendReviewEndless(lastFinishedReview);
       hooks.openPreview();
     });
-    reviewSummaryBody.append(text, copy, undo, keepGoing);
+    reviewSummaryBody.append(text2, copy, undo, keepGoing);
     reviewSummaryDialog.showModal();
   }
   function leavePage(postpone = false) {
@@ -1631,8 +1860,8 @@ ${text}`;
   function createReviewChoice() {
     reviewChoice = makeDialog("review-choice", "Unfinished Review", "Cancel").dialog;
     reviewChoiceText = document.createElement("div");
-    const makeChoice = (name, text, title, onClick) => {
-      const choice = makeDialogButton(`review-choice-${name}`, text, () => {
+    const makeChoice = (name, text2, title, onClick) => {
+      const choice = makeDialogButton(`review-choice-${name}`, text2, () => {
         reviewChoice.close();
         onClick();
       });
@@ -1790,6 +2019,7 @@ ${text}`;
       previewParts.meta.textContent = "";
       previewParts.description.textContent = "";
       updatePreviewReplacements(previewParts.replacements, "");
+      previewParts.compatibility.update("");
       previewParts.image.removeAttribute("src");
       previewParts.page.removeAttribute("href");
       previewParts.next.disabled = true;
@@ -1801,7 +2031,9 @@ ${text}`;
     const details = itemDetails.get(item.id);
     if (details === void 0 && !previewLoading && !previewFailed) loadPreviewDetails();
     const appid = details?.consumer_app_id ?? item.appid;
-    updatePreviewReplacements(previewParts.replacements, String(appid) === RIMWORLD_APP_ID ? item.id : "");
+    const rimworldId = String(appid) === RIMWORLD_APP_ID ? item.id : "";
+    updatePreviewReplacements(previewParts.replacements, rimworldId);
+    previewParts.compatibility.update(rimworldId);
     const {
       title,
       body,
@@ -1966,6 +2198,7 @@ ${text}`;
       description: makePart("div", "description"),
       required: makePart("div", "required"),
       replacements: makePart("div", "replacements"),
+      compatibility: createPreviewCompatibility(),
       previous: makeDialogButton("preview-previous", "Previous", previousPreview),
       subscribe: makeDialogButton("preview-subscribe", "Subscribe", () => subscribeFromPreview()),
       subscribeRequired: makeDialogButton(
@@ -2002,7 +2235,7 @@ ${text}`;
       meta,
       description,
       required: requiredBox,
-      replacements: replacements2,
+      replacements,
       previous,
       subscribe,
       subscribeRequired,
@@ -2019,14 +2252,23 @@ ${text}`;
     shotsToggle.title = "Show every screenshot of this item, and click one to enlarge it";
     shotsBox.hidden = true;
     requiredBox.hidden = true;
-    replacements2.className = "swh-replacement";
-    replacements2.hidden = true;
+    replacements.className = "swh-replacement";
+    replacements.hidden = true;
     reject.title = "Hide this item from every list until you restore it, and move on (X)";
     later.title = "Move this item to the end of the review (L)";
     page.title = "Open the item’s Steam page in the review tab, where the review can continue too (O); middle-click or Ctrl+click opens it in the background";
     next.title = "Move on without deciding (→)";
     image.alt = "";
-    body.append(image, shotsToggle, shotsBox, meta, replacements2, requiredBox, description);
+    body.append(
+      image,
+      shotsToggle,
+      shotsBox,
+      meta,
+      replacements,
+      previewParts.compatibility.control,
+      requiredBox,
+      description
+    );
     const actions = document.createElement("div");
     actions.className = "swh-dialog-row";
     actions.append(previous, subscribe, subscribeRequired, reject, later, page, next, previewParts.hideAuthor);
@@ -2174,20 +2416,20 @@ ${text}`;
     const versions = itemVersions(details);
     const { subscriptions, lifetime_subscriptions: lifetime } = details;
     const subs = `${COMPACT_NUMBER.format(subscriptions)} ${subscriptions === 1 ? "sub" : "subs"}`;
-    const text = [`updated ${ago(details.time_updated)}`, subs];
+    const text2 = [`updated ${ago(details.time_updated)}`, subs];
     const title = [`Updated ${new Date(details.time_updated * 1e3).toLocaleDateString()}`];
     if (versions.length > 0) {
       const more = versions.length > 2 ? ` +${versions.length - 2}` : "";
-      text.unshift(versions.slice(0, 2).join(", ") + more);
+      text2.unshift(versions.slice(0, 2).join(", ") + more);
       title.unshift(`Tagged for ${versions.join(", ")}`);
     }
     if (lifetime > 0) {
-      text.push(`${Math.min(100, Math.floor(subscriptions / lifetime * 100))}% kept`);
+      text2.push(`${Math.min(100, Math.floor(subscriptions / lifetime * 100))}% kept`);
       title.push(
         `${FULL_NUMBER.format(subscriptions)} current of ${FULL_NUMBER.format(lifetime)} lifetime subscribers`
       );
     }
-    return { className: "swh-note-info", parts: text, title: title.join("\n") };
+    return { className: "swh-note-info", parts: text2, title: title.join("\n") };
   }
   var CONFLICT_PATTERN = /incompatib|not compatible|conflicts? with|doesn'?t work with|do not use with/i;
   function conflictHint(description) {
@@ -2230,7 +2472,7 @@ ${text}`;
   }
   function updateNote(card, item) {
     const lines2 = noteLines(item);
-    const key = lines2.map(({ text, parts }) => text ?? parts.join(" · ")).join("\n");
+    const key = lines2.map(({ text: text2, parts }) => text2 ?? parts.join(" · ")).join("\n");
     const old = card.querySelector(".swh-note");
     if ((old?.dataset.key ?? "") === key) return;
     old?.remove();
@@ -2238,11 +2480,11 @@ ${text}`;
     const note = document.createElement("div");
     note.className = "swh-note";
     note.dataset.key = key;
-    for (const { className, text, parts, title } of lines2) {
+    for (const { className, text: text2, parts, title } of lines2) {
       const line = document.createElement("div");
       line.className = className;
       line.title = title;
-      if (text) line.textContent = text;
+      if (text2) line.textContent = text2;
       else
         parts.forEach((part, index) => {
           const span = document.createElement("span");
@@ -2289,11 +2531,11 @@ ${text}`;
   function startSeenTracking() {
     seenObserver = new IntersectionObserver(
       (entries) => {
-        for (const entry of entries) {
-          const card = entry.target;
+        for (const entry2 of entries) {
+          const card = entry2.target;
           clearTimeout(seenTimers.get(card));
           seenTimers.delete(card);
-          if (!entry.isIntersecting || settings.seenMode === "off") continue;
+          if (!entry2.isIntersecting || settings.seenMode === "off") continue;
           seenTimers.set(
             card,
             setTimeout(() => {
@@ -2420,9 +2662,9 @@ ${text}`;
       select.value = version;
     }
   }
-  function setDetailsStatus(text) {
-    setText(ui.detailsStatus, text);
-    if (ui.railDetailsStatus) setText(ui.railDetailsStatus, text);
+  function setDetailsStatus(text2) {
+    setText(ui.detailsStatus, text2);
+    if (ui.railDetailsStatus) setText(ui.railDetailsStatus, text2);
     updateRailButtons();
   }
   function updatePanelLayout() {
@@ -2581,16 +2823,16 @@ ${text}`;
     if (ui.panel.style.display !== display) ui.panel.style.display = display;
     updateHeader();
     updateContent();
-    let text = itemCount === 0 ? "no items found" : `${subscribedCount}/${itemCount} subscribed`;
+    let text2 = itemCount === 0 ? "no items found" : `${subscribedCount}/${itemCount} subscribed`;
     const rejectedCount = knownItems.filter(isRejected).length;
-    if (rejectedCount > 0) text += `, ${rejectedCount} not interested`;
+    if (rejectedCount > 0) text2 += `, ${rejectedCount} not interested`;
     const ruledCount = knownItems.filter(matchesHideRule).length;
-    if (ruledCount > 0) text += `, ${ruledCount} hidden by rules`;
-    if (collectedPages > 0) text += ` on ${collectedPages + 1} pages`;
-    if (IS_USER_LIST && !mySubs?.fetchedAt) text += "; load Subscriptions first, Steam does not mark them here";
-    if (isLoggedOut()) text += ", not logged into Steam";
-    setText(ui.status, text);
-    const title = hasList ? text : "";
+    if (ruledCount > 0) text2 += `, ${ruledCount} hidden by rules`;
+    if (collectedPages > 0) text2 += ` on ${collectedPages + 1} pages`;
+    if (IS_USER_LIST && !mySubs?.fetchedAt) text2 += "; load Subscriptions first, Steam does not mark them here";
+    if (isLoggedOut()) text2 += ", not logged into Steam";
+    setText(ui.status, text2);
+    const title = hasList ? text2 : "";
     if (ui.panel.title !== title) ui.panel.title = title;
     setText(ui.railFilterCount, `${subscribedCount}/${itemCount}`);
     updateRailButtons();
@@ -2612,10 +2854,13 @@ ${text}`;
     if (ui.itemSubscribeButton.style.display !== display) ui.itemSubscribeButton.style.display = display;
     if (!steamButton) {
       updateItemReplacements("");
+      updateItemCompatibility("");
       return false;
     }
     const item = detailsPageItem();
-    updateItemReplacements(String(item?.appid) === RIMWORLD_APP_ID ? item.id : "");
+    const rimworldId = String(item?.appid) === RIMWORLD_APP_ID ? item.id : "";
+    updateItemReplacements(rimworldId);
+    updateItemCompatibility(rimworldId);
     const picked = item !== null && compareSelection.has(item.id);
     const itemDisplay = steamButton ? "" : "none";
     if (ui.itemCompareButton.style.display !== itemDisplay) ui.itemCompareButton.style.display = itemDisplay;
@@ -2630,7 +2875,7 @@ ${text}`;
       !item ? "No item to add" : picked ? "Already in the comparison" : "Add this item to the comparison"
     );
     const subscribed = steamButton.classList.contains("toggled");
-    const text = subscribed ? "Click to unsubscribe" : "Click to subscribe";
+    const text2 = subscribed ? "Click to unsubscribe" : "Click to subscribe";
     const state = `${settings.panelMode}:${subscribed}`;
     if (ui.itemSubscribeButton.dataset.state !== state) {
       ui.itemSubscribeButton.dataset.state = state;
@@ -2638,7 +2883,7 @@ ${text}`;
         ui.itemSubscribeButton.replaceChildren(icon(subscribed ? "subscribed" : "subscribe"));
       else ui.itemSubscribeButton.textContent = subscribed ? "✓ Subscribed" : "Subscribe";
       ui.itemSubscribeButton.style.background = subscribed ? "#5c7e10" : "#67c1f5";
-      setControlLabel(ui.itemSubscribeButton, text);
+      setControlLabel(ui.itemSubscribeButton, text2);
     }
     return true;
   }
@@ -2738,6 +2983,229 @@ ${text}`;
     abandonBulkSubscribe();
   }
 
+  // src/collection-readiness.js
+  var STEAM_WORKSHOP_DATABASE = "https://github.com/RimSort/Steam-Workshop-Database";
+  var COMMUNITY_RULES_DATABASE = "https://github.com/RimSort/Community-Rules-Database";
+  var isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  var isId = (id) => typeof id === "string" && /^[1-9]\d*$/.test(id);
+  var text = (value) => typeof value === "string" ? value.trim() : "";
+  var packageKey = (value) => text(value).toLowerCase();
+  var entry = (record, key) => record && Object.hasOwn(record, key) ? record[key] : void 0;
+  function parseDatabase(json, key) {
+    const data = JSON.parse(json)?.[key];
+    if (!isRecord(data)) throw new Error(`Invalid RimSort ${key} database`);
+    return data;
+  }
+  var loadSteamWorkshopDatabase = publicDataset(
+    "https://raw.githubusercontent.com/RimSort/Steam-Workshop-Database/main/steamDB.json",
+    (json) => parseDatabase(json, "database")
+  );
+  var loadCommunityRules = publicDataset(
+    "https://raw.githubusercontent.com/RimSort/Community-Rules-Database/main/communityRules.json",
+    (json) => parseDatabase(json, "rules")
+  );
+  function dependencyKind(id, target, url) {
+    if (target?.appid === true || typeof url === "string" && /^https:\/\/store\.steampowered\.com\/app\/(\d+)(?:[/?#]|$)/.exec(url)?.[1] === id) {
+      return "dlc";
+    }
+    if (isRecord(target) || typeof url === "string" && /^https:\/\/steamcommunity\.com\/(?:sharedfiles|workshop)\/filedetails\/\?id=(\d+)(?:[&#]|$)/.exec(
+      url
+    )?.[1] === id) {
+      return "workshop";
+    }
+    return null;
+  }
+  function addRequirement(requirements, id, title, requiredBy) {
+    let requirement = requirements.get(id);
+    if (!requirement) requirements.set(id, requirement = { id, title: title || id, requiredBy: [] });
+    requirement.requiredBy.push(requiredBy);
+  }
+  function collectConflicts(modsByPackage, rules) {
+    const pairs = /* @__PURE__ */ new Map();
+    for (const [id, rule] of Object.entries(rules ?? {})) {
+      const source2 = packageKey(id);
+      const targets = rule?.incompatibleWith;
+      if (!modsByPackage.has(source2) || !isRecord(targets)) continue;
+      for (const [targetId, rule2] of Object.entries(targets)) {
+        const target = packageKey(targetId);
+        if (target === source2 || !modsByPackage.has(target)) continue;
+        const packages = source2 < target ? [source2, target] : [target, source2];
+        const key = JSON.stringify(packages);
+        let pair = pairs.get(key);
+        if (!pair) {
+          pair = { mods: packages.map((pkg) => modsByPackage.get(pkg)), notes: /* @__PURE__ */ new Set() };
+          pairs.set(key, pair);
+        }
+        const note = text(rule2?.comment);
+        if (note) pair.notes.add(note);
+      }
+    }
+    return [...pairs.values()];
+  }
+  function analyzeCollectionReadiness(ids, { database, rules, titles } = {}) {
+    const present = /* @__PURE__ */ new Set();
+    for (const id of ids) if (isId(id)) present.add(id);
+    const dlc = /* @__PURE__ */ new Map();
+    const outside = /* @__PURE__ */ new Map();
+    const modsByPackage = /* @__PURE__ */ new Map();
+    const coverage = { items: present.size, noEntry: 0, noDependencies: 0, noPackage: 0, unknownDependencies: 0 };
+    if (database) {
+      for (const id of present) {
+        const mod = entry(database, id);
+        if (!isRecord(mod) || mod.appid === true) {
+          ++coverage.noEntry;
+          continue;
+        }
+        const item = { id, title: titles?.get(id) || text(mod.steamName) || text(mod.name) || id };
+        const pkg = packageKey(mod.packageId) || packageKey(mod.packageid);
+        if (!pkg) ++coverage.noPackage;
+        else {
+          let mods = modsByPackage.get(pkg);
+          if (!mods) modsByPackage.set(pkg, mods = []);
+          mods.push(item);
+        }
+        if (!isRecord(mod.dependencies)) {
+          ++coverage.noDependencies;
+          continue;
+        }
+        for (const [dependencyId, dependency] of Object.entries(mod.dependencies)) {
+          if (dependencyId === RIMWORLD_APP_ID || dependencyId === id) continue;
+          if (!isId(dependencyId) || !Array.isArray(dependency)) {
+            ++coverage.unknownDependencies;
+            continue;
+          }
+          const target = entry(database, dependencyId);
+          const kind = dependencyKind(dependencyId, target, dependency[1]);
+          const title = text(dependency[0]) || text(target?.steamName) || text(target?.name);
+          if (kind === "dlc") addRequirement(dlc, dependencyId, title, item);
+          else if (kind === "workshop") {
+            if (!present.has(dependencyId)) addRequirement(outside, dependencyId, title, item);
+          } else ++coverage.unknownDependencies;
+        }
+      }
+    }
+    return {
+      dlc: [...dlc.values()],
+      outside: [...outside.values()],
+      conflicts: collectConflicts(modsByPackage, rules),
+      coverage
+    };
+  }
+  function dlcLink(id) {
+    return isId(id) ? `https://store.steampowered.com/app/${id}` : "";
+  }
+
+  // src/collection-readiness-view.js
+  function report(box, text2) {
+    const line = document.createElement("div");
+    line.textContent = text2;
+    box.append(line);
+  }
+  function source(label, url) {
+    const link = bbLink(url);
+    link.textContent = label;
+    return link;
+  }
+  function readinessList(box, title, entries, empty, renderRow) {
+    const heading = document.createElement("strong");
+    heading.textContent = entries.length ? `${title} (${entries.length})` : title;
+    box.append(heading);
+    if (!entries.length) {
+      report(box, empty);
+      return;
+    }
+    const list = document.createElement("ul");
+    for (const entry2 of entries) {
+      const row = document.createElement("li");
+      renderRow(row, entry2);
+      list.append(row);
+    }
+    box.append(list);
+  }
+  function modLinks(row, mods) {
+    mods.forEach((mod, i) => {
+      if (i) row.append(", ");
+      row.append(itemLink(mod.id, mod.title));
+    });
+  }
+  function requirementRow(dlc) {
+    return (row, { id, title, requiredBy }) => {
+      row.append(dlc ? source(title, dlcLink(id)) : itemLink(id, title), " — required by ");
+      modLinks(row, requiredBy);
+    };
+  }
+  function conflictRow(row, { mods, notes }) {
+    mods.forEach((editions, i) => {
+      if (i) row.append(" × ");
+      modLinks(row, editions);
+      if (editions.length > 1) row.append(" (same package ID)");
+    });
+    if (notes.size) row.append(` — ${[...notes].join("; ")}`);
+  }
+  function renderCollectionReadiness(box, ids, { database, rules, titles, complete }) {
+    const { dlc, outside, conflicts, coverage } = analyzeCollectionReadiness(ids, { database, rules, titles });
+    box.replaceChildren();
+    const sources = document.createElement("div");
+    sources.append(
+      "Sources: ",
+      source("RimSort Steam Workshop Database", STEAM_WORKSHOP_DATABASE),
+      " and ",
+      source("RimSort Community Rules Database", COMMUNITY_RULES_DATABASE)
+    );
+    box.append(sources);
+    if (!complete)
+      report(
+        box,
+        "Steam could not provide the full collection. Only items listed on this page are included; nested items may be missing."
+      );
+    report(
+      box,
+      `Direct requirements and known conflicts only · ${coverage.items} items in scope. This does not verify DLC ownership or what is installed.`
+    );
+    if (!database)
+      report(
+        box,
+        "The Steam Workshop Database could not be loaded; requirements and conflict matches could not be checked. Try again."
+      );
+    if (!rules)
+      report(box, "The Community Rules Database could not be loaded; conflicts could not be checked. Try again.");
+    if (database) {
+      if (coverage.noEntry) report(box, `No Steam Workshop Database entry for ${coverage.noEntry} of these items.`);
+      if (coverage.noDependencies)
+        report(box, `No dependency information for ${coverage.noDependencies} of the matched items.`);
+      if (coverage.unknownDependencies)
+        report(box, `${coverage.unknownDependencies} recorded requirements could not be identified.`);
+      if (coverage.noPackage)
+        report(
+          box,
+          `No package IDs for ${coverage.noPackage} of the matched items; they could not be checked for conflicts.`
+        );
+      readinessList(
+        box,
+        "DLC requirements",
+        dlc,
+        "No direct DLC requirements found in the available data.",
+        requirementRow(true)
+      );
+      readinessList(
+        box,
+        complete ? "Workshop dependencies outside the collection" : "Workshop dependencies not among the checked items",
+        outside,
+        "No direct Workshop dependencies outside the checked items found in the available data.",
+        requirementRow(false)
+      );
+      if (rules)
+        readinessList(
+          box,
+          "Known pairwise conflicts",
+          conflicts,
+          "No pairwise conflicts found in the available data.",
+          conflictRow
+        );
+    }
+    report(box, "The databases are incomplete. An empty conflict list is not a compatibility guarantee.");
+  }
+
   // src/collection-tools.js
   var collectionDialog = null;
   var collectionBody = null;
@@ -2750,16 +3218,47 @@ ${text}`;
       summary,
       ...resultSection("collection-size", "Compute Missing Size", (box) => setText(box, missingSizeText(missing))),
       ...resultSection("collection-health", "Check Health", renderHealth),
+      ...readinessSection(),
       ...trackingSection()
     );
     collectionDialog.showModal();
+  }
+  function readinessSection() {
+    const id = new URLSearchParams(location.search).get("id");
+    if (!IS_DETAILS_PAGE || !/^[1-9]\d*$/.test(id ?? "") || pageAppId() !== RIMWORLD_APP_ID || document.querySelector(ITEM_SUBSCRIBE_SELECTOR) || !document.querySelector(".collectionChildren, .collectionItem:not(#RequiredItems *)"))
+      return [];
+    const box = document.createElement("div");
+    box.id = "hide-subscribed-collection-readiness-results";
+    box.setAttribute("aria-live", "polite");
+    const check = makeDialogButton("collection-readiness", "Check Collection", async () => {
+      check.disabled = true;
+      setText(box, "Loading RimSort databases and collection items…");
+      try {
+        const [collection, steam, community] = await Promise.allSettled([
+          fetchCollectionIds(id, { strict: true }),
+          loadSteamWorkshopDatabase(),
+          loadCommunityRules()
+        ]);
+        const complete = collection.status === "fulfilled";
+        const ids = complete ? collection.value : Array.from(document.querySelectorAll(`.collectionItem ${ITEM_LINK_SELECTOR}`), itemId);
+        renderCollectionReadiness(box, ids, {
+          database: steam.status === "fulfilled" ? steam.value : null,
+          rules: community.status === "fulfilled" ? community.value : null,
+          titles: new Map(knownItems.map((item) => [item.id, item.title])),
+          complete
+        });
+      } finally {
+        check.disabled = false;
+      }
+    });
+    return [check, box];
   }
   function resultSection(name, label, renderResult) {
     const box = document.createElement("div");
     const check = makeDialogButton(name, label, async () => {
       check.disabled = true;
       try {
-        await fetchDetails(knownItems, (text) => setText(box, text));
+        await fetchDetails(knownItems, (text2) => setText(box, text2));
         renderResult(box);
       } catch (error) {
         console.error(`[HideSubscribed] ${label} failed:`, error);
@@ -3038,8 +3537,8 @@ ${text}`;
         ui.copyButton.disabled = true;
         ui.copyButton.textContent = "Fetching Details…";
         updateRailButtons();
-        await fetchDetails(listedItems, (text) => {
-          ui.copyButton.textContent = text;
+        await fetchDetails(listedItems, (text2) => {
+          ui.copyButton.textContent = text2;
           updateRailButtons();
         });
       }
@@ -3171,8 +3670,8 @@ ${text}`;
     pasteDialog.showModal();
     pasteText.focus();
   }
-  function findItemIds(text) {
-    return [...new Set([...text.matchAll(/\d{5,}/g)].map(([id]) => id))];
+  function findItemIds(text2) {
+    return [...new Set([...text2.matchAll(/\d{5,}/g)].map(([id]) => id))];
   }
   async function startPastedReview() {
     const raw = pasteText.value.trim();
@@ -3265,21 +3764,21 @@ ${text}`;
       more: hasMorePages(doc.querySelector(".workshopBrowsePagingInfo")?.textContent ?? "")
     };
   }
-  async function addMissingApps(items, report) {
+  async function addMissingApps(items, report2) {
     const incomplete = items.filter((item) => !item.appid);
     try {
-      await fetchSummaries(incomplete, report);
+      await fetchSummaries(incomplete, report2);
     } catch (error) {
       console.error("[HideSubscribed] loading the apps of subscriptions failed:", error);
     }
     for (const item of incomplete) item.appid = String(itemSummaries.get(item.id)?.consumer_app_id ?? "");
   }
-  async function loadMySubscriptions(report) {
+  async function loadMySubscriptions(report2) {
     const items = await collectPages2((page) => {
-      report(`Loading subscribed items, page ${page}…`);
+      report2(`Loading subscribed items, page ${page}…`);
       return readSubscriptionsPage(page);
     });
-    await addMissingApps(items, report);
+    await addMissingApps(items, report2);
     return items;
   }
 
@@ -3291,20 +3790,20 @@ ${text}`;
   function renderSubscriptions(status = "") {
     if (!subsDialog.open) return;
     const statusText = document.createElement("div");
-    const report = (text) => setText(statusText, text);
-    report(status);
+    const report2 = (text2) => setText(statusText, text2);
+    report2(status);
     subsBody.replaceChildren(
-      ...loadSection(report),
+      ...loadSection(report2),
       statusText,
-      ...lastBulk?.items.length > 0 ? [undoSection(report)] : [],
-      ...updatesSection(report),
-      ...vanishedSection(report),
-      ...replacementsSection(report),
-      ...snapshotsSection(report),
+      ...lastBulk?.items.length > 0 ? [undoSection(report2)] : [],
+      ...updatesSection(report2),
+      ...vanishedSection(report2),
+      ...replacementsSection(report2),
+      ...snapshotsSection(report2),
       ...mySubs ? listSection() : []
     );
   }
-  function loadSection(report) {
+  function loadSection(report2) {
     const summary = document.createElement("div");
     const loaded = Boolean(mySubs?.fetchedAt);
     summary.textContent = loaded ? `${mySubs.items.length} subscribed items, loaded ${new Date(mySubs.fetchedAt).toLocaleString()} and kept up to date since.` : `Your subscribed items have not been loaded yet; ${mySubs?.items.length ?? 0} are known so far.`;
@@ -3312,24 +3811,24 @@ ${text}`;
       refresh.disabled = true;
       try {
         const before = savedIds;
-        replaceSubscriptions(await loadMySubscriptions(report), before);
+        replaceSubscriptions(await loadMySubscriptions(report2), before);
         renderSubscriptions();
       } catch (error) {
         console.error("[HideSubscribed] loading subscriptions failed:", error);
-        report(error.message.includes("Log into") ? error.message : `Loading failed: ${error.message}`);
+        report2(error.message.includes("Log into") ? error.message : `Loading failed: ${error.message}`);
         refresh.disabled = false;
       }
     });
     return [summary, refresh];
   }
-  function undoSection(report) {
+  function undoSection(report2) {
     const section = document.createElement("div");
     const label = document.createElement("span");
     label.textContent = `Last bulk subscribe: ${lastBulk.items.length} items at ${new Date(lastBulk.at).toLocaleString()}. `;
     const undo = makeDialogButton("subs-undo-bulk", "Undo Bulk Subscribe", async () => {
       const sessionid = steamSessionId();
       if (!sessionid) {
-        report(NO_SESSION);
+        report2(NO_SESSION);
         return;
       }
       undo.disabled = true;
@@ -3337,7 +3836,7 @@ ${text}`;
       const { items } = lastBulk;
       let position = 0;
       for (const item of items) {
-        report(`Unsubscribing ${++position}/${items.length}…`);
+        report2(`Unsubscribing ${++position}/${items.length}…`);
         try {
           await requestUnsubscribe(item, sessionid);
           forgetSubscription(item);
@@ -3359,45 +3858,45 @@ ${text}`;
     removeSubscription(item.id);
     hooks.applyFilter();
   }
-  function checkSection(name, label, failure, report, listFindings) {
+  function checkSection(name, label, failure, report2, listFindings) {
     const box = document.createElement("div");
     const check = makeDialogButton(name, label, async () => {
       if (!mySubs?.fetchedAt) {
-        report(NOT_LOADED);
+        report2(NOT_LOADED);
         return;
       }
       check.disabled = true;
       box.replaceChildren();
       try {
-        await fetchSummaries(mySubs.items, report);
+        await fetchSummaries(mySubs.items, report2);
         listFindings(box);
       } catch (error) {
         console.error(`[HideSubscribed] ${label} failed:`, error);
-        report(failure);
+        report2(failure);
       } finally {
         check.disabled = false;
       }
     });
     return [check, box];
   }
-  function updatesSection(report) {
+  function updatesSection(report2) {
     const failure = "Checking for updates failed; try again.";
-    return checkSection("subs-check-updates", "What Changed?", failure, report, (box) => {
+    return checkSection("subs-check-updates", "What Changed?", failure, report2, (box) => {
       const available = availableSubscriptions();
       const updated = checkForUpdates(available);
       if (!updated) {
-        report(`Baseline saved for ${available.length} items; check again after mods update.`);
+        report2(`Baseline saved for ${available.length} items; check again after mods update.`);
         return;
       }
       if (updated.length === 0) {
-        report("No updates since the last check.");
+        report2("No updates since the last check.");
         return;
       }
-      report(`${updated.length} items updated since the last check.`);
+      report2(`${updated.length} items updated since the last check.`);
       const markSeen2 = makeDialogButton("subs-mark-seen", "Mark All Seen", () => {
         markVersionsSeen(available);
         box.replaceChildren();
-        report("All current versions marked as seen.");
+        report2("All current versions marked as seen.");
       });
       box.append(makeItemList(updated, updatedRow).box, markSeen2);
     });
@@ -3415,32 +3914,32 @@ ${text}`;
         logBox.textContent = "Changelog failed to load.";
       }
     });
-    const text = `${title || item.title} — updated ${new Date(updated * 1e3).toLocaleDateString()}`;
-    return listRow(itemLink(item.id, text), logButton, logBox);
+    const text2 = `${title || item.title} — updated ${new Date(updated * 1e3).toLocaleDateString()}`;
+    return listRow(itemLink(item.id, text2), logButton, logBox);
   }
-  function vanishedSection(report) {
+  function vanishedSection(report2) {
     const failure = "Checking for vanished mods failed; try again.";
-    return checkSection("subs-find-vanished", "Find Vanished Mods", failure, report, (box) => {
+    return checkSection("subs-find-vanished", "Find Vanished Mods", failure, report2, (box) => {
       const vanished = vanishedSubscriptions();
       if (vanished.length === 0) {
-        report("Every subscribed item is still on the Workshop.");
+        report2("Every subscribed item is still on the Workshop.");
         return;
       }
-      report(`${vanished.length} subscribed items are gone from the Workshop.`);
+      report2(`${vanished.length} subscribed items are gone from the Workshop.`);
       box.append(makeItemList(vanished, vanishedRow).box);
     });
   }
-  function replacementsSection(report) {
+  function replacementsSection(report2) {
     const box = document.createElement("div");
     box.className = "swh-replacement";
     const check = makeDialogButton("subs-find-replacements", "Find Replacements", async () => {
       if (!mySubs?.fetchedAt) {
-        report(NOT_LOADED);
+        report2(NOT_LOADED);
         return;
       }
       check.disabled = true;
       box.replaceChildren();
-      report("Loading the RimWorld replacement database…");
+      report2("Loading the RimWorld replacement database…");
       try {
         const index = await loadReplacements();
         if (!box.isConnected) return;
@@ -3448,10 +3947,10 @@ ${text}`;
           (item) => index.has(item.id) && (!item.appid || String(item.appid) === RIMWORLD_APP_ID)
         );
         if (matches.length === 0) {
-          report("No known replacements for your RimWorld subscriptions.");
+          report2("No known replacements for your RimWorld subscriptions.");
           return;
         }
-        report(
+        report2(
           `${matches.length} RimWorld ${matches.length === 1 ? "subscription has" : "subscriptions have"} known replacements.`
         );
         box.append(
@@ -3464,7 +3963,7 @@ ${text}`;
         );
       } catch (error) {
         console.error("[HideSubscribed] loading replacements failed:", error);
-        report("Loading the replacement database failed; try again.");
+        report2("Loading the replacement database failed; try again.");
       } finally {
         check.disabled = false;
       }
@@ -3476,30 +3975,30 @@ ${text}`;
     label.textContent = `${item.title} (${item.id}) — removed or hidden `;
     return subscribedRow(item, label, `${item.title} — Unsubscribed ✓`);
   }
-  function snapshotsSection(report) {
+  function snapshotsSection(report2) {
     const box = document.createElement("div");
     const nameInput = document.createElement("input");
     nameInput.id = "hide-subscribed-snapshot-name";
     nameInput.placeholder = "Snapshot name…";
     const save = makeDialogButton("subs-save-snapshot", "Save Snapshot", () => {
       if (!mySubs?.fetchedAt) {
-        report(NOT_LOADED);
+        report2(NOT_LOADED);
         return;
       }
       const name = nameInput.value.trim() || `Snapshot ${Object.keys(snapshots).length + 1}`;
       saveSnapshot(name);
       renderSubscriptions(`Saved “${name}” with ${mySubs.items.length} items.`);
     });
-    box.append(...Object.entries(snapshots).map(([name, snapshot]) => snapshotRow(name, snapshot, report)));
+    box.append(...Object.entries(snapshots).map(([name, snapshot]) => snapshotRow(name, snapshot, report2)));
     return [nameInput, save, box];
   }
-  function snapshotRow(name, snapshot, report) {
+  function snapshotRow(name, snapshot, report2) {
     const label = document.createElement("span");
     label.textContent = `${name}: ${snapshot.items.length} items, ${new Date(snapshot.at).toLocaleDateString()} `;
     const compareBox = document.createElement("div");
     const compare = makeDialogButton(null, "Compare", () => {
       if (!mySubs?.fetchedAt) {
-        report(NOT_LOADED);
+        report2(NOT_LOADED);
         return;
       }
       const { added, missing } = compareWithSnapshot(snapshot);
@@ -3508,7 +4007,7 @@ ${text}`;
 ` + (added.length > 0 ? `New: ${titles(added)}
 ` : "") + (missing.length > 0 ? `Gone: ${titles(missing)}` : "");
     });
-    const restore = makeDialogButton(null, "Restore Missing", () => restoreSnapshot(snapshot, restore, report));
+    const restore = makeDialogButton(null, "Restore Missing", () => restoreSnapshot(snapshot, restore, report2));
     const exportButton = makeDialogButton(null, "Export", async () => {
       try {
         await navigator.clipboard.writeText(JSON.stringify({ name, ...snapshot }, null, 2));
@@ -3524,26 +4023,26 @@ ${text}`;
     });
     return listRow(label, compare, restore, exportButton, remove, compareBox);
   }
-  async function restoreSnapshot(snapshot, button, report) {
+  async function restoreSnapshot(snapshot, button, report2) {
     if (!mySubs?.fetchedAt) {
-      report(NOT_LOADED);
+      report2(NOT_LOADED);
       return;
     }
     const sessionid = steamSessionId();
     if (!sessionid) {
-      report(NO_SESSION);
+      report2(NO_SESSION);
       return;
     }
     const { missing } = compareWithSnapshot(snapshot);
     if (missing.length === 0) {
-      report("Nothing to restore; the snapshot is fully subscribed.");
+      report2("Nothing to restore; the snapshot is fully subscribed.");
       return;
     }
     button.disabled = true;
     const restored = [];
     let position = 0;
     for (const item of missing) {
-      report(`Restoring ${++position}/${missing.length}…`);
+      report2(`Restoring ${++position}/${missing.length}…`);
       try {
         await requestSubscribe(item, sessionid);
         restored.push(item);
@@ -3643,9 +4142,9 @@ ${text}`;
   function configRow(label, control) {
     const row = document.createElement("label");
     row.className = "swh-config-row";
-    const text = document.createElement("span");
-    text.textContent = label;
-    row.append(text, control);
+    const text2 = document.createElement("span");
+    text2.textContent = label;
+    row.append(text2, control);
     return row;
   }
   function filterOptions() {
@@ -4030,12 +4529,12 @@ ${text}`;
 				color: #67c1f5;
 				text-decoration: underline;
 			}
-			#hide-subscribed-container .swh-replacement a {
+			#hide-subscribed-container :is(.swh-replacement, .swh-compatibility, #hide-subscribed-collection-readiness-results) a {
 				color: #67c1f5;
 				text-decoration: underline;
 				overflow-wrap: anywhere;
 			}
-			#hide-subscribed-container .swh-replacement-links {
+			#hide-subscribed-container :is(.swh-replacement-links, #hide-subscribed-collection-readiness-results ul) {
 				list-style: disc;
 				margin: 4px 0 8px;
 				padding-left: 24px;
@@ -4046,14 +4545,24 @@ ${text}`;
 				background: #20303f;
 				border-left: 3px solid #67c1f5;
 			}
-			#hide-subscribed-container #hide-subscribed-item-replacement-list {
+			#hide-subscribed-container :is(#hide-subscribed-item-replacement-list, #hide-subscribed-item-compatibility-reports) {
 				width: min(560px, calc(100vw - 32px));
 				height: fit-content;
 				max-height: calc(100vh - 32px);
 			}
-			#hide-subscribed-container[data-panel-mode="rail"] #hide-subscribed-item-replacements {
+			#hide-subscribed-container[data-panel-mode="rail"] :is(#hide-subscribed-item-replacements, #hide-subscribed-item-compatibility) {
 				padding: 6px 2px;
 				font-size: 10px;
+			}
+			#hide-subscribed-preview-compatibility:not([hidden]) {
+				margin: 8px 0;
+			}
+			#hide-subscribed-preview-compatibility summary {
+				cursor: pointer;
+				color: #67c1f5;
+			}
+			#hide-subscribed-container .swh-compatibility > div + div {
+				margin-top: 8px;
 			}
 			#hide-subscribed-preview-screenshots {
 				align-self: center;
@@ -4442,11 +4951,11 @@ ${text}`;
     checkbox.addEventListener("change", () => onChange(checkbox.checked));
     return checkbox;
   }
-  function makeLabel(title, control, text) {
+  function makeLabel(title, control, text2) {
     const label = document.createElement("label");
     label.title = title;
     label.style.cssText = LABEL_STYLE;
-    label.append(control, text);
+    label.append(control, text2);
     return label;
   }
   function makeRow(style, ...controls) {
@@ -4728,6 +5237,7 @@ ${text}`;
       createItemSubscribeButton(),
       createItemCompareButton(),
       ...createItemReplacements(),
+      ...createItemCompatibility(),
       createReviewRow(),
       createContent(),
       createRailPanel(),

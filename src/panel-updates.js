@@ -1,6 +1,7 @@
 import { subscribeNotice, subscribeProgress, subscribing } from './bulk-subscribe.js';
 import { collectedPages, collecting, collectNotice, collectProgress } from './collect.js';
 import { compareSelection, detailsPageItem } from './compare.js';
+import { updateItemCompatibility } from './compatibility-reports.js';
 import { COPY_FORMATS } from './copy-formats.js';
 import { itemDetails } from './details.js';
 import { setControlDisabled, setControlLabel, setText } from './dom.js';
@@ -252,10 +253,13 @@ function updateItemSubscribeButton() {
 	if (ui.itemSubscribeButton.style.display !== display) ui.itemSubscribeButton.style.display = display;
 	if (!steamButton) {
 		updateItemReplacements('');
+		updateItemCompatibility('');
 		return false;
 	}
 	const item = detailsPageItem();
-	updateItemReplacements(String(item?.appid) === RIMWORLD_APP_ID ? item.id : '');
+	const rimworldId = String(item?.appid) === RIMWORLD_APP_ID ? item.id : '';
+	updateItemReplacements(rimworldId);
+	updateItemCompatibility(rimworldId);
 	const picked = item !== null && compareSelection.has(item.id);
 	const itemDisplay = steamButton ? '' : 'none';
 	if (ui.itemCompareButton.style.display !== itemDisplay) ui.itemCompareButton.style.display = itemDisplay;

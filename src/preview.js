@@ -1,4 +1,5 @@
 import { bbLink, renderBBCode } from './bbcode.js';
+import { createPreviewCompatibility } from './compatibility-reports.js';
 import { DETAILS_BATCH, fetchDetails, itemDetails } from './details.js';
 import { makeDialog, makeDialogButton, setControlDisabled, setText, setTitle } from './dom.js';
 import { addHideRule } from './hide-rules.js';
@@ -170,6 +171,7 @@ export function updatePreview() {
 		previewParts.meta.textContent = '';
 		previewParts.description.textContent = '';
 		updatePreviewReplacements(previewParts.replacements, '');
+		previewParts.compatibility.update('');
 		previewParts.image.removeAttribute('src');
 		previewParts.page.removeAttribute('href');
 		previewParts.next.disabled = true;
@@ -181,7 +183,9 @@ export function updatePreview() {
 	const details = itemDetails.get(item.id);
 	if (details === undefined && !previewLoading && !previewFailed) loadPreviewDetails();
 	const appid = details?.consumer_app_id ?? item.appid;
-	updatePreviewReplacements(previewParts.replacements, String(appid) === RIMWORLD_APP_ID ? item.id : '');
+	const rimworldId = String(appid) === RIMWORLD_APP_ID ? item.id : '';
+	updatePreviewReplacements(previewParts.replacements, rimworldId);
+	previewParts.compatibility.update(rimworldId);
 
 	const {
 		title,
@@ -374,6 +378,7 @@ export function createPreview() {
 		description: makePart('div', 'description'),
 		required: makePart('div', 'required'),
 		replacements: makePart('div', 'replacements'),
+		compatibility: createPreviewCompatibility(),
 		previous: makeDialogButton('preview-previous', 'Previous', previousPreview),
 		subscribe: makeDialogButton('preview-subscribe', 'Subscribe', () => subscribeFromPreview()),
 		subscribeRequired: makeDialogButton('preview-subscribe-required', 'Subscribe with Required', () =>
@@ -433,7 +438,16 @@ export function createPreview() {
 		'Open the item’s Steam page in the review tab, where the review can continue too (O); middle-click or Ctrl+click opens it in the background';
 	next.title = 'Move on without deciding (→)';
 	image.alt = '';
-	body.append(image, shotsToggle, shotsBox, meta, replacements, requiredBox, description);
+	body.append(
+		image,
+		shotsToggle,
+		shotsBox,
+		meta,
+		replacements,
+		previewParts.compatibility.control,
+		requiredBox,
+		description,
+	);
 	const actions = document.createElement('div');
 	actions.className = 'swh-dialog-row';
 	actions.append(previous, subscribe, subscribeRequired, reject, later, page, next, previewParts.hideAuthor);

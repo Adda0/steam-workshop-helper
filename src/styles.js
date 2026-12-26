@@ -204,12 +204,12 @@ export const PANEL_CSS = `
 				color: #67c1f5;
 				text-decoration: underline;
 			}
-			#hide-subscribed-container .swh-replacement a {
+			#hide-subscribed-container :is(.swh-replacement, .swh-compatibility, #hide-subscribed-collection-readiness-results) a {
 				color: #67c1f5;
 				text-decoration: underline;
 				overflow-wrap: anywhere;
 			}
-			#hide-subscribed-container .swh-replacement-links {
+			#hide-subscribed-container :is(.swh-replacement-links, #hide-subscribed-collection-readiness-results ul) {
 				list-style: disc;
 				margin: 4px 0 8px;
 				padding-left: 24px;
@@ -220,14 +220,24 @@ export const PANEL_CSS = `
 				background: #20303f;
 				border-left: 3px solid #67c1f5;
 			}
-			#hide-subscribed-container #hide-subscribed-item-replacement-list {
+			#hide-subscribed-container :is(#hide-subscribed-item-replacement-list, #hide-subscribed-item-compatibility-reports) {
 				width: min(560px, calc(100vw - 32px));
 				height: fit-content;
 				max-height: calc(100vh - 32px);
 			}
-			#hide-subscribed-container[data-panel-mode="rail"] #hide-subscribed-item-replacements {
+			#hide-subscribed-container[data-panel-mode="rail"] :is(#hide-subscribed-item-replacements, #hide-subscribed-item-compatibility) {
 				padding: 6px 2px;
 				font-size: 10px;
+			}
+			#hide-subscribed-preview-compatibility:not([hidden]) {
+				margin: 8px 0;
+			}
+			#hide-subscribed-preview-compatibility summary {
+				cursor: pointer;
+				color: #67c1f5;
+			}
+			#hide-subscribed-container .swh-compatibility > div + div {
+				margin-top: 8px;
 			}
 			#hide-subscribed-preview-screenshots {
 				align-self: center;

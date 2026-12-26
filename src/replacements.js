@@ -1,3 +1,5 @@
+import { publicDataset } from './public-data.js';
+
 export const RIMWORLD_APP_ID = '294100';
 export const REPLACEMENTS_SOURCE = 'https://github.com/emipa606/UseThisInstead';
 const REPLACEMENTS_URL = 'https://raw.githubusercontent.com/emipa606/UseThisInstead/master/replacements.json';
@@ -26,28 +28,4 @@ export function indexReplacements(data) {
 	return index;
 }
 
-let replacements;
-export function loadReplacements() {
-	// Steam's CSP blocks page fetches to GitHub. All matching happens locally.
-	replacements ??= new Promise((resolve, reject) => {
-		const failed = () => reject(new Error('Replacement database request failed'));
-		GM_xmlhttpRequest({
-			method: 'GET',
-			url: REPLACEMENTS_URL,
-			anonymous: true,
-			timeout: 10000,
-			onload: ({ status, responseText }) => {
-				if (status >= 200 && status < 300) resolve(responseText);
-				else failed();
-			},
-			onerror: failed,
-			ontimeout: failed,
-		});
-	})
-		.then((text) => indexReplacements(JSON.parse(text)))
-		.catch((error) => {
-			replacements = undefined;
-			throw error;
-		});
-	return replacements;
-}
+export const loadReplacements = publicDataset(REPLACEMENTS_URL, (text) => indexReplacements(JSON.parse(text)));

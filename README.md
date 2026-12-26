@@ -112,6 +112,10 @@ The panel offers these actions:
   [Mlie’s Use This Instead database](https://github.com/emipa606/UseThisInstead), with the RimWorld versions the
   database lists for each. The helper fetches the public list without sending it your Steam item IDs or subscriptions.
   Suggestions are not a guarantee of save compatibility and do not change your subscriptions or load order.
+- **Mod Reports** (RimWorld item pages) and **Compatibility Reports** (previews) show versions reported working by
+  [Mlie’s No Version Warning](https://github.com/emipa606/NoVersionWarning) and results from the
+  [Rimworld Multiplayer compatibility list](https://github.com/General1337/RimworldMP-Compatibility/blob/main/COMPATIBILITY.md).
+  Community reports don't override Steam's version tags or guarantee compatibility. An unlisted mod's status is unknown.
 
 ## Card actions
 
@@ -137,6 +141,12 @@ estimates the total size of the items you are missing (downloads may be compress
 (removed, banned, or not updated for over a year, each linked), and tracks the collection: items of tracked
 collections get an **In N tracked collections** badge on browse pages. **Refresh** re-reads a tracked collection,
 including nested collections.
+
+For RimWorld collections, **Check Collection** looks up requirements in the
+[RimSort Steam Workshop Database](https://github.com/RimSort/Steam-Workshop-Database)
+and known conflicts in [RimSort Community Rules](https://github.com/RimSort/Community-Rules-Database).
+It includes nested collections, distinguishes required DLC from Workshop dependencies, and says when metadata is missing.
+The databases are loaded on demand, matched locally, and never change subscriptions or the load order.
 
 ## My subscriptions
 

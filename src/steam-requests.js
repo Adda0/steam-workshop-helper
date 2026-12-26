@@ -1,16 +1,30 @@
 const COLLECTION_API_URL = 'https://api.steampowered.com/ISteamRemoteStorage/GetCollectionDetails/v1/';
 
+export function fetchCollectionIds(id, { strict = false } = {}) {
+	return fetchCollectionChildren(id, strict, 0);
+}
+
 // Children of filetype 2 are nested collections; expand them a few levels.
-export async function fetchCollectionIds(id, depth = 0) {
+async function fetchCollectionChildren(id, strict, depth) {
 	const body = new URLSearchParams({ collectioncount: '1', 'publishedfileids[0]': id });
 	const response = await fetch(COLLECTION_API_URL, { method: 'POST', body });
 	if (!response.ok) throw new Error(`GetCollectionDetails answered HTTP ${response.status}`);
 	const data = await response.json();
-	const children = data.response?.collectiondetails?.[0]?.children ?? [];
+	const collection = data.response?.collectiondetails?.[0];
+	if (strict && (collection?.result !== 1 || !Array.isArray(collection.children)))
+		throw new Error('Steam did not return this collection');
 	const ids = [];
-	for (const child of children) {
+	for (const child of collection?.children ?? []) {
+		if (
+			strict &&
+			(typeof child?.publishedfileid !== 'string' ||
+				!/^[1-9]\d*$/.test(child.publishedfileid) ||
+				!Number.isInteger(child.filetype))
+		)
+			throw new Error('Steam returned an incomplete collection item');
 		if (child.filetype === 2 && depth < 3)
-			ids.push(...(await fetchCollectionIds(child.publishedfileid, depth + 1)));
+			ids.push(...(await fetchCollectionChildren(child.publishedfileid, strict, depth + 1)));
+		else if (strict && child.filetype === 2) throw new Error('Steam collection nesting limit reached');
 		else ids.push(child.publishedfileid);
 	}
 	return [...new Set(ids)];

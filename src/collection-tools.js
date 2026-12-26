@@ -1,7 +1,12 @@
+import { ITEM_LINK_SELECTOR, itemId } from './cards.js';
+import { renderCollectionReadiness } from './collection-readiness-view.js';
+import { loadCommunityRules, loadSteamWorkshopDatabase } from './collection-readiness.js';
 import { fetchDetails, itemDetails } from './details.js';
 import { makeDialog, makeDialogButton, setText } from './dom.js';
 import { itemLink } from './item-list.js';
 import { knownItems } from './listing.js';
+import { IS_DETAILS_PAGE, ITEM_SUBSCRIBE_SELECTOR, pageAppId } from './page.js';
+import { RIMWORLD_APP_ID } from './replacements.js';
 import { fetchCollectionIds } from './steam-requests.js';
 import { trackCollection, trackedCollections, untrackCollection } from './tracked-collections.js';
 
@@ -18,9 +23,50 @@ export function openCollection() {
 		summary,
 		...resultSection('collection-size', 'Compute Missing Size', (box) => setText(box, missingSizeText(missing))),
 		...resultSection('collection-health', 'Check Health', renderHealth),
+		...readinessSection(),
 		...trackingSection(),
 	);
 	collectionDialog.showModal();
+}
+
+function readinessSection() {
+	const id = new URLSearchParams(location.search).get('id');
+	if (
+		!IS_DETAILS_PAGE ||
+		!/^[1-9]\d*$/.test(id ?? '') ||
+		pageAppId() !== RIMWORLD_APP_ID ||
+		document.querySelector(ITEM_SUBSCRIBE_SELECTOR) ||
+		!document.querySelector('.collectionChildren, .collectionItem:not(#RequiredItems *)')
+	)
+		return [];
+
+	const box = document.createElement('div');
+	box.id = 'hide-subscribed-collection-readiness-results';
+	box.setAttribute('aria-live', 'polite');
+	const check = makeDialogButton('collection-readiness', 'Check Collection', async () => {
+		check.disabled = true;
+		setText(box, 'Loading RimSort databases and collection items…');
+		try {
+			const [collection, steam, community] = await Promise.allSettled([
+				fetchCollectionIds(id, { strict: true }),
+				loadSteamWorkshopDatabase(),
+				loadCommunityRules(),
+			]);
+			const complete = collection.status === 'fulfilled';
+			const ids = complete
+				? collection.value
+				: Array.from(document.querySelectorAll(`.collectionItem ${ITEM_LINK_SELECTOR}`), itemId);
+			renderCollectionReadiness(box, ids, {
+				database: steam.status === 'fulfilled' ? steam.value : null,
+				rules: community.status === 'fulfilled' ? community.value : null,
+				titles: new Map(knownItems.map((item) => [item.id, item.title])),
+				complete,
+			});
+		} finally {
+			check.disabled = false;
+		}
+	});
+	return [check, box];
 }
 
 // A button whose result, computed from the items' details, shows in the box

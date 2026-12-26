@@ -32,6 +32,31 @@ test('fetchCollectionIds stops at collections that contain each other', async ()
 	assert.deepEqual(await fetchCollectionIds('loop'), ['loop']);
 });
 
+test('strict collection fetch uses Steam’s nested item list', async () => {
+	globalThis.fetch = async (_url, { body }) => {
+		const id = body.get('publishedfileids[0]');
+		const children = id === '1' ? [{ publishedfileid: '2', filetype: 2 }] : [{ publishedfileid: '3', filetype: 0 }];
+		return answer({ response: { collectiondetails: [{ result: 1, children }] } });
+	};
+	assert.deepEqual(await fetchCollectionIds('1', { strict: true }), ['3']);
+});
+
+test('strict collection fetch rejects failed results, missing children and unexpanded collections', async () => {
+	const response = (collection) => async () => answer({ response: { collectiondetails: [collection] } });
+
+	globalThis.fetch = response({ result: 9, children: [] });
+	await assert.rejects(fetchCollectionIds('1', { strict: true }), /did not return this collection/);
+
+	globalThis.fetch = response({ result: 1 });
+	await assert.rejects(fetchCollectionIds('1', { strict: true }), /did not return this collection/);
+
+	globalThis.fetch = response({ result: 1, children: [{ publishedfileid: '2' }] });
+	await assert.rejects(fetchCollectionIds('1', { strict: true }), /incomplete collection item/);
+
+	globalThis.fetch = response({ result: 1, children: [{ publishedfileid: '1', filetype: 2 }] });
+	await assert.rejects(fetchCollectionIds('1', { strict: true }), /nesting limit reached/);
+});
+
 test('requestSubscribe sends the session and rejects unless Steam reports success', async () => {
 	let sent;
 	let success = 1;

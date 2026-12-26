@@ -1,6 +1,7 @@
 import { subscribeToListedItems } from './bulk-subscribe.js';
 import { collectPages, forgetCollected } from './collect.js';
 import { createCollectionDialog, openCollection } from './collection-tools.js';
+import { createItemCompatibility } from './compatibility-reports.js';
 import { addDetailsItemToCompare, createCompareDialog, openCompare } from './compare-dialog.js';
 import { COPY_FORMATS } from './copy-formats.js';
 import { setControlLabel } from './dom.js';
@@ -425,6 +426,7 @@ export function createFloatingPanel() {
 		createItemSubscribeButton(),
 		createItemCompareButton(),
 		...createItemReplacements(),
+		...createItemCompatibility(),
 		createReviewRow(),
 		createContent(),
 		createRailPanel(),
