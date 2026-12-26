@@ -45,6 +45,18 @@ describe('what the page shows', { concurrency: true }, () => {
 		assert.deepEqual(await visibleCards(page), all);
 	});
 
+	test('a middle click opens an item, a right click does not', async (t) => {
+		const page = await open(t, BROWSE);
+		const auxclick = (id, button) =>
+			page.step([
+				`button ${button}`,
+				`document.querySelector('#grid a[href$="${id}"]').dispatchEvent(new MouseEvent('auxclick', { button: ${button}, bubbles: true }))`,
+			]);
+		await auxclick('1000001', 2);
+		await auxclick('1000004', 1);
+		assert.deepEqual(await page.evaluate('window.__gm.seenItems'), ['1000004']);
+	});
+
 	test('leaving the page at once keeps the items seen on it', async (t) => {
 		const page = await open(t, BROWSE, { seed: { seenMode: 'fade' } });
 		const seen = () => page.evaluate('window.__gm.seenItems ?? []');

@@ -3267,16 +3267,14 @@ ${text2}`;
       },
       { threshold: [0.5] }
     );
-    document.addEventListener(
-      "click",
-      (event) => {
-        const link = event.target.closest?.('a[href*="/sharedfiles/filedetails/"]');
-        if (!link) return;
-        markSeen(itemId(link));
-        saveUnsaved();
-      },
-      true
-    );
+    const openLink = (event) => {
+      const link = event.target.closest?.('a[href*="/sharedfiles/filedetails/"]');
+      if (!link) return;
+      markSeen(itemId(link));
+      saveUnsaved();
+    };
+    document.addEventListener("click", openLink, true);
+    document.addEventListener("auxclick", (event) => event.button === 1 && openLink(event), true);
     window.addEventListener("pagehide", saveUnsaved);
   }
 
