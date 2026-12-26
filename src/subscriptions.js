@@ -1,9 +1,8 @@
 import { lastBulk, saveLastBulk } from './bulk-subscribe.js';
 import { fetchSummaries, itemSummaries } from './details.js';
 import { makeDialog, makeDialogButton, setText } from './dom.js';
-import { hooks } from './hooks.js';
 import { itemLink, makeItemList } from './item-list.js';
-import { markItemSubscribed } from './listing.js';
+import { forgetSubscription } from './listing.js';
 import { replacementLinks, replacementSourceLink } from './replacement-suggestions.js';
 import { loadReplacements, RIMWORLD_APP_ID } from './replacements.js';
 import { fetchChangelog, requestSubscribe, requestUnsubscribe, steamSessionId } from './steam-requests.js';
@@ -16,7 +15,6 @@ import {
 	deleteSnapshot,
 	markVersionsSeen,
 	mySubs,
-	removeSubscription,
 	replaceSubscriptions,
 	savedIds,
 	saveSnapshot,
@@ -103,12 +101,6 @@ function undoSection(report) {
 	});
 	section.append(label, undo);
 	return section;
-}
-
-function forgetSubscription(item) {
-	markItemSubscribed(item, false);
-	removeSubscription(item.id);
-	hooks.applyFilter();
 }
 
 // A button that lists its findings, one row per item, in the box below it.

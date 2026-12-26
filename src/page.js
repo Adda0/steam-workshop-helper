@@ -29,3 +29,12 @@ export const IS_DETAILS_PAGE = /\/filedetails\/?$/.test(location.pathname);
 // Steam's own subscribe button on a single item page, far down the page.
 // SubscribeItem() toggles its "toggled" class when the request succeeds.
 export const ITEM_SUBSCRIBE_SELECTOR = '#SubscribeItemBtn';
+
+// Steam's button only follows clicks on itself; this does to it what
+// SubscribeItem() does, when the page is this item's own.
+export function showPageSubscribed(id, subscribed) {
+	if (!IS_DETAILS_PAGE || new URLSearchParams(location.search).get('id') !== id) return;
+	document.querySelector(ITEM_SUBSCRIBE_SELECTOR)?.classList.toggle('toggled', subscribed);
+	document.getElementById('SubscribeItemOptionAdd')?.classList.toggle('selected', !subscribed);
+	document.getElementById('SubscribeItemOptionSubscribed')?.classList.toggle('selected', subscribed);
+}

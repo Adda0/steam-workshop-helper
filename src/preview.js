@@ -7,14 +7,14 @@ import { addHideRule } from './hide-rules.js';
 import { icon } from './icons.js';
 import { hooks } from './hooks.js';
 import { parseItemPage } from './item-page.js';
-import { isKnownSubscribed, markItemSubscribed } from './listing.js';
+import { forgetSubscription, isKnownSubscribed, markItemSubscribed } from './listing.js';
 import { notInterested, setNotInterested } from './not-interested.js';
 import { updatePreviewReplacements } from './replacement-suggestions.js';
-import { previewFacts, previewHints } from './preview-facts.js';
+import { previewFacts, previewHints, subscribeButton } from './preview-facts.js';
 import { RIMWORLD_APP_ID } from './replacements.js';
 import { review, saveReview, syncReview } from './review-queue.js';
 import { leaveItem, toggleNotInterested } from './review.js';
-import { requestSubscribe, steamSessionId } from './steam-requests.js';
+import { requestSubscribe, requestUnsubscribe, steamSessionId } from './steam-requests.js';
 import { ITEM_URL_PREFIX } from './steam.js';
 import { addSubscriptions, noticeSubscriptions } from './subscription-store.js';
 
@@ -39,8 +39,11 @@ function previewQueue() {
 }
 // Never shown: loads the next item's image ahead, into the browser's cache.
 const previewPreload = document.createElement('img');
-// Item ID -> 'busy' or 'failed', for subscribing from the preview.
+// Item ID -> 'busy' or 'failed' for subscribing from the preview, 'removing' or
+// 'removeFailed' for unsubscribing.
 const previewSubscribes = new Map();
+// Unsubscribed from the preview since the pages in itemPages were read.
+const unsubscribed = new Set();
 // Item IDs the preview fetched the page of: -> the parsed page, or null when
 // it did not load, so a broken page is not retried on every render.
 const itemPages = new Map();
@@ -98,6 +101,8 @@ async function loadItemPage(id) {
 		if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
 		const page = parseItemPage(await response.text());
 		itemPages.set(id, page);
+		// The page may have been on its way while the user unsubscribed.
+		if (unsubscribed.has(id)) page.subscribed = false;
 		if (page.subscribed && !isKnownSubscribed(id)) {
 			markItemSubscribed({ id });
 			hooks.applyFilter();
@@ -115,7 +120,7 @@ async function loadItemPage(id) {
 // page is still on its way or did not load.
 function missingRequired(id) {
 	const page = itemPages.get(id);
-	return page ? page.required.filter((item) => !item.subscribed) : [];
+	return page ? page.required.filter((item) => !item.subscribed || unsubscribed.has(item.id)) : [];
 }
 
 async function subscribeFromPreview(includeRequired = false) {
@@ -138,7 +143,10 @@ async function subscribeFromPreview(includeRequired = false) {
 			// subscribed now, and only Steam knows the chain it added.
 			itemPages.delete(id);
 		}
-		for (const subscribed of added) markItemSubscribed(subscribed);
+		for (const subscribed of added) {
+			unsubscribed.delete(subscribed.id);
+			markItemSubscribed(subscribed);
+		}
 		addSubscriptions(added);
 		previewSubscribes.delete(id);
 		if (notInterested.has(id)) setNotInterested(item, false);
@@ -151,6 +159,31 @@ async function subscribeFromPreview(includeRequired = false) {
 		previewSubscribes.set(id, 'failed');
 	}
 	updatePreview();
+}
+
+// Stays on the item: this takes a decision back instead of making one.
+async function unsubscribeFromPreview() {
+	const queue = previewQueue();
+	const { id } = queue.items[queue.position];
+	previewSubscribes.set(id, 'removing');
+	updatePreview();
+	previewParts.next.focus();
+	try {
+		await requestUnsubscribe({ id, appid: itemDetails.get(id).consumer_app_id }, steamSessionId());
+		unsubscribed.add(id);
+		previewSubscribes.delete(id);
+		forgetSubscription({ id });
+	} catch (error) {
+		console.error(`[HideSubscribed] unsubscribing from ${id} failed:`, error);
+		previewSubscribes.set(id, 'removeFailed');
+	}
+	updatePreview();
+}
+
+function toggleSubscription() {
+	const queue = previewQueue();
+	if (isKnownSubscribed(queue.items[queue.position].id)) unsubscribeFromPreview();
+	else subscribeFromPreview();
 }
 
 function renderFacts(details, page) {
@@ -314,17 +347,13 @@ export function updatePreview() {
 
 	const subscribed = isKnownSubscribed(item.id);
 	const state = previewSubscribes.get(item.id);
-	setControlDisabled(subscribeRequired, missing.length === 0 || state === 'busy' || !details);
-	setTitle(
-		subscribe,
-		missing.length === 0
-			? 'Subscribe to this item, without its required items, and move on (S)'
-			: `Subscribe to this item alone; its ${missing.length === 1 ? 'required item stays' : `${missing.length} required items stay`} unsubscribed, and move on (S)`,
-	);
-	subscribe.textContent = subscribed
-		? '✓ Subscribed'
-		: { busy: 'Subscribing…', failed: 'Subscribe Failed, Retry' }[state] || 'Subscribe';
-	subscribe.disabled = subscribed || state === 'busy' || !details;
+	const busy = state === 'busy' || state === 'removing';
+	setControlDisabled(subscribeRequired, missing.length === 0 || busy || !details);
+	const button = subscribeButton(subscribed, state, missing.length);
+	setText(subscribe, button.text);
+	setTitle(subscribe, button.title);
+	setControlDisabled(subscribe, busy || !details);
+	subscribe.classList.toggle('swh-unsubscribe', subscribed);
 	const rejected = notInterested.has(item.id);
 	reject.textContent = rejected ? 'Undo Not Interested' : 'Not Interested';
 	reject.disabled = subscribed && !rejected;
@@ -460,7 +489,7 @@ export function createPreview() {
 		compatibility: createPreviewCompatibility(),
 		position: makePart('span', 'position'),
 		previous: makeDialogButton('preview-previous', 'Previous', previousPreview),
-		subscribe: makeDialogButton('preview-subscribe', 'Subscribe', () => subscribeFromPreview()),
+		subscribe: makeDialogButton('preview-subscribe', 'Subscribe', toggleSubscription),
 		subscribeRequired: makeDialogButton('preview-subscribe-required', 'Subscribe with Required', () =>
 			subscribeFromPreview(true),
 		),

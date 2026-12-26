@@ -53,6 +53,8 @@ The panel offers these actions:
   **Subscribe**. If the item's page could not be read, the preview says its required items are unknown instead of
   claiming there are none.
   - **Subscribe** subscribes to the item and moves on. Its required items are not subscribed.
+    On an item you are subscribed to, the button is **Unsubscribe** instead: it takes the subscription back and stays on
+    the item. Required items stay subscribed.
   - **Subscribe with Required** also subscribes to everything the item requires, however deep the chain goes, like
     Steam's own **Subscribe to All** button.
   - **Not Interested** hides the item from every list from now on, and moves on.
@@ -63,7 +65,7 @@ The panel offers these actions:
     throughout. **Not Interested** moves on too; if you undo it, you stay on the item. **✕** next to them stops the
     review and forgets the rest. Middle-click or **Ctrl**+click opens the page in a background tab instead.
 
-  Keys: **S** subscribe, **A** subscribe with required, **X** not interested (**←** then **X** to undo), **L** later,
+  Keys: **S** subscribe or unsubscribe, **A** subscribe with required, **X** not interested (**←** then **X** to undo), **L** later,
   **→** next, **←** previous, **O** full page, **↑**/**↓** scroll, **Escape** close.
 
   Preview details come from the Steam Web API, 100 items per request, and each reviewed item's own page is fetched

@@ -336,6 +336,9 @@ export const PANEL_CSS = `
 			#hide-subscribed-container #hide-subscribed-preview-subscribe {
 				background: #4c6b22;
 			}
+			#hide-subscribed-container #hide-subscribed-preview-subscribe.swh-unsubscribe {
+				background: #7a3b34;
+			}
 			#hide-subscribed-preview-required {
 				margin: 0 0 10px;
 				padding: 8px 10px;

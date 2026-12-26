@@ -105,12 +105,17 @@ export function isNeutralBadge(color) {
 }
 
 // Cards of collected pages live in a hidden frame: use that frame's styles.
+export function subscribedBadges(card) {
+	const view = card.ownerDocument.defaultView;
+	return [...card.querySelectorAll(CHECK_ICON_SELECTOR)]
+		.map((icon) => icon.parentElement)
+		.filter((badge) => badge && isNeutralBadge(view.getComputedStyle(badge).backgroundColor));
+}
+
 export function isSubscribed(card) {
 	const view = card.ownerDocument.defaultView;
-	for (const icon of card.querySelectorAll(CHECK_ICON_SELECTOR)) {
-		const badge = icon.parentElement;
-		if (badge && isNeutralBadge(view.getComputedStyle(badge).backgroundColor)) return true;
-	}
+	// Hidden: unsubscribed since, which Steam's badge does not follow.
+	if (subscribedBadges(card).some((badge) => badge.style.display !== 'none')) return true;
 	// Computed display is the element's own value, unaffected by the card
 	// itself being hidden by this script.
 	for (const icon of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR)) {

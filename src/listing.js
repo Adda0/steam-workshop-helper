@@ -1,5 +1,14 @@
-import { cardTitle, isSubscribed, ITEM_LINK_SELECTOR, itemId, LEGACY_SUBSCRIBED_SELECTOR } from './cards.js';
-import { isSavedSubscription } from './subscription-store.js';
+import {
+	cardTitle,
+	isSubscribed,
+	ITEM_LINK_SELECTOR,
+	itemId,
+	LEGACY_SUBSCRIBED_SELECTOR,
+	subscribedBadges,
+} from './cards.js';
+import { hooks } from './hooks.js';
+import { showPageSubscribed } from './page.js';
+import { isSavedSubscription, removeSubscription } from './subscription-store.js';
 
 // Items of other pages of the same listing, by ID, for open and copy.
 export const collected = new Map();
@@ -47,9 +56,18 @@ export function markItemSubscribed(item, subscribed = true) {
 	else subscribedItemIds.delete(item.id);
 	const collectedItem = collected.get(item.id);
 	if (collectedItem) collected.set(item.id, { ...collectedItem, subscribed });
+	showPageSubscribed(item.id, subscribed);
 	const card = cardsById.get(item.id);
 	if (!card) return;
+	for (const badge of subscribedBadges(card)) badge.style.display = subscribed ? '' : 'none';
 	for (const icon of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR))
 		icon.style.display = subscribed ? 'block' : 'none';
 	card.querySelector('.general_btn.subscribe')?.classList.toggle('toggled', subscribed);
+}
+
+// After Steam confirmed unsubscribing.
+export function forgetSubscription(item) {
+	markItemSubscribed(item, false);
+	removeSubscription(item.id);
+	hooks.applyFilter();
 }

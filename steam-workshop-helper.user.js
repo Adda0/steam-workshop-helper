@@ -108,12 +108,13 @@
     const max = Math.max(...rgb);
     return max <= 110 && max - Math.min(...rgb) <= 24;
   }
+  function subscribedBadges(card) {
+    const view = card.ownerDocument.defaultView;
+    return [...card.querySelectorAll(CHECK_ICON_SELECTOR)].map((icon2) => icon2.parentElement).filter((badge) => badge && isNeutralBadge(view.getComputedStyle(badge).backgroundColor));
+  }
   function isSubscribed(card) {
     const view = card.ownerDocument.defaultView;
-    for (const icon2 of card.querySelectorAll(CHECK_ICON_SELECTOR)) {
-      const badge = icon2.parentElement;
-      if (badge && isNeutralBadge(view.getComputedStyle(badge).backgroundColor)) return true;
-    }
+    if (subscribedBadges(card).some((badge) => badge.style.display !== "none")) return true;
     for (const icon2 of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR)) {
       if (view.getComputedStyle(icon2).display !== "none") return true;
     }
@@ -134,6 +135,31 @@
       if (current.every((card, index) => card === group[index])) continue;
       for (const card of group) parent.appendChild(card);
     }
+  }
+
+  // src/page.js
+  function pageAppId() {
+    const fromQuery = new URLSearchParams(location.search).get("appid");
+    if (fromQuery && fromQuery !== "0") return fromQuery;
+    const fromPath = /^\/app\/(\d+)\//.exec(location.pathname);
+    if (fromPath) return fromPath[1];
+    return document.querySelector("[data-appid]")?.dataset.appid ?? null;
+  }
+  function listingKey() {
+    const url = new URL(location.href);
+    url.searchParams.delete("p");
+    url.hash = "";
+    return url.href;
+  }
+  var IS_USER_LIST = /\/myworkshopfiles/.test(location.pathname);
+  var IS_PAGED_LIST = /^\/workshop\/browse\/|\/myworkshopfiles/.test(location.pathname);
+  var IS_DETAILS_PAGE = /\/filedetails\/?$/.test(location.pathname);
+  var ITEM_SUBSCRIBE_SELECTOR = "#SubscribeItemBtn";
+  function showPageSubscribed(id, subscribed) {
+    if (!IS_DETAILS_PAGE || new URLSearchParams(location.search).get("id") !== id) return;
+    document.querySelector(ITEM_SUBSCRIBE_SELECTOR)?.classList.toggle("toggled", subscribed);
+    document.getElementById("SubscribeItemOptionAdd")?.classList.toggle("selected", !subscribed);
+    document.getElementById("SubscribeItemOptionSubscribed")?.classList.toggle("selected", subscribed);
   }
 
   // src/steam.js
@@ -325,11 +351,18 @@
     else subscribedItemIds.delete(item.id);
     const collectedItem = collected.get(item.id);
     if (collectedItem) collected.set(item.id, { ...collectedItem, subscribed });
+    showPageSubscribed(item.id, subscribed);
     const card = cardsById.get(item.id);
     if (!card) return;
+    for (const badge of subscribedBadges(card)) badge.style.display = subscribed ? "" : "none";
     for (const icon2 of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR))
       icon2.style.display = subscribed ? "block" : "none";
     card.querySelector(".general_btn.subscribe")?.classList.toggle("toggled", subscribed);
+  }
+  function forgetSubscription(item) {
+    markItemSubscribed(item, false);
+    removeSubscription(item.id);
+    hooks.applyFilter();
   }
 
   // src/steam-requests.js
@@ -490,25 +523,6 @@ ${text2}`;
   // src/number-formats.js
   var COMPACT_NUMBER = new Intl.NumberFormat("en", { notation: "compact" });
   var FULL_NUMBER = new Intl.NumberFormat("en");
-
-  // src/page.js
-  function pageAppId() {
-    const fromQuery = new URLSearchParams(location.search).get("appid");
-    if (fromQuery && fromQuery !== "0") return fromQuery;
-    const fromPath = /^\/app\/(\d+)\//.exec(location.pathname);
-    if (fromPath) return fromPath[1];
-    return document.querySelector("[data-appid]")?.dataset.appid ?? null;
-  }
-  function listingKey() {
-    const url = new URL(location.href);
-    url.searchParams.delete("p");
-    url.hash = "";
-    return url.href;
-  }
-  var IS_USER_LIST = /\/myworkshopfiles/.test(location.pathname);
-  var IS_PAGED_LIST = /^\/workshop\/browse\/|\/myworkshopfiles/.test(location.pathname);
-  var IS_DETAILS_PAGE = /\/filedetails\/?$/.test(location.pathname);
-  var ITEM_SUBSCRIBE_SELECTOR = "#SubscribeItemBtn";
 
   // src/compare.js
   function clearCompare() {
@@ -1893,6 +1907,18 @@ ${text2}`;
     if (conflict) hints.push(`Possible conflict: “${conflict}”`);
     return hints;
   }
+  function subscribeButton(subscribed, state, missingCount) {
+    if (subscribed)
+      return {
+        text: { removing: "Unsubscribing…", removeFailed: "Unsubscribe Failed, Retry" }[state] || "Unsubscribe",
+        title: "You are subscribed to this item: unsubscribe from it and stay on it; its required items stay subscribed (S)"
+      };
+    const kept = missingCount === 1 ? "required item stays" : `${missingCount} required items stay`;
+    return {
+      text: { busy: "Subscribing…", failed: "Subscribe Failed, Retry" }[state] || "Subscribe",
+      title: missingCount === 0 ? "Subscribe to this item, without its required items, and move on (S)" : `Subscribe to this item alone; its ${kept} unsubscribed, and move on (S)`
+    };
+  }
 
   // src/review-queue.js
   var REVIEW_KEY = "reviewQueue";
@@ -2411,6 +2437,7 @@ ${text2}`;
   }
   var previewPreload = document.createElement("img");
   var previewSubscribes = /* @__PURE__ */ new Map();
+  var unsubscribed = /* @__PURE__ */ new Set();
   var itemPages = /* @__PURE__ */ new Map();
   function leavePreviewed(postpone = false) {
     previewFailed = false;
@@ -2455,6 +2482,7 @@ ${text2}`;
       if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
       const page = parseItemPage(await response.text());
       itemPages.set(id, page);
+      if (unsubscribed.has(id)) page.subscribed = false;
       if (page.subscribed && !isKnownSubscribed(id)) {
         markItemSubscribed({ id });
         hooks.applyFilter();
@@ -2467,7 +2495,7 @@ ${text2}`;
   }
   function missingRequired(id) {
     const page = itemPages.get(id);
-    return page ? page.required.filter((item) => !item.subscribed) : [];
+    return page ? page.required.filter((item) => !item.subscribed || unsubscribed.has(item.id)) : [];
   }
   async function subscribeFromPreview(includeRequired = false) {
     const queue = previewQueue();
@@ -2484,7 +2512,10 @@ ${text2}`;
         for (const required of itemPages.get(id)?.required ?? []) added.push({ ...required, appid });
         itemPages.delete(id);
       }
-      for (const subscribed of added) markItemSubscribed(subscribed);
+      for (const subscribed of added) {
+        unsubscribed.delete(subscribed.id);
+        markItemSubscribed(subscribed);
+      }
       addSubscriptions(added);
       previewSubscribes.delete(id);
       if (notInterested.has(id)) setNotInterested(item, false);
@@ -2496,6 +2527,28 @@ ${text2}`;
       previewSubscribes.set(id, "failed");
     }
     updatePreview();
+  }
+  async function unsubscribeFromPreview() {
+    const queue = previewQueue();
+    const { id } = queue.items[queue.position];
+    previewSubscribes.set(id, "removing");
+    updatePreview();
+    previewParts.next.focus();
+    try {
+      await requestUnsubscribe({ id, appid: itemDetails.get(id).consumer_app_id }, steamSessionId());
+      unsubscribed.add(id);
+      previewSubscribes.delete(id);
+      forgetSubscription({ id });
+    } catch (error) {
+      console.error(`[HideSubscribed] unsubscribing from ${id} failed:`, error);
+      previewSubscribes.set(id, "removeFailed");
+    }
+    updatePreview();
+  }
+  function toggleSubscription() {
+    const queue = previewQueue();
+    if (isKnownSubscribed(queue.items[queue.position].id)) unsubscribeFromPreview();
+    else subscribeFromPreview();
   }
   function renderFacts(details, page) {
     const facts = document.createElement("div");
@@ -2639,13 +2692,13 @@ ${text2}`;
     }
     const subscribed = isKnownSubscribed(item.id);
     const state = previewSubscribes.get(item.id);
-    setControlDisabled(subscribeRequired, missing.length === 0 || state === "busy" || !details);
-    setTitle(
-      subscribe,
-      missing.length === 0 ? "Subscribe to this item, without its required items, and move on (S)" : `Subscribe to this item alone; its ${missing.length === 1 ? "required item stays" : `${missing.length} required items stay`} unsubscribed, and move on (S)`
-    );
-    subscribe.textContent = subscribed ? "✓ Subscribed" : { busy: "Subscribing…", failed: "Subscribe Failed, Retry" }[state] || "Subscribe";
-    subscribe.disabled = subscribed || state === "busy" || !details;
+    const busy = state === "busy" || state === "removing";
+    setControlDisabled(subscribeRequired, missing.length === 0 || busy || !details);
+    const button = subscribeButton(subscribed, state, missing.length);
+    setText(subscribe, button.text);
+    setTitle(subscribe, button.title);
+    setControlDisabled(subscribe, busy || !details);
+    subscribe.classList.toggle("swh-unsubscribe", subscribed);
     const rejected = notInterested.has(item.id);
     reject.textContent = rejected ? "Undo Not Interested" : "Not Interested";
     reject.disabled = subscribed && !rejected;
@@ -2762,7 +2815,7 @@ ${text2}`;
       compatibility: createPreviewCompatibility(),
       position: makePart("span", "position"),
       previous: makeDialogButton("preview-previous", "Previous", previousPreview),
-      subscribe: makeDialogButton("preview-subscribe", "Subscribe", () => subscribeFromPreview()),
+      subscribe: makeDialogButton("preview-subscribe", "Subscribe", toggleSubscription),
       subscribeRequired: makeDialogButton(
         "preview-subscribe-required",
         "Subscribe with Required",
@@ -4397,11 +4450,6 @@ ${text2}`;
     section.append(label, undo);
     return section;
   }
-  function forgetSubscription(item) {
-    markItemSubscribed(item, false);
-    removeSubscription(item.id);
-    hooks.applyFilter();
-  }
   function checkSection(name, label, failure, report2, listFindings) {
     const box = document.createElement("div");
     const check = makeDialogButton(name, label, async () => {
@@ -5212,6 +5260,9 @@ ${text2}`;
 			}
 			#hide-subscribed-container #hide-subscribed-preview-subscribe {
 				background: #4c6b22;
+			}
+			#hide-subscribed-container #hide-subscribed-preview-subscribe.swh-unsubscribe {
+				background: #7a3b34;
 			}
 			#hide-subscribed-preview-required {
 				margin: 0 0 10px;

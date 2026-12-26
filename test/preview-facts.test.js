@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import './userscript-stub.js';
 import { itemNotes } from '../src/item-notes.js';
-import { previewFacts, previewHints } from '../src/preview-facts.js';
+import { previewFacts, previewHints, subscribeButton } from '../src/preview-facts.js';
 
 const details = {
 	creator: '7656',
@@ -54,4 +54,14 @@ test('hints bring up the own note and the conflict named in the description', ()
 	]);
 	itemNotes.delete('1');
 	assert.deepEqual(previewHints('1', undefined), []);
+});
+
+test('the subscribe button offers what can be done next, also after a failure', () => {
+	const text = (...args) => subscribeButton(...args, 0).text;
+	assert.equal(text(false, undefined), 'Subscribe');
+	assert.equal(text(false, 'failed'), 'Subscribe Failed, Retry');
+	assert.equal(text(true, undefined), 'Unsubscribe');
+	assert.equal(text(true, 'removeFailed'), 'Unsubscribe Failed, Retry');
+	// Subscribing to the required items of an already subscribed item.
+	assert.equal(text(true, 'busy'), 'Unsubscribe');
 });
