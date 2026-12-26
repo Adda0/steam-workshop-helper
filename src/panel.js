@@ -1,7 +1,7 @@
 import { createActiveProfileDialog, openActiveProfile } from './active-profile-dialog.js';
 import { createBackupDialog, openBackup } from './backup-dialog.js';
 import { subscribeToListedItems } from './bulk-subscribe.js';
-import { collectPages, forgetCollected } from './collect.js';
+import { changeLoadOnScroll, collectPages, forgetCollected } from './collect.js';
 import { createCollectionDialog, openCollection } from './collection-tools.js';
 import { createItemCompatibility } from './compatibility-reports.js';
 import { addDetailsItemToCompare, createCompareDialog, openCompare } from './compare-dialog.js';
@@ -346,7 +346,7 @@ function createSeenRow() {
 function createCollectRow() {
 	ui.collectButton = makeListButton(
 		'collect',
-		'Load the following pages of this list in the background, so open and copy cover them too',
+		'Append the following pages to this list and include them in listed actions',
 		collectPages,
 		'flex: 1;',
 	);
@@ -363,8 +363,10 @@ function createCollectRow() {
 	// Only browse pages and user lists are paged: collections are one page,
 	// and an app's workshop front page (/app/<appid>/workshop/) is a set of
 	// carousels, not a paged list.
-	const style = `display: ${IS_PAGED_LIST ? 'flex' : 'none'}; gap: 4px;`;
-	return makeRow(style, ui.collectButton, ui.collectCountInput, ui.forgetButton);
+	ui.loadOnScroll = makeCheckbox('load-on-scroll', settings.loadOnScroll, changeLoadOnScroll);
+	const scroll = makeLabel('Automatically load one page near the bottom', ui.loadOnScroll, 'Load on scroll');
+	const style = `display: ${IS_PAGED_LIST ? 'flex' : 'none'}; flex-direction: column; gap: 4px;`;
+	return makeRow(style, makeRow(ROW_STYLE, ui.collectButton, ui.collectCountInput, ui.forgetButton), scroll);
 }
 
 function createContent() {

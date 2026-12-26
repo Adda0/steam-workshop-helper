@@ -636,6 +636,59 @@ export const PANEL_CSS = `
 				color: #8f98a0;
 				font-size: 11px;
 			}
+			.swh-collected-pages {
+				clear: both;
+				min-width: 0;
+				color: #c6d4df;
+				font: 13px "Motiva Sans", Arial, sans-serif;
+			}
+			.swh-collected-grid {
+				display: grid;
+				grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
+				gap: 12px;
+			}
+			.swh-collected-card {
+				position: relative;
+				min-width: 0;
+				background: #1b2838;
+			}
+			.swh-collected-card a {
+				display: block;
+				padding: 6px;
+				color: #fff;
+				overflow-wrap: anywhere;
+			}
+			.swh-collected-card img {
+				display: block;
+				width: 100%;
+				aspect-ratio: 1;
+				object-fit: cover;
+				margin-bottom: 6px;
+			}
+			.swh-collected-card .swh-collected-subscribed {
+				padding: 0 6px 6px;
+				color: #a4d7f5;
+			}
+			.swh-page-footer {
+				display: flex;
+				align-items: center;
+				flex-wrap: wrap;
+				gap: 8px;
+				padding: 12px 0;
+				overflow-anchor: none;
+			}
+			.swh-page-footer button {
+				padding: 6px 12px;
+				border: 0;
+				border-radius: 2px;
+				background: #2a475e;
+				color: #fff;
+				cursor: pointer;
+			}
+			.swh-page-footer button:disabled {
+				opacity: 0.6;
+				cursor: default;
+			}
 			.swh-note {
 				padding: 4px 10px;
 				font-family: "Motiva Sans", Arial, sans-serif;

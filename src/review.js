@@ -1,11 +1,11 @@
 import { detailsPageItem } from './compare.js';
-import { lastLoadedPage, loadPageItems, markPageLoaded } from './collect.js';
+import { lastLoadedPage, loadPageItems } from './collect.js';
 import { makeDialog, makeDialogButton } from './dom.js';
 import { openManagerExport } from './manager-export.js';
 import { hooks } from './hooks.js';
 import { isKnownSubscribed } from './listing.js';
 import { notInterested, setNotInterested } from './not-interested.js';
-import { pageAppId } from './page.js';
+import { listingKey, pageAppId } from './page.js';
 import {
 	queueAfter,
 	review,
@@ -86,11 +86,19 @@ export function leaveItem(index, postpone = false) {
 	showReviewSummary(items);
 }
 
+let endlessKey;
+let endlessPage = 0;
+
 // Endless mode: keep appending freshly loaded pages to the finished queue.
 // A few empty or fully known pages in a row mean there is nothing left.
 async function extendReviewEndless(items) {
 	const appid = pageAppId();
-	let page = lastLoadedPage();
+	const key = listingKey();
+	if (key !== endlessKey) {
+		endlessKey = key;
+		endlessPage = 0;
+	}
+	let page = Math.max(lastLoadedPage(), endlessPage);
 	const queued = new Set(items.map((item) => item.id));
 	for (let tries = 0; tries < 5; tries++) {
 		page++;
@@ -102,7 +110,8 @@ async function extendReviewEndless(items) {
 			break;
 		}
 		if (loaded === null || loaded.length === 0) break;
-		markPageLoaded(page);
+		if (key !== listingKey()) return;
+		endlessPage = page;
 		const fresh = loaded.filter((item) => !queued.has(item.id) && !notInterested.has(item.id));
 		if (fresh.length === 0) continue;
 		saveReview({ items: [...items, ...toReviewItems(fresh)], position: items.length });

@@ -10,8 +10,8 @@ const page = (body) =>
 	`<!doctype html><html><head><title>Steam Workshop::Fixture</title><script>var g_sessionID = "deadbeef123";</script></head><body>${body}<div id=other></div></body></html>`;
 const badge = (color) =>
 	`<div class="x9"><div class="b1" style="background-color:${color}"><svg class="SVGIcon_Button SVGIcon_Check"></svg></div></div>`;
-const browseCard = (id, extra = '') =>
-	`<div class="c1"><a href="${itemUrl(id)}"><img alt="Mod ${id}"></a><div><a href="${itemUrl(id)}">Mod  ${id % 7}-${id}</a></div>${extra}</div>`;
+const browseCard = (id, extra = '', src = '') =>
+	`<div class="c1"><a href="${itemUrl(id)}"><img alt="Mod ${id}" ${src}></a><div><a href="${itemUrl(id)}">Mod  ${id % 7}-${id}</a></div>${extra}</div>`;
 const browse = (p) => {
 	const base = 1000000 + (Math.min(p, 3) - 1) * 10;
 	return page(
@@ -64,6 +64,18 @@ const details = (id) => {
 };
 export const json = (data) => ({ type: 'application/json', body: JSON.stringify(data) });
 const html = (body) => ({ type: 'text/html; charset=utf-8', body });
+
+export function pagedBrowse(items, { tall = false } = {}) {
+	const cards = items.map(([id, subscribed]) =>
+		browseCard(id, subscribed ? badge('#333333') : '', 'src="/fixture-thumbnail.svg"'),
+	);
+	return html(
+		page(
+			`${tall ? '<div style="height:1600px"></div>' : ''}<div id="grid">${cards.join('')}</div>` +
+				'<nav id="fixture-pager"><a href="?appid=294100&p=2">2</a></nav>',
+		),
+	);
+}
 
 const publicData = (path) => {
 	if (path.endsWith('replacements.json'))

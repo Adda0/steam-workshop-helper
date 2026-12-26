@@ -8,11 +8,9 @@ export function pageAppId() {
 	return document.querySelector('[data-appid]')?.dataset.appid ?? null;
 }
 
-// Collecting continues the listing the page shows; the same listing is the
-// URL without its page number.
+// Added cards belong to this particular page, not another page of the same search.
 export function listingKey() {
 	const url = new URL(location.href);
-	url.searchParams.delete('p');
 	url.hash = '';
 	return url.href;
 }

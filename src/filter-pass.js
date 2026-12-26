@@ -1,13 +1,19 @@
 import { abandonBulkSubscribe, subscribing } from './bulk-subscribe.js';
 import { updateCardActions } from './card-actions.js';
 import { updateNote } from './card-info.js';
-import { findCards, sortCards } from './cards.js';
+import { findCards, findPagedCards, sortCards } from './cards.js';
 import { resetCollected } from './collect.js';
+import {
+	clearCollectedView,
+	mountCollectedView,
+	restoreCollectedOrder,
+	updateCollectedCard,
+} from './collected-view.js';
 import { detailsPageItem } from './compare.js';
 import { itemView, needsDetails } from './item-view.js';
 import { cardItem, collected, setKnownItems, setListedItems } from './listing.js';
 import { log } from './log.js';
-import { ITEM_SUBSCRIBE_SELECTOR, listingKey, pageAppId } from './page.js';
+import { IS_PAGED_LIST, ITEM_SUBSCRIBE_SELECTOR, listingKey, pageAppId } from './page.js';
 import {
 	updateButton,
 	updateCollectButtons,
@@ -21,7 +27,12 @@ import {
 import { seenIds, watchSeen } from './seen.js';
 import { settings } from './settings.js';
 import { sortComparator } from './sorts.js';
-import { addSubscriptions, noticeSubscriptions, removeSubscription } from './subscription-store.js';
+import {
+	addSubscriptions,
+	isSavedSubscription,
+	noticeSubscriptions,
+	removeSubscription,
+} from './subscription-store.js';
 import { forgetListingApp, selectListingApp, updateKnownVersions } from './versions.js';
 import { allowDetailsRetry, loadMissingDetails } from './view-details.js';
 
@@ -42,10 +53,23 @@ function followItemPage() {
 	else removeSubscription(item.id);
 }
 
+function applyCardView(card, item) {
+	const view = itemView(item);
+	const display = view === 'hide' ? 'none' : '';
+	const faded = settings.seenMode === 'fade' && seenIds.has(item.id);
+	const opacity = view === 'dim' || faded ? DIM_OPACITY : '';
+	if (card.style.display !== display) card.style.display = display;
+	if (card.style.opacity !== opacity) card.style.opacity = opacity;
+	updateNote(card, item);
+	updateCardActions(card, item);
+	watchSeen(card, item);
+}
+
 export function applyFilter() {
 	followItemPage();
 	forgetOtherListing();
-	const cards = findCards();
+	const cards = IS_PAGED_LIST ? findPagedCards() : findCards();
+	if (IS_PAGED_LIST) mountCollectedView(cards.at(-1));
 	const appid = pageAppId();
 	selectListingApp(appid);
 	const known = new Map();
@@ -58,18 +82,20 @@ export function applyFilter() {
 			cardsById.set(item.id, card);
 		}
 
-		const view = itemView(item);
-		const display = view === 'hide' ? 'none' : '';
-		const faded = settings.seenMode === 'fade' && seenIds.has(item.id);
-		const opacity = view === 'dim' || faded ? DIM_OPACITY : '';
-		if (card.style.display !== display) card.style.display = display;
-		if (card.style.opacity !== opacity) card.style.opacity = opacity;
-		updateNote(card, item);
-		updateCardActions(card, item);
-		watchSeen(card, item);
+		applyCardView(card, item);
 	}
-	// The page's own state wins: it is live, collected pages are snapshots.
-	for (const [id, item] of collected) if (!known.has(id)) known.set(id, item);
+	// When Steam re-renders, its live card wins over the saved snapshot.
+	for (const [id, snapshot] of collected) {
+		const duplicate = known.has(id);
+		const item = !snapshot.subscribed && isSavedSubscription(id) ? { ...snapshot, subscribed: true } : snapshot;
+		const card = updateCollectedCard(item, duplicate);
+		if (duplicate) continue;
+		known.set(id, item);
+		if (card) {
+			cardsById.set(id, card);
+			applyCardView(card, item);
+		}
+	}
 
 	const items = [...known.values()];
 	setKnownItems(items, cardsById);
@@ -80,6 +106,8 @@ export function applyFilter() {
 	if (settings.sortOrder !== 'page') {
 		items.sort(sortComparator(settings.sortOrder));
 		sortCards(items, cardsById);
+	} else if (collected.size) {
+		restoreCollectedOrder(collected.values());
 	}
 	const subscribedCount = items.filter((item) => item.subscribed).length;
 	setListedItems(items.filter((item) => itemView(item) === 'show'));
@@ -103,5 +131,6 @@ function forgetOtherListing() {
 	allowDetailsRetry();
 	forgetListingApp();
 	resetCollected();
+	clearCollectedView();
 	abandonBulkSubscribe();
 }

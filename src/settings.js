@@ -64,6 +64,7 @@ const SETTINGS = {
 	copyFormat: { key: 'copyFormat', fallback: 'ids', options: Object.keys(COPY_FORMATS) },
 	copyTitles: { key: 'copyTitles', fallback: false },
 	collectCount: { key: 'collectPageCount', fallback: 5, valid: isCollectCount },
+	loadOnScroll: { key: 'loadOnScroll', fallback: false },
 	sortOrder: { key: 'sortOrder', fallback: 'page', options: Object.keys(SORTS) },
 	ageFilter: { key: 'ageFilter', fallback: 'any', options: Object.keys(AGE_FILTERS) },
 	versionMode: { key: 'versionMode', fallback: 'hide', options: Object.keys(VERSION_MODES) },

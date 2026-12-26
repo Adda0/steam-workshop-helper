@@ -10,7 +10,7 @@ import { hooks } from './hooks.js';
 import { showPageSubscribed } from './page.js';
 import { isSavedSubscription, removeSubscription } from './subscription-store.js';
 
-// Items of other pages of the same listing, by ID, for open and copy.
+// Snapshots of items on other pages of the same listing, by ID.
 export const collected = new Map();
 export let listedItems = [];
 // Every item of the page and the collected pages, listed or not.

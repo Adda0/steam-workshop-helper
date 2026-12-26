@@ -1,5 +1,7 @@
 import { runAutoBackups } from './auto-backup.js';
 import { updateAutoBackup } from './auto-backup-controls.js';
+import { refreshScrollLoading } from './collect.js';
+import { isInCollectedView } from './collected-view.js';
 import { applyFilter } from './filter-pass.js';
 import { hooks, scheduleApplyFilter } from './hooks.js';
 import { log } from './log.js';
@@ -28,15 +30,17 @@ function init() {
 	runAutoBackups();
 	startSync();
 	document.addEventListener('visibilitychange', () => {
+		refreshScrollLoading();
 		if (document.hidden) return;
 		syncReview();
 		runAutoBackups();
 	});
+	window.addEventListener('popstate', scheduleApplyFilter);
 
 	const observer = new MutationObserver((mutations) => {
-		// Ignore our own panel updates, otherwise the status text feeds the
-		// observer back into another pass.
-		if (mutations.every((m) => ui.panel.contains(m.target) || isInConfig(m.target))) return;
+		// Status and card updates from the helper are not Steam navigation.
+		if (mutations.every((m) => ui.panel.contains(m.target) || isInConfig(m.target) || isInCollectedView(m.target)))
+			return;
 		scheduleApplyFilter();
 	});
 	// Subscribing from a collection page only toggles a class on the item's

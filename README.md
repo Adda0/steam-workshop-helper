@@ -112,10 +112,13 @@ The panel offers these actions:
   game versions it is tagged with, its last update, its subscribers, and the share of everyone who ever subscribed that
   still is. Hover it for the exact numbers. It is off by default, because it fetches the details on every page.
 
-- **Add Next N Pages** (browse pages and user workshop lists) loads the following `N` pages of the same list in the
-  background, so the subscribed count, **Open Listed Items** and **Copy Listed …** cover them too; the filter applies
-  to them the same way. Set `N` in the box next to it. Clicking again continues where the last run stopped, and
-  clicking while it runs stops it. **✕** forgets the added pages; changing the search, sort or filter starts over.
+- **Add Next N Pages** (browse pages and user workshop lists) appends the next `N` pages below the current Steam results.
+  The cards follow the active filters, and **Open Listed Items**, **Copy Listed …** and other listed actions include them.
+  Change `N` in the panel. Click while a load runs to stop it; **✕** clears added pages. Steam’s normal pagination still
+  works and starts a fresh list.
+- **Load on scroll** is off by default. Turn it on in the panel (under **Page collection** in the icon rail) to load
+  one page at a time near the end. After three pages in a row with no new matches, click **Keep Looking** to continue.
+  A failed page can be retried without losing what has already loaded.
 - **Subscribe / ✓ Subscribed**, **Not Interested / Undo Not Interested**, **Note & Tags**, and **Add to Comparison**
   (single item pages) act on the item you are viewing without scrolling through the page. They stay visible while the
   panel is collapsed, and are icons in the icon side panel, as are **Preview**, **Mod Reports** and **Replacements**.

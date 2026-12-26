@@ -92,6 +92,25 @@ export function findCards(doc = document) {
 	return cards;
 }
 
+// A paged listing can end with one card and no siblings to identify its grid.
+export function findPagedCards(doc = document) {
+	const cards = findCards(doc);
+	if (cards.length) return cards;
+	const links = [...doc.querySelectorAll(ITEM_LINK_SELECTOR)].filter(itemId);
+	const first = links[0];
+	if (!first) return [];
+	const id = itemId(first);
+	if (links.some((link) => itemId(link) !== id)) return [];
+	const legacy = first.closest('.workshopItem, .workshopItemSubscription');
+	if (legacy) return [legacy];
+	const image = links.find((link) => link.querySelector('img'));
+	const title = links.find((link) => link.textContent.trim());
+	if (!image || !title) return [];
+	for (let card = image.parentElement; card && card !== doc.body; card = card.parentElement)
+		if (card.contains(title)) return [card];
+	return [];
+}
+
 // #333 -> subscribed. Steam green (#5c7e10, "accepted") and gold (#bd9751)
 // are rejected, as is a transparent background.
 export function isNeutralBadge(color) {
@@ -124,9 +143,7 @@ export function isSubscribed(card) {
 	return card.querySelector(COLLECTION_SUBSCRIBED_SELECTOR) !== null;
 }
 
-// Move each container's cards into the sorted order. Collected pages have
-// no live cards. Containers already in order are left untouched, so the
-// mutation observer does not feed our own moves back into endless passes.
+// Leave already sorted containers untouched so moves don't trigger another pass.
 export function sortCards(items, cardById) {
 	const groups = new Map();
 	for (const item of items) {

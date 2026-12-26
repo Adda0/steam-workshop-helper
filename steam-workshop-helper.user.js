@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.36.0
+// @version      2.37.0
 // @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, review one by one, copy or subscribe to listed items across pages; copy Web API details, show them on cards and sort/filter by them, game version included; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -840,7 +840,6 @@ ${mine.note}`,
   }
   function listingKey() {
     const url = new URL(location.href);
-    url.searchParams.delete("p");
     url.hash = "";
     return url.href;
   }
@@ -954,12 +953,29 @@ ${mine.note}`,
       if (!siblings) groups.set(card.parentElement, siblings = /* @__PURE__ */ new Set());
       siblings.add(card);
     }
-    const cards = [];
+    const cards2 = [];
     for (const siblings of groups.values()) {
       if (siblings.size < 2) continue;
-      for (const card of siblings) cards.push(card);
+      for (const card of siblings) cards2.push(card);
     }
-    return cards;
+    return cards2;
+  }
+  function findPagedCards(doc = document) {
+    const cards2 = findCards(doc);
+    if (cards2.length) return cards2;
+    const links = [...doc.querySelectorAll(ITEM_LINK_SELECTOR)].filter(itemId);
+    const first = links[0];
+    if (!first) return [];
+    const id = itemId(first);
+    if (links.some((link) => itemId(link) !== id)) return [];
+    const legacy = first.closest(".workshopItem, .workshopItemSubscription");
+    if (legacy) return [legacy];
+    const image = links.find((link) => link.querySelector("img"));
+    const title = links.find((link) => link.textContent.trim());
+    if (!image || !title) return [];
+    for (let card = image.parentElement; card && card !== doc.body; card = card.parentElement)
+      if (card.contains(title)) return [card];
+    return [];
   }
   function isNeutralBadge(color) {
     const match = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)\s*(?:[,/]\s*([\d.]+))?/.exec(color || "");
@@ -971,14 +987,14 @@ ${mine.note}`,
     return max <= 110 && max - Math.min(...rgb) <= 24;
   }
   function subscribedBadges(card) {
-    const view = card.ownerDocument.defaultView;
-    return [...card.querySelectorAll(CHECK_ICON_SELECTOR)].map((icon2) => icon2.parentElement).filter((badge) => badge && isNeutralBadge(view.getComputedStyle(badge).backgroundColor));
+    const view2 = card.ownerDocument.defaultView;
+    return [...card.querySelectorAll(CHECK_ICON_SELECTOR)].map((icon2) => icon2.parentElement).filter((badge) => badge && isNeutralBadge(view2.getComputedStyle(badge).backgroundColor));
   }
   function isSubscribed(card) {
-    const view = card.ownerDocument.defaultView;
+    const view2 = card.ownerDocument.defaultView;
     if (subscribedBadges(card).some((badge) => badge.style.display !== "none")) return true;
     for (const icon2 of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR)) {
-      if (view.getComputedStyle(icon2).display !== "none") return true;
+      if (view2.getComputedStyle(icon2).display !== "none") return true;
     }
     return card.querySelector(COLLECTION_SUBSCRIBED_SELECTOR) !== null;
   }
@@ -1133,6 +1149,7 @@ ${mine.note}`,
     copyFormat: { key: "copyFormat", fallback: "ids", options: Object.keys(COPY_FORMATS) },
     copyTitles: { key: "copyTitles", fallback: false },
     collectCount: { key: "collectPageCount", fallback: 5, valid: isCollectCount },
+    loadOnScroll: { key: "loadOnScroll", fallback: false },
     sortOrder: { key: "sortOrder", fallback: "page", options: Object.keys(SORTS) },
     ageFilter: { key: "ageFilter", fallback: "any", options: Object.keys(AGE_FILTERS) },
     versionMode: { key: "versionMode", fallback: "hide", options: Object.keys(VERSION_MODES) },
@@ -1219,6 +1236,11 @@ ${mine.note}`,
     card.seenItemId = item.id;
     if (settings.seenMode === "off" || seenIds.has(item.id)) return;
     seenObserver?.observe(card);
+  }
+  function unwatchSeen(card) {
+    seenObserver?.unobserve(card);
+    clearTimeout(seenTimers.get(card));
+    seenTimers.delete(card);
   }
   function changeSeenMode(value) {
     saveSetting("seenMode", value);
@@ -2150,6 +2172,448 @@ ${mine.note}`,
     return section;
   }
 
+  // src/item-view.js
+  function keeps(subscribed) {
+    return !settings.filterEnabled || settings.filterMode === "only" === subscribed;
+  }
+  function needsDetails() {
+    return AGE_FILTERS[settings.ageFilter].days > 0 || Boolean(SORTS[settings.sortOrder].key) || version !== "" || settings.cardInfo || hideRules.some((rule) => rule.type !== "keyword");
+  }
+  function ageKeep(item) {
+    const days = AGE_FILTERS[settings.ageFilter].days;
+    if (!days) return true;
+    const d = itemDetails.get(item.id);
+    return Boolean(d) && d.time_updated * 1e3 >= Date.now() - days * 864e5;
+  }
+  function itemView(item) {
+    if (isRejected(item) || !ageKeep(item) || matchesHideRule(item)) return "hide";
+    if (settings.seenMode === "new" && seenIds.has(item.id)) return "hide";
+    const views = [];
+    if (!keeps(item.subscribed)) views.push(settings.filterMode === "dim" ? "dim" : "hide");
+    if (settings.versionMode !== "badge" && !matchesVersion(item)) views.push(settings.versionMode);
+    return views.includes("hide") ? "hide" : views[0] ?? "show";
+  }
+
+  // src/listing.js
+  var collected = /* @__PURE__ */ new Map();
+  var listedItems = [];
+  var knownItems = [];
+  var subscribedItemIds = /* @__PURE__ */ new Set();
+  var cardsById = /* @__PURE__ */ new Map();
+  function setKnownItems(items, cards2) {
+    knownItems = items;
+    cardsById = cards2;
+  }
+  function setListedItems(items) {
+    listedItems = items;
+  }
+  function isRemembered(id) {
+    return subscribedItemIds.has(id) || isSavedSubscription(id);
+  }
+  function cardItem(card, appid) {
+    const link = card.querySelector(ITEM_LINK_SELECTOR);
+    const id = link && itemId(link);
+    return {
+      id,
+      // User workshop lists can mix apps; their cards carry their own.
+      appid: card.querySelector("[data-appid]")?.dataset.appid ?? appid,
+      title: cardTitle(card),
+      subscribed: isSubscribed(card) || isRemembered(id)
+    };
+  }
+  function isKnownSubscribed(id) {
+    const card = cardsById.get(id);
+    return isRemembered(id) || Boolean(collected.get(id)?.subscribed || card && isSubscribed(card));
+  }
+  function markItemSubscribed(item, subscribed = true) {
+    if (subscribed) subscribedItemIds.add(item.id);
+    else subscribedItemIds.delete(item.id);
+    const collectedItem = collected.get(item.id);
+    if (collectedItem) collected.set(item.id, { ...collectedItem, subscribed });
+    showPageSubscribed(item.id, subscribed);
+    const card = cardsById.get(item.id);
+    if (!card) return;
+    for (const badge of subscribedBadges(card)) badge.style.display = subscribed ? "" : "none";
+    for (const icon2 of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR))
+      icon2.style.display = subscribed ? "block" : "none";
+    card.querySelector(".general_btn.subscribe")?.classList.toggle("toggled", subscribed);
+  }
+  function forgetSubscription(item) {
+    markItemSubscribed(item, false);
+    removeSubscription(item.id);
+    hooks.applyFilter();
+  }
+
+  // src/view-details.js
+  var FIND_VERSIONS = "find";
+  var detailsPending = null;
+  var detailsFailed = false;
+  async function fetchViewDetails() {
+    try {
+      await fetchDetails(knownItems, hooks.setDetailsStatus);
+      hooks.setDetailsStatus("");
+    } catch (error) {
+      console.error("[HideSubscribed] fetching details failed:", error);
+      detailsFailed = true;
+      hooks.setDetailsStatus("Details Fetch Failed");
+    }
+  }
+  function loadViewDetails() {
+    detailsPending = fetchViewDetails().finally(() => {
+      detailsPending = null;
+      hooks.applyFilter();
+    });
+    return detailsPending;
+  }
+  function loadMissingDetails() {
+    if (!detailsPending && !detailsFailed && knownItems.some((item) => !itemDetails.has(item.id)))
+      return loadViewDetails();
+    return detailsPending;
+  }
+  function allowDetailsRetry() {
+    detailsFailed = false;
+  }
+  function viewDetailsChanged() {
+    allowDetailsRetry();
+    hooks.applyFilter();
+  }
+  async function findVersions() {
+    if (detailsPending) return;
+    detailsFailed = false;
+    await loadViewDetails();
+    if (detailsFailed) return;
+    hooks.setDetailsStatus(
+      knownVersions.length > 0 ? `${knownVersions.length} Versions Found` : "No Version Tags Found"
+    );
+  }
+  function changeVersion(value) {
+    if (value === FIND_VERSIONS) {
+      hooks.updateVersionSelects();
+      findVersions();
+      return;
+    }
+    saveVersion(value);
+    if (!detailsPending) hooks.setDetailsStatus("");
+    viewDetailsChanged();
+  }
+  function changeVersionMode(value) {
+    saveSetting("versionMode", value);
+    viewDetailsChanged();
+  }
+  function changeCardInfo(enabled) {
+    saveSetting("cardInfo", enabled);
+    viewDetailsChanged();
+  }
+
+  // src/collect.js
+  var EMPTY_PAGE_GRACE_MS = 4e3;
+  var PAGE_LOAD_TIMEOUT_MS = 3e4;
+  var EMPTY_SCROLL_LIMIT = 3;
+  var collectedPages = 0;
+  var lastCollectedPage = 0;
+  var previousPage = "";
+  var active = null;
+  var progress = "";
+  var loadingPage = 0;
+  var outcome = "";
+  var emptyScrollPages = 0;
+  var scrollTarget = null;
+  var scrollObserver = null;
+  function stopCollecting() {
+    active?.controller.abort();
+    active = null;
+  }
+  function snapshotCard(card, appid) {
+    const item = cardItem(card, appid);
+    const image = card.querySelector(ITEM_LINK_SELECTOR + " img");
+    const thumbnail = image?.currentSrc || image?.src;
+    if (thumbnail?.startsWith("https://")) item.thumbnail = thumbnail;
+    return item;
+  }
+  function loadPageItems(page, appid, signal) {
+    const url = new URL(location.href);
+    url.searchParams.set("p", page);
+    url.hash = "";
+    return new Promise((resolve) => {
+      const frame = document.createElement("iframe");
+      frame.setAttribute("aria-hidden", "true");
+      frame.tabIndex = -1;
+      frame.style.cssText = `
+                position: fixed;
+                left: -10000px;
+                top: 0;
+                width: 1280px;
+                height: 900px;
+                pointer-events: none;
+            `;
+      const timeout = setTimeout(() => finish(null), PAGE_LOAD_TIMEOUT_MS);
+      let pollTimer;
+      const abort = () => finish(null);
+      function finish(items) {
+        clearTimeout(timeout);
+        clearTimeout(pollTimer);
+        signal?.removeEventListener("abort", abort);
+        frame.remove();
+        resolve(items);
+      }
+      signal?.addEventListener("abort", abort, { once: true });
+      frame.addEventListener(
+        "load",
+        () => {
+          const doc = frame.contentDocument;
+          if (!doc || new URL(doc.URL).pathname !== url.pathname) return finish(null);
+          const status = frame.contentWindow.performance.getEntriesByType("navigation")[0]?.responseStatus;
+          if (status >= 400) return finish(null);
+          const start = window.performance.now();
+          let lastIds = "";
+          const poll = () => {
+            const cards2 = findPagedCards(doc);
+            const ids = cards2.map((card) => itemId(card.querySelector(ITEM_LINK_SELECTOR))).filter(Boolean).join(",");
+            if (ids && ids === lastIds) {
+              return finish(cards2.map((card) => snapshotCard(card, appid)).filter(({ id }) => id));
+            }
+            if (!ids && window.performance.now() - start > EMPTY_PAGE_GRACE_MS) return finish([]);
+            lastIds = ids;
+            pollTimer = setTimeout(poll, 300);
+          };
+          poll();
+        },
+        { once: true }
+      );
+      frame.src = url.href;
+      document.body.appendChild(frame);
+    });
+  }
+  function pageSignature(items) {
+    return [...new Set(items.map(({ id }) => id))].sort().join(",");
+  }
+  function firstLoadedPage() {
+    return Number(new URLSearchParams(location.search).get("p")) || 1;
+  }
+  function lastLoadedPage() {
+    return lastCollectedPage || firstLoadedPage();
+  }
+  function canCollectPages() {
+    return outcome !== "end";
+  }
+  function canForgetCollected() {
+    return Boolean(collectedPages || active || outcome === "error");
+  }
+  function collectButtonText() {
+    if (active) return progress;
+    if (outcome === "end") return "No More Pages";
+    if (outcome === "error") return `Retry Page ${lastLoadedPage() + 1}`;
+    if (outcome === "empty") return "Keep Looking";
+    const count = settings.collectCount;
+    return `Add Next ${count} ${count === 1 ? "Page" : "Pages"}`;
+  }
+  function collectStatusText() {
+    if (active) return `Loading page ${loadingPage}…`;
+    if (outcome === "error") return `Page ${lastLoadedPage() + 1} failed to load.`;
+    if (outcome === "empty") return `Scroll loading paused: no matches on the last ${EMPTY_SCROLL_LIMIT} pages.`;
+    if (outcome === "paused") return "Scroll loading paused.";
+    return "";
+  }
+  function setScrollTarget(target) {
+    if (scrollTarget === target) return;
+    scrollTarget = target;
+    refreshScrollLoading();
+  }
+  function refreshScrollLoading() {
+    scrollObserver?.disconnect();
+    if (!scrollTarget?.isConnected || !settings.loadOnScroll || document.hidden || active || outcome) return;
+    scrollObserver ??= new IntersectionObserver(
+      (entries) => {
+        if (entries.some(({ target, isIntersecting }) => target === scrollTarget && isIntersecting))
+          loadPages(1, true);
+      },
+      { rootMargin: "0px 0px 160px" }
+    );
+    scrollObserver.observe(scrollTarget);
+  }
+  function changeLoadOnScroll(checked) {
+    saveSetting("loadOnScroll", checked);
+    if (!checked && active?.automatic) stopCollecting();
+    if (outcome === "empty" || outcome === "paused") outcome = "";
+    emptyScrollPages = 0;
+    updatePaging();
+  }
+  function updatePaging() {
+    hooks.updateCollectButtons();
+    refreshScrollLoading();
+  }
+  function collectPages() {
+    if (active) {
+      stopCollecting();
+      outcome = settings.loadOnScroll ? "paused" : "";
+      updatePaging();
+      return;
+    }
+    if (!canCollectPages()) return;
+    emptyScrollPages = 0;
+    const single = outcome === "error" || outcome === "empty";
+    outcome = "";
+    return loadPages(single ? 1 : settings.collectCount, single && settings.loadOnScroll);
+  }
+  async function loadPages(count, automatic = false) {
+    if (active || automatic && (!settings.loadOnScroll || outcome || document.hidden)) return;
+    const controller = new AbortController();
+    active = { controller, automatic };
+    const key = listingKey();
+    const cancelled = () => controller.signal.aborted || key !== listingKey();
+    const appid = pageAppId();
+    outcome = "";
+    try {
+      previousPage ||= pageSignature(knownItems);
+      for (let done = 0; done < count; done++) {
+        loadingPage = lastLoadedPage() + 1;
+        progress = automatic ? "Stop Loading" : `Stop (${done + 1}/${count})`;
+        updatePaging();
+        const items = await loadPageItems(loadingPage, appid, controller.signal);
+        if (cancelled()) return;
+        if (items === null) {
+          outcome = "error";
+          break;
+        }
+        const signature = pageSignature(items);
+        if (!signature || signature === previousPage) {
+          outcome = "end";
+          break;
+        }
+        previousPage = signature;
+        const fresh = automatic ? new Set(items.map(({ id }) => id)) : null;
+        if (fresh) for (const { id } of knownItems) fresh.delete(id);
+        for (const item of items) if (!collected.has(item.id)) collected.set(item.id, item);
+        collectedPages++;
+        lastCollectedPage = loadingPage;
+        const y = window.scrollY;
+        hooks.applyFilter();
+        if (window.scrollY !== y) window.scrollTo({ top: y, behavior: "instant" });
+        if (fresh) {
+          let pending;
+          while (fresh.size && needsDetails() && (pending = loadMissingDetails())) {
+            await pending;
+            if (cancelled()) return;
+          }
+          emptyScrollPages = listedItems.some(({ id }) => fresh.has(id)) ? 0 : emptyScrollPages + 1;
+          if (emptyScrollPages >= EMPTY_SCROLL_LIMIT) outcome = "empty";
+        }
+      }
+    } finally {
+      if (active?.controller === controller) {
+        active = null;
+        updatePaging();
+      }
+    }
+  }
+  function resetCollected() {
+    collected.clear();
+    collectedPages = 0;
+    lastCollectedPage = 0;
+    previousPage = "";
+    emptyScrollPages = 0;
+    outcome = "";
+    stopCollecting();
+  }
+  function forgetCollected() {
+    resetCollected();
+    if (settings.loadOnScroll) outcome = "paused";
+    hooks.applyFilter();
+    refreshScrollLoading();
+  }
+
+  // src/collected-view.js
+  var view;
+  var cards = /* @__PURE__ */ new Map();
+  function createView() {
+    const section = document.createElement("section");
+    section.className = "swh-collected-pages";
+    section.setAttribute("aria-label", "Workshop page loading");
+    const grid = document.createElement("div");
+    grid.className = "swh-collected-grid";
+    const footer = document.createElement("div");
+    footer.className = "swh-page-footer";
+    const status = document.createElement("span");
+    status.id = "hide-subscribed-page-status";
+    status.setAttribute("role", "status");
+    const button = makeDialogButton("page-more", "", collectPages);
+    footer.append(status, button);
+    section.append(grid, footer);
+    return { section, grid, footer, status, button };
+  }
+  function mountCollectedView(lastCard) {
+    if (!lastCard) return;
+    const anchor = lastCard.parentElement === document.body ? lastCard : lastCard.parentElement;
+    view ??= createView();
+    if (anchor.nextElementSibling !== view.section) anchor.after(view.section);
+    setScrollTarget(view.footer);
+  }
+  function isInCollectedView(node) {
+    return Boolean(view?.section.contains(node));
+  }
+  function clearCards() {
+    for (const card of cards.values()) unwatchSeen(card);
+    cards.clear();
+    view.grid.replaceChildren();
+  }
+  function clearCollectedView() {
+    if (!view) return;
+    setScrollTarget(null);
+    clearCards();
+    view.section.remove();
+    view = null;
+  }
+  function updateCollectedCard(item, duplicate) {
+    if (!view) return null;
+    let card = cards.get(item.id);
+    if (duplicate) {
+      if (card) {
+        unwatchSeen(card);
+        card.remove();
+        cards.delete(item.id);
+      }
+      return null;
+    }
+    if (!card) {
+      card = document.createElement("article");
+      card.className = "swh-collected-card";
+      card.dataset.itemId = item.id;
+      const link = itemLink(item.id, item.title || `Workshop item ${item.id}`);
+      link.removeAttribute("target");
+      if (item.thumbnail) {
+        const image = document.createElement("img");
+        image.alt = "";
+        image.loading = "lazy";
+        image.src = item.thumbnail;
+        link.prepend(image);
+      }
+      const badge = document.createElement("div");
+      badge.className = "swh-collected-subscribed";
+      badge.textContent = "Subscribed";
+      card.append(link, badge);
+      cards.set(item.id, card);
+      view.grid.append(card);
+    }
+    card.querySelector(".swh-collected-subscribed").hidden = !item.subscribed;
+    return card;
+  }
+  function restoreCollectedOrder(items) {
+    sortCards(items, cards);
+  }
+  function updateCollectedFooter(label, disabled, matches) {
+    if (!view) return;
+    if (!collectedPages && cards.size) clearCards();
+    const first = firstLoadedPage();
+    const pageLabel = collectedPages ? `Pages ${first}–${lastLoadedPage()}` : `Page ${first}`;
+    const notice = collectStatusText();
+    setText(
+      view.status,
+      `${pageLabel} loaded · ${matches} matching ${matches === 1 ? "item" : "items"}${notice ? ` · ${notice}` : ""}`
+    );
+    setText(view.button, label);
+    setControlDisabled(view.button, disabled);
+  }
+
   // src/steam-requests.js
   var COLLECTION_API_URL = "https://api.steampowered.com/ISteamRemoteStorage/GetCollectionDetails/v1/";
   function fetchCollectionIds(id, { strict = false } = {}) {
@@ -2262,56 +2726,6 @@ ${text2}`;
   }
   function bulkSummary(verb, { changed, failed, left, error }) {
     return `${verb} ${changed.length}${failed.length > 0 ? `, ${failed.length} failed` : ""}.` + (error && left.length > 0 ? ` Stopped with ${left.length} left: ${error.message}.` : "");
-  }
-
-  // src/listing.js
-  var collected = /* @__PURE__ */ new Map();
-  var listedItems = [];
-  var knownItems = [];
-  var subscribedItemIds = /* @__PURE__ */ new Set();
-  var cardsById = /* @__PURE__ */ new Map();
-  function setKnownItems(items, cards) {
-    knownItems = items;
-    cardsById = cards;
-  }
-  function setListedItems(items) {
-    listedItems = items;
-  }
-  function isRemembered(id) {
-    return subscribedItemIds.has(id) || isSavedSubscription(id);
-  }
-  function cardItem(card, appid) {
-    const link = card.querySelector(ITEM_LINK_SELECTOR);
-    const id = link && itemId(link);
-    return {
-      id,
-      // User workshop lists can mix apps; their cards carry their own.
-      appid: card.querySelector("[data-appid]")?.dataset.appid ?? appid,
-      title: cardTitle(card),
-      subscribed: isSubscribed(card) || isRemembered(id)
-    };
-  }
-  function isKnownSubscribed(id) {
-    const card = cardsById.get(id);
-    return isRemembered(id) || Boolean(collected.get(id)?.subscribed || card && isSubscribed(card));
-  }
-  function markItemSubscribed(item, subscribed = true) {
-    if (subscribed) subscribedItemIds.add(item.id);
-    else subscribedItemIds.delete(item.id);
-    const collectedItem = collected.get(item.id);
-    if (collectedItem) collected.set(item.id, { ...collectedItem, subscribed });
-    showPageSubscribed(item.id, subscribed);
-    const card = cardsById.get(item.id);
-    if (!card) return;
-    for (const badge of subscribedBadges(card)) badge.style.display = subscribed ? "" : "none";
-    for (const icon2 of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR))
-      icon2.style.display = subscribed ? "block" : "none";
-    card.querySelector(".general_btn.subscribe")?.classList.toggle("toggled", subscribed);
-  }
-  function forgetSubscription(item) {
-    markItemSubscribed(item, false);
-    removeSubscription(item.id);
-    hooks.applyFilter();
   }
 
   // src/bulk-subscribe.js
@@ -2961,8 +3375,8 @@ ${text2}`;
         title: collections.join("\n")
       });
     }
-    const active = String(item.appid) === RIMWORLD_APP_ID ? activeListMatch(item.id) : "";
-    if (active) lines2.push({ className: "swh-note-badge", text: active, title: "Imported active-list snapshot" });
+    const active2 = String(item.appid) === RIMWORLD_APP_ID ? activeListMatch(item.id) : "";
+    if (active2) lines2.push({ className: "swh-note-badge", text: active2, title: "Imported active-list snapshot" });
     const note = itemNotes.get(item.id);
     if (note) {
       const tags = (note.tags ?? []).map((tag) => `#${tag}`).join(" ");
@@ -3061,124 +3475,6 @@ ${text2}`;
       text: { busy: "Subscribing…", failed: "Subscribe Failed, Retry" }[state] || "Subscribe",
       title: missingCount === 0 ? `Subscribe to this item, without its required items, and ${then} (S)` : `Subscribe to this item alone; its ${kept} unsubscribed, and ${then} (S)`
     };
-  }
-
-  // src/collect.js
-  var EMPTY_PAGE_GRACE_MS = 4e3;
-  var PAGE_LOAD_TIMEOUT_MS = 3e4;
-  var collectedPages = 0;
-  var lastCollectedPage = 0;
-  var collecting = false;
-  var collectRun = 0;
-  var collectNotice = "";
-  var collectProgress = "";
-  function stopCollecting() {
-    collecting = false;
-    collectRun++;
-  }
-  function loadPageItems(page, appid) {
-    const url = new URL(location.href);
-    url.searchParams.set("p", page);
-    url.hash = "";
-    return new Promise((resolve) => {
-      const frame = document.createElement("iframe");
-      frame.setAttribute("aria-hidden", "true");
-      frame.tabIndex = -1;
-      frame.style.cssText = `
-                position: fixed;
-                left: -10000px;
-                top: 0;
-                width: 1280px;
-                height: 900px;
-                pointer-events: none;
-            `;
-      const timeout = setTimeout(() => finish(null), PAGE_LOAD_TIMEOUT_MS);
-      function finish(items) {
-        clearTimeout(timeout);
-        frame.remove();
-        resolve(items);
-      }
-      frame.addEventListener("load", () => {
-        const start = Date.now();
-        let lastCount = -1;
-        const poll = () => {
-          const doc = frame.contentDocument;
-          if (!doc) return finish(null);
-          const cards = findCards(doc);
-          if (cards.length > 0 && cards.length === lastCount) {
-            return finish(cards.map((card) => cardItem(card, appid)).filter((item) => item.id));
-          }
-          if (cards.length === 0 && Date.now() - start > EMPTY_PAGE_GRACE_MS) return finish([]);
-          lastCount = cards.length;
-          setTimeout(poll, 300);
-        };
-        poll();
-      });
-      frame.src = url.href;
-      document.body.appendChild(frame);
-    });
-  }
-  function lastLoadedPage() {
-    return Math.max(Number(new URLSearchParams(location.search).get("p")) || 1, lastCollectedPage);
-  }
-  function markPageLoaded(page) {
-    lastCollectedPage = page;
-  }
-  async function collectPages() {
-    if (collecting) {
-      stopCollecting();
-      hooks.applyFilter();
-      return;
-    }
-    collecting = true;
-    const run = ++collectRun;
-    const appid = pageAppId();
-    let page = lastLoadedPage();
-    let outcome = "";
-    for (let done = 0; done < settings.collectCount; done++) {
-      page++;
-      collectProgress = `Stop (${done + 1}/${settings.collectCount})`;
-      hooks.updateCollectButtons();
-      const items = await loadPageItems(page, appid);
-      if (run !== collectRun) return;
-      if (items === null) {
-        outcome = `Page ${page} Failed to Load`;
-        break;
-      }
-      let added = 0;
-      for (const item of items) {
-        if (collected.has(item.id)) continue;
-        collected.set(item.id, item);
-        added++;
-      }
-      if (added === 0) {
-        outcome = "No More Pages";
-        break;
-      }
-      collectedPages++;
-      lastCollectedPage = page;
-      hooks.applyFilter();
-    }
-    collecting = false;
-    hooks.applyFilter();
-    if (outcome) {
-      collectNotice = outcome;
-      hooks.updateCollectButtons();
-      setTimeout(() => {
-        collectNotice = "";
-        hooks.updateCollectButtons();
-      }, 2500);
-    }
-  }
-  function resetCollected() {
-    collected.clear();
-    collectedPages = 0;
-    lastCollectedPage = 0;
-    stopCollecting();
-  }
-  function forgetCollected() {
-    resetCollected();
-    hooks.applyFilter();
   }
 
   // src/manager-export.js
@@ -3403,9 +3699,16 @@ ${text2}`;
     saveReview(null);
     showReviewSummary(items);
   }
+  var endlessKey;
+  var endlessPage = 0;
   async function extendReviewEndless(items) {
     const appid = pageAppId();
-    let page = lastLoadedPage();
+    const key = listingKey();
+    if (key !== endlessKey) {
+      endlessKey = key;
+      endlessPage = 0;
+    }
+    let page = Math.max(lastLoadedPage(), endlessPage);
     const queued = new Set(items.map((item) => item.id));
     for (let tries = 0; tries < 5; tries++) {
       page++;
@@ -3417,7 +3720,8 @@ ${text2}`;
         break;
       }
       if (loaded === null || loaded.length === 0) break;
-      markPageLoaded(page);
+      if (key !== listingKey()) return;
+      endlessPage = page;
       const fresh = loaded.filter((item) => !queued.has(item.id) && !notInterested.has(item.id));
       if (fresh.length === 0) continue;
       saveReview({ items: [...items, ...toReviewItems(fresh)], position: items.length });
@@ -4097,28 +4401,6 @@ ${text2}`;
     actions.querySelector('[data-action="note"]').classList.toggle("swh-active", itemNotes.has(item.id));
   }
 
-  // src/item-view.js
-  function keeps(subscribed) {
-    return !settings.filterEnabled || settings.filterMode === "only" === subscribed;
-  }
-  function needsDetails() {
-    return AGE_FILTERS[settings.ageFilter].days > 0 || Boolean(SORTS[settings.sortOrder].key) || version !== "" || settings.cardInfo || hideRules.some((rule) => rule.type !== "keyword");
-  }
-  function ageKeep(item) {
-    const days = AGE_FILTERS[settings.ageFilter].days;
-    if (!days) return true;
-    const d = itemDetails.get(item.id);
-    return Boolean(d) && d.time_updated * 1e3 >= Date.now() - days * 864e5;
-  }
-  function itemView(item) {
-    if (isRejected(item) || !ageKeep(item) || matchesHideRule(item)) return "hide";
-    if (settings.seenMode === "new" && seenIds.has(item.id)) return "hide";
-    const views = [];
-    if (!keeps(item.subscribed)) views.push(settings.filterMode === "dim" ? "dim" : "hide");
-    if (settings.versionMode !== "badge" && !matchesVersion(item)) views.push(settings.versionMode);
-    return views.includes("hide") ? "hide" : views[0] ?? "show";
-  }
-
   // src/log.js
   var debugMode = false;
   function log(...args) {
@@ -4128,62 +4410,6 @@ ${text2}`;
   // src/panel-parts.js
   var ui = {};
   var railButtons = {};
-
-  // src/view-details.js
-  var FIND_VERSIONS = "find";
-  var detailsBusy = false;
-  var detailsFailed = false;
-  async function loadViewDetails() {
-    detailsBusy = true;
-    try {
-      await fetchDetails(knownItems, hooks.setDetailsStatus);
-      hooks.setDetailsStatus("");
-    } catch (error) {
-      console.error("[HideSubscribed] fetching details failed:", error);
-      detailsFailed = true;
-      hooks.setDetailsStatus("Details Fetch Failed");
-    } finally {
-      detailsBusy = false;
-    }
-    hooks.applyFilter();
-  }
-  function loadMissingDetails() {
-    if (!detailsBusy && !detailsFailed && knownItems.some((item) => !itemDetails.has(item.id))) loadViewDetails();
-  }
-  function allowDetailsRetry() {
-    detailsFailed = false;
-  }
-  function viewDetailsChanged() {
-    allowDetailsRetry();
-    hooks.applyFilter();
-  }
-  async function findVersions() {
-    if (detailsBusy) return;
-    detailsFailed = false;
-    await loadViewDetails();
-    if (detailsFailed) return;
-    hooks.setDetailsStatus(
-      knownVersions.length > 0 ? `${knownVersions.length} Versions Found` : "No Version Tags Found"
-    );
-  }
-  function changeVersion(value) {
-    if (value === FIND_VERSIONS) {
-      hooks.updateVersionSelects();
-      findVersions();
-      return;
-    }
-    saveVersion(value);
-    if (!detailsBusy) hooks.setDetailsStatus("");
-    viewDetailsChanged();
-  }
-  function changeVersionMode(value) {
-    saveSetting("versionMode", value);
-    viewDetailsChanged();
-  }
-  function changeCardInfo(enabled) {
-    saveSetting("cardInfo", enabled);
-    viewDetailsChanged();
-  }
 
   // src/panel-updates.js
   var hasList = true;
@@ -4278,8 +4504,6 @@ ${text2}`;
     if (ui.detailsStatus.textContent) viewLabels.push(ui.detailsStatus.textContent);
     setControlLabel(railButtons.viewConfig, `Sort and filter by details: ${viewLabels.join(", ")}`);
     setControlLabel(railButtons.collectConfig, `Page collection: ${ui.collectButton.textContent}`);
-    if (ui.railCollectButton) setText(ui.railCollectButton, ui.collectButton.textContent);
-    if (ui.railForgetButton) ui.railForgetButton.style.display = collectedPages > 0 ? "" : "none";
   }
   function updateBackupButton() {
     const now = Date.now();
@@ -4320,8 +4544,8 @@ ${text2}`;
     if (ui.reviewRow.style.display !== display) ui.reviewRow.style.display = display;
     if (index < 0) return false;
     const next = review.items[index + 1];
-    const progress = `${index + 1}/${review.items.length}`;
-    const state = [settings.panelMode, progress, next?.id].join(":");
+    const progress2 = `${index + 1}/${review.items.length}`;
+    const state = [settings.panelMode, progress2, next?.id].join(":");
     if (ui.reviewRow.dataset.state !== state) {
       ui.reviewRow.dataset.state = state;
       const isRail = settings.panelMode === "rail";
@@ -4332,12 +4556,12 @@ ${text2}`;
       if (isRail) {
         const count = document.createElement("span");
         count.className = "swh-rail-count";
-        count.textContent = progress;
+        count.textContent = progress2;
         ui.reviewNextButton.replaceChildren(icon(next ? "next" : "finish"), count);
-      } else ui.reviewNextButton.textContent = `${next ? "Next Item" : "Finish Review"} (${progress})`;
+      } else ui.reviewNextButton.textContent = `${next ? "Next Item" : "Finish Review"} (${progress2})`;
       setControlLabel(
         ui.reviewNextButton,
-        next ? `Done here (${progress}); next: ${next.title || next.id}` : `Finish the review (${progress})`
+        next ? `Done here (${progress2}); next: ${next.title || next.id}` : `Finish the review (${progress2})`
       );
       ui.reviewLaterButton.replaceChildren(isRail ? icon("later") : "Later");
       setControlDisabled(ui.reviewLaterButton, !next);
@@ -4478,16 +4702,20 @@ ${text2}`;
   }
   function updateCollectButtons() {
     if (!ui.collectButton) return;
-    if (collecting) setText(ui.collectButton, collectProgress);
-    else {
-      setText(
-        ui.collectButton,
-        collectNotice || `Add Next ${settings.collectCount} ${settings.collectCount === 1 ? "Page" : "Pages"}`
-      );
-      ui.forgetButton.style.display = collectedPages > 0 ? "" : "none";
+    const text2 = collectButtonText();
+    const disable = !canCollectPages();
+    const forgetDisplay = canForgetCollected() ? "" : "none";
+    setText(ui.collectButton, text2);
+    setControlDisabled(ui.collectButton, disable);
+    ui.forgetButton.style.display = forgetDisplay;
+    ui.loadOnScroll.checked = settings.loadOnScroll;
+    if (ui.railCollectButton) {
+      setText(ui.railCollectButton, text2);
+      setControlDisabled(ui.railCollectButton, disable);
+      ui.railForgetButton.style.display = forgetDisplay;
+      ui.railLoadOnScroll.checked = settings.loadOnScroll;
     }
-    if (ui.railCollectButton) setText(ui.railCollectButton, ui.collectButton.textContent);
-    if (ui.railForgetButton) ui.railForgetButton.style.display = collectedPages > 0 ? "" : "none";
+    updateCollectedFooter(text2, disable, listedItems.length);
     updateRailButtons();
   }
   function updateButton() {
@@ -4515,31 +4743,45 @@ ${text2}`;
     if (subscribed) addSubscriptions([item]);
     else removeSubscription(item.id);
   }
+  function applyCardView(card, item) {
+    const view2 = itemView(item);
+    const display = view2 === "hide" ? "none" : "";
+    const faded = settings.seenMode === "fade" && seenIds.has(item.id);
+    const opacity = view2 === "dim" || faded ? DIM_OPACITY : "";
+    if (card.style.display !== display) card.style.display = display;
+    if (card.style.opacity !== opacity) card.style.opacity = opacity;
+    updateNote(card, item);
+    updateCardActions(card, item);
+    watchSeen(card, item);
+  }
   function applyFilter() {
     followItemPage();
     forgetOtherListing();
-    const cards = findCards();
+    const cards2 = IS_PAGED_LIST ? findPagedCards() : findCards();
+    if (IS_PAGED_LIST) mountCollectedView(cards2.at(-1));
     const appid = pageAppId();
     selectListingApp(appid);
     const known = /* @__PURE__ */ new Map();
     const cardsById2 = /* @__PURE__ */ new Map();
-    for (const card of cards) {
+    for (const card of cards2) {
       const item = cardItem(card, appid);
       if (item.id) {
         known.set(item.id, item);
         cardsById2.set(item.id, card);
       }
-      const view = itemView(item);
-      const display = view === "hide" ? "none" : "";
-      const faded = settings.seenMode === "fade" && seenIds.has(item.id);
-      const opacity = view === "dim" || faded ? DIM_OPACITY : "";
-      if (card.style.display !== display) card.style.display = display;
-      if (card.style.opacity !== opacity) card.style.opacity = opacity;
-      updateNote(card, item);
-      updateCardActions(card, item);
-      watchSeen(card, item);
+      applyCardView(card, item);
     }
-    for (const [id, item] of collected) if (!known.has(id)) known.set(id, item);
+    for (const [id, snapshot] of collected) {
+      const duplicate = known.has(id);
+      const item = !snapshot.subscribed && isSavedSubscription(id) ? { ...snapshot, subscribed: true } : snapshot;
+      const card = updateCollectedCard(item, duplicate);
+      if (duplicate) continue;
+      known.set(id, item);
+      if (card) {
+        cardsById2.set(id, card);
+        applyCardView(card, item);
+      }
+    }
     const items = [...known.values()];
     setKnownItems(items, cardsById2);
     if (!subscribing) noticeSubscriptions(items.filter((item) => item.subscribed));
@@ -4548,6 +4790,8 @@ ${text2}`;
     if (settings.sortOrder !== "page") {
       items.sort(sortComparator(settings.sortOrder));
       sortCards(items, cardsById2);
+    } else if (collected.size) {
+      restoreCollectedOrder(collected.values());
     }
     const subscribedCount = items.filter((item) => item.subscribed).length;
     setListedItems(items.filter((item) => itemView(item) === "show"));
@@ -4557,10 +4801,10 @@ ${text2}`;
     updateCopyButton();
     updateCollectButtons();
     updateButton();
-    updateStatus(cards.length, subscribedCount, items.length);
+    updateStatus(cards2.length, subscribedCount, items.length);
     if (needsDetails()) loadMissingDetails();
     log(`processed ${items.length} items, ${subscribedCount} subscribed`);
-    return { cards: cards.length, subscribed: subscribedCount };
+    return { cards: cards2.length, subscribed: subscribedCount };
   }
   function forgetOtherListing() {
     const key = listingKey();
@@ -4569,6 +4813,7 @@ ${text2}`;
     allowDetailsRetry();
     forgetListingApp();
     resetCollected();
+    clearCollectedView();
     abandonBulkSubscribe();
   }
 
@@ -5170,7 +5415,7 @@ ${text2}`;
     row.append(addAll, managerExport, clear);
     return row;
   }
-  function renderCompare(progress = "") {
+  function renderCompare(progress2 = "") {
     if (draggedRow) return;
     setControlDisabled(addAll, listedItems.length === 0);
     setControlDisabled(clear, compareSelection.size === 0);
@@ -5187,7 +5432,7 @@ ${text2}`;
     rows.addEventListener("dragenter", dragOver);
     rows.addEventListener("drop", (event) => event.preventDefault());
     table.append(head, rows);
-    compareBody.replaceChildren(table, progress);
+    compareBody.replaceChildren(table, progress2);
     if (focusKey) compareBody.querySelector(`[data-key="${focusKey}"]`)?.focus();
   }
   function addDetailsItemToCompare() {
@@ -5378,9 +5623,9 @@ ${text2}`;
     const { clientWidth: width, clientHeight: height } = document.documentElement;
     return { width, height };
   }
-  function nearestEdges({ left, top, width, height }, view) {
-    const right = view.width - left - width;
-    const bottom = view.height - top - height;
+  function nearestEdges({ left, top, width, height }, view2) {
+    const right = view2.width - left - width;
+    const bottom = view2.height - top - height;
     return {
       side: right < left ? "right" : "left",
       x: Math.max(0, Math.round(Math.min(left, right))),
@@ -5392,9 +5637,9 @@ ${text2}`;
     return Math.max(0, Math.min(distance, available - size));
   }
   function placePanel(panel, { side, x, edge, y }) {
-    const view = viewport();
-    const distanceX = `${visibleDistance(x, panel.offsetWidth, view.width)}px`;
-    const distanceY = `${visibleDistance(y, panel.offsetHeight, view.height)}px`;
+    const view2 = viewport();
+    const distanceX = `${visibleDistance(x, panel.offsetWidth, view2.width)}px`;
+    const distanceY = `${visibleDistance(y, panel.offsetHeight, view2.height)}px`;
     panel.style.left = side === "left" ? distanceX : "auto";
     panel.style.right = side === "right" ? distanceX : "auto";
     panel.style.top = edge === "top" ? distanceY : "auto";
@@ -5966,6 +6211,7 @@ ${text2}`;
     ui.railCollectButton = null;
     ui.railCollectInput = null;
     ui.railForgetButton = null;
+    ui.railLoadOnScroll = null;
   }
   function configSelect(options, selected, onChange) {
     const select = document.createElement("select");
@@ -6059,14 +6305,24 @@ ${text2}`;
     ui.railCollectButton.type = "button";
     ui.railCollectButton.className = "swh-config-action";
     ui.railCollectButton.textContent = ui.collectButton.textContent;
+    ui.railCollectButton.disabled = !canCollectPages();
     ui.railCollectButton.addEventListener("click", collectPages);
     ui.railForgetButton = document.createElement("button");
     ui.railForgetButton.type = "button";
     ui.railForgetButton.className = "swh-config-action";
     ui.railForgetButton.textContent = "Forget collected pages";
-    ui.railForgetButton.style.display = collectedPages > 0 ? "" : "none";
+    ui.railForgetButton.style.display = canForgetCollected() ? "" : "none";
     ui.railForgetButton.addEventListener("click", forgetCollected);
-    return [configRow("Pages per run", ui.railCollectInput), ui.railCollectButton, ui.railForgetButton];
+    ui.railLoadOnScroll = document.createElement("input");
+    ui.railLoadOnScroll.type = "checkbox";
+    ui.railLoadOnScroll.checked = settings.loadOnScroll;
+    ui.railLoadOnScroll.addEventListener("change", () => changeLoadOnScroll(ui.railLoadOnScroll.checked));
+    return [
+      configRow("Pages per run", ui.railCollectInput),
+      configRow("Load on scroll", ui.railLoadOnScroll),
+      ui.railCollectButton,
+      ui.railForgetButton
+    ];
   }
   var CONFIGS = {
     filter: { heading: "Filter options", options: filterOptions },
@@ -6799,6 +7055,59 @@ ${text2}`;
 				color: #8f98a0;
 				font-size: 11px;
 			}
+			.swh-collected-pages {
+				clear: both;
+				min-width: 0;
+				color: #c6d4df;
+				font: 13px "Motiva Sans", Arial, sans-serif;
+			}
+			.swh-collected-grid {
+				display: grid;
+				grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
+				gap: 12px;
+			}
+			.swh-collected-card {
+				position: relative;
+				min-width: 0;
+				background: #1b2838;
+			}
+			.swh-collected-card a {
+				display: block;
+				padding: 6px;
+				color: #fff;
+				overflow-wrap: anywhere;
+			}
+			.swh-collected-card img {
+				display: block;
+				width: 100%;
+				aspect-ratio: 1;
+				object-fit: cover;
+				margin-bottom: 6px;
+			}
+			.swh-collected-card .swh-collected-subscribed {
+				padding: 0 6px 6px;
+				color: #a4d7f5;
+			}
+			.swh-page-footer {
+				display: flex;
+				align-items: center;
+				flex-wrap: wrap;
+				gap: 8px;
+				padding: 12px 0;
+				overflow-anchor: none;
+			}
+			.swh-page-footer button {
+				padding: 6px 12px;
+				border: 0;
+				border-radius: 2px;
+				background: #2a475e;
+				color: #fff;
+				cursor: pointer;
+			}
+			.swh-page-footer button:disabled {
+				opacity: 0.6;
+				cursor: default;
+			}
 			.swh-note {
 				padding: 4px 10px;
 				font-family: "Motiva Sans", Arial, sans-serif;
@@ -7236,7 +7545,7 @@ ${text2}`;
   function createCollectRow() {
     ui.collectButton = makeListButton(
       "collect",
-      "Load the following pages of this list in the background, so open and copy cover them too",
+      "Append the following pages to this list and include them in listed actions",
       collectPages,
       "flex: 1;"
     );
@@ -7250,8 +7559,10 @@ ${text2}`;
     ui.collectCountInput.addEventListener("change", () => changeCollectCount(ui.collectCountInput.value));
     ui.forgetButton = makeListButton("collect-forget", "Forget the added pages", forgetCollected, "padding: 6px 10px;");
     ui.forgetButton.textContent = "✕";
-    const style = `display: ${IS_PAGED_LIST ? "flex" : "none"}; gap: 4px;`;
-    return makeRow(style, ui.collectButton, ui.collectCountInput, ui.forgetButton);
+    ui.loadOnScroll = makeCheckbox("load-on-scroll", settings.loadOnScroll, changeLoadOnScroll);
+    const scroll = makeLabel("Automatically load one page near the bottom", ui.loadOnScroll, "Load on scroll");
+    const style = `display: ${IS_PAGED_LIST ? "flex" : "none"}; flex-direction: column; gap: 4px;`;
+    return makeRow(style, makeRow(ROW_STYLE, ui.collectButton, ui.collectCountInput, ui.forgetButton), scroll);
   }
   function createContent() {
     ui.openButton = makeListButton("open-all", "", openListedItems);
@@ -7393,12 +7704,15 @@ ${text2}`;
     runAutoBackups();
     startSync();
     document.addEventListener("visibilitychange", () => {
+      refreshScrollLoading();
       if (document.hidden) return;
       syncReview();
       runAutoBackups();
     });
+    window.addEventListener("popstate", scheduleApplyFilter);
     const observer = new MutationObserver((mutations) => {
-      if (mutations.every((m) => ui.panel.contains(m.target) || isInConfig(m.target))) return;
+      if (mutations.every((m) => ui.panel.contains(m.target) || isInConfig(m.target) || isInCollectedView(m.target)))
+        return;
       scheduleApplyFilter();
     });
     observer.observe(document.body, {

@@ -1,7 +1,8 @@
 import { activeListStatus } from './active-profile-status.js';
 import { backupState, isBackupFailing } from './auto-backup.js';
 import { subscribeNotice, subscribeProgress, subscribing } from './bulk-subscribe.js';
-import { collectedPages, collecting, collectNotice, collectProgress } from './collect.js';
+import { canCollectPages, canForgetCollected, collectButtonText, collectedPages } from './collect.js';
+import { updateCollectedFooter } from './collected-view.js';
 import { compareSelection, detailsPageItem } from './compare.js';
 import { updateItemCompatibility } from './compatibility-reports.js';
 import { COPY_FORMATS } from './copy-formats.js';
@@ -125,8 +126,6 @@ export function updateRailButtons() {
 	if (ui.detailsStatus.textContent) viewLabels.push(ui.detailsStatus.textContent);
 	setControlLabel(railButtons.viewConfig, `Sort and filter by details: ${viewLabels.join(', ')}`);
 	setControlLabel(railButtons.collectConfig, `Page collection: ${ui.collectButton.textContent}`);
-	if (ui.railCollectButton) setText(ui.railCollectButton, ui.collectButton.textContent);
-	if (ui.railForgetButton) ui.railForgetButton.style.display = collectedPages > 0 ? '' : 'none';
 }
 
 // A backup or sync that silently stopped is worse than none.
@@ -345,16 +344,20 @@ function updateItemButtons(item, subscribed) {
 
 export function updateCollectButtons() {
 	if (!ui.collectButton) return;
-	if (collecting) setText(ui.collectButton, collectProgress);
-	else {
-		setText(
-			ui.collectButton,
-			collectNotice || `Add Next ${settings.collectCount} ${settings.collectCount === 1 ? 'Page' : 'Pages'}`,
-		);
-		ui.forgetButton.style.display = collectedPages > 0 ? '' : 'none';
+	const text = collectButtonText();
+	const disable = !canCollectPages();
+	const forgetDisplay = canForgetCollected() ? '' : 'none';
+	setText(ui.collectButton, text);
+	setControlDisabled(ui.collectButton, disable);
+	ui.forgetButton.style.display = forgetDisplay;
+	ui.loadOnScroll.checked = settings.loadOnScroll;
+	if (ui.railCollectButton) {
+		setText(ui.railCollectButton, text);
+		setControlDisabled(ui.railCollectButton, disable);
+		ui.railForgetButton.style.display = forgetDisplay;
+		ui.railLoadOnScroll.checked = settings.loadOnScroll;
 	}
-	if (ui.railCollectButton) setText(ui.railCollectButton, ui.collectButton.textContent);
-	if (ui.railForgetButton) ui.railForgetButton.style.display = collectedPages > 0 ? '' : 'none';
+	updateCollectedFooter(text, disable, listedItems.length);
 	updateRailButtons();
 }
 

@@ -5,14 +5,13 @@ import { saveSetting } from './settings.js';
 import { knownVersions, saveVersion } from './versions.js';
 
 export const FIND_VERSIONS = 'find';
-let detailsBusy = false;
+let detailsPending = null;
 // Set after a failed fetch, so passes do not retry it in a loop.
 let detailsFailed = false;
 
 // Fetch details for every known item, then re-apply. Sorting and the age
 // filter are only as good as full data.
-async function loadViewDetails() {
-	detailsBusy = true;
+async function fetchViewDetails() {
 	try {
 		await fetchDetails(knownItems, hooks.setDetailsStatus);
 		hooks.setDetailsStatus('');
@@ -20,14 +19,21 @@ async function loadViewDetails() {
 		console.error('[HideSubscribed] fetching details failed:', error);
 		detailsFailed = true;
 		hooks.setDetailsStatus('Details Fetch Failed');
-	} finally {
-		detailsBusy = false;
 	}
-	hooks.applyFilter();
+}
+
+function loadViewDetails() {
+	detailsPending = fetchViewDetails().finally(() => {
+		detailsPending = null;
+		hooks.applyFilter();
+	});
+	return detailsPending;
 }
 
 export function loadMissingDetails() {
-	if (!detailsBusy && !detailsFailed && knownItems.some((item) => !itemDetails.has(item.id))) loadViewDetails();
+	if (!detailsPending && !detailsFailed && knownItems.some((item) => !itemDetails.has(item.id)))
+		return loadViewDetails();
+	return detailsPending;
 }
 
 export function allowDetailsRetry() {
@@ -40,7 +46,7 @@ export function viewDetailsChanged() {
 }
 
 async function findVersions() {
-	if (detailsBusy) return;
+	if (detailsPending) return;
 	detailsFailed = false;
 	await loadViewDetails();
 	if (detailsFailed) return;
@@ -56,7 +62,7 @@ export function changeVersion(value) {
 		return;
 	}
 	saveVersion(value);
-	if (!detailsBusy) hooks.setDetailsStatus('');
+	if (!detailsPending) hooks.setDetailsStatus('');
 	viewDetailsChanged();
 }
 

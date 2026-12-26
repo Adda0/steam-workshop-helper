@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { openPage, runScenario, startBrowser } from './browser.mjs';
 import { BROWSE, card, click, key, scenarios, set, text } from './scenarios.mjs';
-import { itemUrl, json, NOW } from './steam-fixture.mjs';
+import { itemUrl, json, NOW, pagedBrowse } from './steam-fixture.mjs';
 
 let browser;
 before(async () => (browser = await startBrowser()));
@@ -20,6 +20,28 @@ const visibleCards = (page) =>
 	);
 const rowTexts = (page, box) =>
 	page.evaluate(`[...document.querySelectorAll('${box} .swh-list-row')].map((row) => row.textContent)`);
+const inlineCards = (page) =>
+	page.evaluate(
+		`[...document.querySelectorAll('.swh-collected-card')].filter((card) => card.style.display !== 'none').map((card) => card.dataset.itemId)`,
+	);
+const pagingButton = (text) =>
+	`document.getElementById('hide-subscribed-page-more').textContent === ${JSON.stringify(text)}`;
+const scrollToPaging = (page) =>
+	page.step(['scroll to the list end', `document.querySelector('.swh-page-footer').scrollIntoView()`]);
+
+async function waitFor(page, condition) {
+	assert.equal(
+		await page.evaluate(`(async () => {
+			for (let n = 0; n < 80; n++) {
+				if (${condition}) return true;
+				await new Promise((resolve) => setTimeout(resolve, 25));
+			}
+			return false;
+		})()`),
+		true,
+		condition,
+	);
+}
 
 describe('every step of a scenario runs without unhandled errors', { concurrency: true }, () => {
 	for (const scenario of scenarios) {
@@ -28,6 +50,146 @@ describe('every step of a scenario runs without unhandled errors', { concurrency
 			assert.deepEqual(problems, []);
 		});
 	}
+});
+
+describe('inline pagination', () => {
+	test('manual pagination appends unique cards, keeps filters live, and can clear additions', async (t) => {
+		const requests = [];
+		const page = await open(t, BROWSE, {
+			seed: { hideSubscribedItems: true, collectPageCount: 2 },
+			answer: (_, url) => {
+				if (url.pathname !== '/workshop/browse/') return null;
+				const n = Number(url.searchParams.get('p'));
+				requests.push(n);
+				if (n === 1) return pagedBrowse([[1000001], [1000002, true]], { tall: true });
+				if (n === 2) return pagedBrowse([[1000001], [1000011], [1000012, true]]);
+				return pagedBrowse([[1000013]]);
+			},
+		});
+		await scrollToPaging(page);
+		assert.equal(await page.evaluate(`document.getElementById('hide-subscribed-load-on-scroll').checked`), false);
+		assert.deepEqual(requests, [1]);
+		const y = await page.evaluate('window.scrollY');
+		await page.step(click('collect'));
+		await waitFor(page, pagingButton('Add Next 2 Pages'));
+		assert.deepEqual(requests, [1, 2, 3]);
+		assert.deepEqual(await inlineCards(page), ['1000011', '1000013']);
+		assert.equal(await page.evaluate('window.scrollY'), y);
+		assert.equal(await textOf(page, 'page-status'), 'Pages 1–3 loaded · 3 matching items');
+		assert.equal(await textOf(page, 'open-all'), 'Open Listed Items (3)');
+		assert.equal(
+			await page.evaluate(`document.getElementById('grid').nextElementSibling.nextElementSibling.id`),
+			'fixture-pager',
+		);
+		assert.equal(
+			await page.evaluate(`document.querySelector('[data-item-id="1000013"] img').getAttribute('src')`),
+			'https://steamcommunity.com/fixture-thumbnail.svg',
+		);
+		await page.step(click('toggle'));
+		assert.deepEqual(await inlineCards(page), ['1000011', '1000012', '1000013']);
+		assert.deepEqual(requests, [1, 2, 3]);
+		await page.step([
+			'preview an appended Workshop item',
+			`document.querySelector('[data-item-id="1000013"] [data-action="preview"]').click()`,
+		]);
+		assert.equal(await page.evaluate(`document.getElementById('hide-subscribed-preview').open`), true);
+		await page.step(key('Escape'));
+		await page.step(click('collect-forget'));
+		assert.deepEqual(await inlineCards(page), []);
+		assert.equal(await textOf(page, 'open-all'), 'Open Listed Items (2)');
+	});
+
+	test('scroll pagination waits for the footer, pauses on no matches and retries the failed page', async (t) => {
+		const requests = [];
+		const page = await open(t, BROWSE, {
+			seed: { hideSubscribedItems: true, loadOnScroll: true },
+			answer: (_, url) => {
+				if (url.pathname !== '/workshop/browse/') return null;
+				const n = Number(url.searchParams.get('p'));
+				requests.push(n);
+				if (n === 1) return pagedBrowse([[1000001], [1000002]], { tall: true });
+				if (n <= 4) return pagedBrowse([[1000010 + n, true]]);
+				if (n === 5 && requests.indexOf(5) === requests.length - 1)
+					return { status: 503, type: 'text/html', body: 'Service unavailable' };
+				return pagedBrowse([[1000015]]);
+			},
+		});
+		assert.deepEqual(requests, [1]);
+		await scrollToPaging(page);
+		await waitFor(page, pagingButton('Keep Looking'));
+		assert.deepEqual(requests, [1, 2, 3, 4]);
+		assert.deepEqual(await inlineCards(page), []);
+		assert.match(await textOf(page, 'page-status'), /no matches on the last 3 pages/);
+		await page.step(click('page-more'));
+		await waitFor(page, pagingButton('Retry Page 5'));
+		assert.match(await textOf(page, 'page-status'), /Pages 1–4 loaded.*Page 5 failed to load/);
+		assert.deepEqual(requests, [1, 2, 3, 4, 5]);
+		await page.step(click('page-more'));
+		await waitFor(page, `document.querySelector('[data-item-id="1000015"]') !== null`);
+		await scrollToPaging(page);
+		await waitFor(page, pagingButton('No More Pages'));
+		assert.deepEqual(await inlineCards(page), ['1000015']);
+		assert.deepEqual(requests, [1, 2, 3, 4, 5, 5, 6]);
+		await page.step(click('collect-forget'));
+		assert.deepEqual(await inlineCards(page), []);
+		assert.deepEqual(requests, [1, 2, 3, 4, 5, 5, 6]);
+	});
+
+	test('scroll pagination waits for the update-date filter before deciding that a page has no matches', async (t) => {
+		const page = await open(t, BROWSE, {
+			seed: { ageFilter: 'days30', loadOnScroll: true },
+			answer: (_, url) => {
+				if (url.pathname !== '/workshop/browse/') return null;
+				const n = Number(url.searchParams.get('p'));
+				if (n === 1) return pagedBrowse([[1000001], [1000002]], { tall: true });
+				return pagedBrowse([[n < 4 ? 1000010 + n : 1000101]]);
+			},
+		});
+		await scrollToPaging(page);
+		await waitFor(page, `document.querySelector('[data-item-id="1000101"]')?.style.display === ''`);
+		await scrollToPaging(page);
+		await waitFor(page, pagingButton('No More Pages'));
+		assert.deepEqual(await inlineCards(page), ['1000101']);
+		assert.equal(await textOf(page, 'page-status'), 'Pages 1–4 loaded · 2 matching items');
+	});
+
+	test('pagination on a user’s Workshop list filters a single appended item by saved subscriptions', async (t) => {
+		const page = await open(t, 'https://steamcommunity.com/id/fixture/myworkshopfiles/?p=1', {
+			seed: {
+				hideSubscribedItems: true,
+				collectPageCount: 1,
+				mySubscriptions: { fetchedAt: NOW, items: [{ id: '1000011', appid: '440', title: 'Saved mod' }] },
+			},
+			answer: (_, url) => {
+				if (!url.pathname.includes('myworkshopfiles') || url.searchParams.get('p') !== '2') return null;
+				return {
+					type: 'text/html',
+					body: `<div id="grid"><div class="workshopItem" data-appid="440"><a href="${itemUrl(1000011)}">Saved mod</a></div></div>`,
+				};
+			},
+		});
+		await page.step(click('collect'));
+		await waitFor(page, pagingButton('Add Next 1 Page'));
+		assert.deepEqual(await inlineCards(page), []);
+		await page.step(click('toggle'));
+		assert.deepEqual(await inlineCards(page), ['1000011']);
+	});
+
+	test('Steam navigation cancels pending pagination and starts a fresh list', async (t) => {
+		const page = await open(t, BROWSE, { seed: { collectPageCount: 1 } });
+		await page.step(click('collect'));
+		await waitFor(page, pagingButton('Add Next 1 Page'));
+		assert.equal((await inlineCards(page)).length, 6);
+		await page.step([
+			'navigate through Steam while loading a page',
+			`document.getElementById('hide-subscribed-collect').click();
+			history.pushState(null, '', '?appid=294100&p=2');
+			document.getElementById('grid').append(document.createElement('span'));`,
+		]);
+		await waitFor(page, `document.querySelector('iframe[aria-hidden="true"]') === null`);
+		assert.deepEqual(await inlineCards(page), []);
+		assert.equal(await textOf(page, 'page-status'), 'Page 2 loaded · 6 matching items');
+	});
 });
 
 describe('what the page shows', { concurrency: true }, () => {

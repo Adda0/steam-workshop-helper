@@ -45,6 +45,12 @@ export function watchSeen(card, item) {
 	seenObserver?.observe(card);
 }
 
+export function unwatchSeen(card) {
+	seenObserver?.unobserve(card);
+	clearTimeout(seenTimers.get(card));
+	seenTimers.delete(card);
+}
+
 export function changeSeenMode(value) {
 	saveSetting('seenMode', value);
 	hooks.applyFilter();

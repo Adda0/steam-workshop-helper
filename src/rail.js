@@ -1,6 +1,6 @@
 import { openBackup } from './backup-dialog.js';
 import { subscribeToListedItems } from './bulk-subscribe.js';
-import { collectedPages, collectPages, forgetCollected } from './collect.js';
+import { canCollectPages, canForgetCollected, changeLoadOnScroll, collectPages, forgetCollected } from './collect.js';
 import { openCollection } from './collection-tools.js';
 import { openCompare } from './compare-dialog.js';
 import { COPY_FORMATS } from './copy-formats.js';
@@ -52,6 +52,7 @@ export function closeConfig() {
 	ui.railCollectButton = null;
 	ui.railCollectInput = null;
 	ui.railForgetButton = null;
+	ui.railLoadOnScroll = null;
 }
 
 function configSelect(options, selected, onChange) {
@@ -151,14 +152,24 @@ function pagesOptions() {
 	ui.railCollectButton.type = 'button';
 	ui.railCollectButton.className = 'swh-config-action';
 	ui.railCollectButton.textContent = ui.collectButton.textContent;
+	ui.railCollectButton.disabled = !canCollectPages();
 	ui.railCollectButton.addEventListener('click', collectPages);
 	ui.railForgetButton = document.createElement('button');
 	ui.railForgetButton.type = 'button';
 	ui.railForgetButton.className = 'swh-config-action';
 	ui.railForgetButton.textContent = 'Forget collected pages';
-	ui.railForgetButton.style.display = collectedPages > 0 ? '' : 'none';
+	ui.railForgetButton.style.display = canForgetCollected() ? '' : 'none';
 	ui.railForgetButton.addEventListener('click', forgetCollected);
-	return [configRow('Pages per run', ui.railCollectInput), ui.railCollectButton, ui.railForgetButton];
+	ui.railLoadOnScroll = document.createElement('input');
+	ui.railLoadOnScroll.type = 'checkbox';
+	ui.railLoadOnScroll.checked = settings.loadOnScroll;
+	ui.railLoadOnScroll.addEventListener('change', () => changeLoadOnScroll(ui.railLoadOnScroll.checked));
+	return [
+		configRow('Pages per run', ui.railCollectInput),
+		configRow('Load on scroll', ui.railLoadOnScroll),
+		ui.railCollectButton,
+		ui.railForgetButton,
+	];
 }
 
 // What each popover holds; the builders return its rows.

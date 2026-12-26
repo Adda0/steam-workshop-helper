@@ -28,6 +28,7 @@ const browserGlobals = {
 	URL: 'readonly',
 	Option: 'readonly',
 	URLSearchParams: 'readonly',
+	AbortController: 'readonly',
 	Blob: 'readonly',
 	TextEncoder: 'readonly',
 	btoa: 'readonly',
