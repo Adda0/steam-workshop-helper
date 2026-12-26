@@ -3,7 +3,7 @@ import { lastBulk, saveUndoRest } from './bulk-subscribe.js';
 import { fetchSummaries, itemSummaries } from './details.js';
 import { makeDialog, makeDialogButton, setText } from './dom.js';
 import { itemLink, makeItemList } from './item-list.js';
-import { forgetSubscription } from './listing.js';
+import { forgetSubscription, isKnownSubscribed, markItemSubscribed } from './listing.js';
 import { replacementLinks, replacementSourceLink } from './replacement-suggestions.js';
 import { loadReplacements, RIMWORLD_APP_ID } from './replacements.js';
 import { fetchChangelog, requestSubscribe, requestUnsubscribe, steamSessionId } from './steam-requests.js';
@@ -199,11 +199,7 @@ function replacementsSection(report) {
 			);
 			box.append(
 				replacementSourceLink(),
-				makeItemList(matches, (item) => {
-					const row = document.createElement('div');
-					row.append(itemLink(item.id, item.title || item.id), replacementLinks(index.get(item.id)));
-					return row;
-				}).box,
+				makeItemList(matches, (item) => replacementRow(item, index.get(item.id), report)).box,
 			);
 		} catch (error) {
 			console.error('[HideSubscribed] loading replacements failed:', error);
@@ -213,6 +209,59 @@ function replacementsSection(report) {
 		}
 	});
 	return [check, box];
+}
+
+// Replacements subscribed to on this page. Steam confirmed them, unlike the saved
+// list, which may be out of date.
+const confirmedReplacements = new Set();
+
+// Subscribes to the new mod first, so that a failure never leaves you with
+// neither. A retry goes on where it failed.
+async function replaceSubscription(item, replacement) {
+	const sessionid = steamSessionId();
+	const { id } = replacement;
+	if (!confirmedReplacements.has(id) || !isKnownSubscribed(id)) {
+		await requestSubscribe(replacement, sessionid);
+		confirmedReplacements.add(id);
+		markItemSubscribed(replacement);
+		addSubscriptions([replacement]);
+	}
+	await requestUnsubscribe({ ...item, appid: RIMWORLD_APP_ID }, sessionid);
+	forgetSubscription(item);
+}
+
+function replacementRow(item, matches, report) {
+	const row = document.createElement('div');
+	const title = item.title || item.id;
+	const buttons = [];
+	const makeReplaceButton = (match) => {
+		const replacement = { id: match.id, title: match.title || match.id, appid: RIMWORLD_APP_ID };
+		const button = makeDialogButton(null, 'Replace', async () => {
+			for (const other of buttons) other.disabled = true;
+			report(`Replacing “${title}”…`);
+			try {
+				await replaceSubscription(item, replacement);
+				const newLink = itemLink(replacement.id, replacement.title);
+				row.replaceChildren(itemLink(item.id, title), ' — replaced by ', newLink, ' ✓');
+				report(`Replaced “${title}” by “${replacement.title}”.`);
+			} catch (error) {
+				console.error(`[HideSubscribed] replacing ${item.id} by ${replacement.id} failed:`, error);
+				report(
+					confirmedReplacements.has(replacement.id)
+						? `Subscribed to “${replacement.title}”, but unsubscribing from “${title}” failed: ${error.message}.`
+						: `Subscribing to “${replacement.title}” failed, so “${title}” stays: ${error.message}.`,
+				);
+				button.textContent = 'Failed, Retry';
+				for (const other of buttons) other.disabled = false;
+			}
+		});
+		button.title =
+			'Subscribe to this mod, then unsubscribe from the old one. Its required items are not subscribed to';
+		buttons.push(button);
+		return button;
+	};
+	row.append(itemLink(item.id, title), replacementLinks(matches, makeReplaceButton));
+	return row;
 }
 
 function vanishedRow(item) {

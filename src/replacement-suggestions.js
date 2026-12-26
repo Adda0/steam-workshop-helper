@@ -9,13 +9,18 @@ export function replacementSourceLink() {
 	return source;
 }
 
-export function replacementLinks(matches) {
+// `makeAction` returns what follows a suggestion's link.
+export function replacementLinks(matches, makeAction = () => '') {
 	const links = document.createElement('ul');
 	links.className = 'swh-replacement-links';
-	for (const { id, title, versions } of matches) {
+	for (const match of matches) {
+		const { id, title, versions } = match;
 		const row = document.createElement('li');
 		row.append(itemLink(id, title || id));
-		row.append(versions.size ? ` — RimWorld ${[...versions].join(', ')}` : ' — RimWorld versions unknown');
+		row.append(
+			versions.size ? ` — RimWorld ${[...versions].join(', ')}` : ' — RimWorld versions unknown',
+			makeAction(match),
+		);
 		links.append(row);
 	}
 	return links;

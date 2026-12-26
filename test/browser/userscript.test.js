@@ -89,6 +89,41 @@ describe('what the page shows', { concurrency: true }, () => {
 		assert.deepEqual(await queued(), ['1000001', '1000004']);
 	});
 
+	test('replacing a mod keeps the old one until Steam confirms the new one', async (t) => {
+		const items = [{ id: '1000001', title: 'Old Mod', appid: '' }];
+		const requests = [];
+		let refused = 'subscribe';
+		const page = await open(t, BROWSE, {
+			seed: { mySubscriptions: { fetchedAt: NOW, items } },
+			answer: (request, url) => {
+				const action = /^\/sharedfiles\/(subscribe|unsubscribe)$/.exec(url.pathname)?.[1];
+				if (!action) return null;
+				requests.push(`${action} ${new URLSearchParams(request.postData).get('id')}`);
+				return json({ success: action === refused ? 2 : 1 });
+			},
+		});
+		const saved = () => page.evaluate('window.__gm.mySubscriptions.items.map(({ id }) => id)');
+		const dialog = () => textOf(page, 'subscriptions-list');
+		await page.step(click('subscriptions'));
+		await page.step(click('subs-find-replacements'));
+		await page.step(text('subscriptions-list', 'Replace'));
+		assert.deepEqual(requests, ['subscribe 1000005'], 'the old one is not touched');
+		assert.match(await dialog(), /Subscribing to “Newer Mod” failed, so “Old Mod” stays/);
+
+		refused = 'unsubscribe';
+		await page.step(text('subscriptions-list', 'Failed, Retry'));
+		assert.match(await dialog(), /Subscribed to “Newer Mod”, but unsubscribing from “Old Mod” failed/);
+		assert.deepEqual((await saved()).slice(0, 1), ['1000001']);
+
+		refused = '';
+		requests.length = 0;
+		await page.step(text('subscriptions-list', 'Failed, Retry'));
+		assert.deepEqual(requests, ['unsubscribe 1000001'], 'only what is left to do');
+		assert.match(await dialog(), /Old Mod — replaced by Newer Mod ✓/);
+		const after = await saved();
+		assert.deepEqual([after.includes('1000001'), after.includes('1000005')], [false, true]);
+	});
+
 	test('a middle click opens an item, a right click does not', async (t) => {
 		const page = await open(t, BROWSE);
 		const auxclick = (id, button) =>

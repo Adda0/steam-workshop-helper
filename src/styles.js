@@ -368,7 +368,10 @@ export const PANEL_CSS = `
 				text-decoration: underline;
 				overflow-wrap: anywhere;
 			}
-			#hide-subscribed-container :is(.swh-replacement-links, #hide-subscribed-collection-readiness-results ul) {
+			#hide-subscribed-container .swh-replacement-links button {
+		margin-left: 8px;
+	}
+	#hide-subscribed-container :is(.swh-replacement-links, #hide-subscribed-collection-readiness-results ul) {
 				list-style: disc;
 				margin: 4px 0 8px;
 				padding-left: 24px;

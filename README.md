@@ -203,7 +203,8 @@ Loading requires a Steam login; every button that changes subscriptions acts onl
 - **Find Vanished Mods** lists subscribed items that are gone from the Workshop, still with their remembered titles,
   and offers unsubscribing them.
 - **Find Replacements** lists your RimWorld subscriptions with known alternatives, with links to the original and its
-  suggested replacements. Load your subscriptions first.
+  suggested replacements. Load your subscriptions first. **Replace** subscribes to the new mod and, only once Steam
+  confirms that, unsubscribes from the old one. Required items of the new mod are not subscribed to automatically.
 - **Save Snapshot** remembers the list under a name. Snapshots can be compared with the current list (new and gone
   items), restored (**Restore Missing** subscribes what is missing), exported as JSON to the clipboard, and deleted.
 

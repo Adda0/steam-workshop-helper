@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.28.0
+// @version      2.29.0
 // @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, review one by one, copy or subscribe to listed items across pages; copy Web API details, show them on cards and sort/filter by them, game version included; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -1668,13 +1668,17 @@ ${text2}`;
     source2.textContent = "Source: Mlie’s Use This Instead";
     return source2;
   }
-  function replacementLinks(matches) {
+  function replacementLinks(matches, makeAction = () => "") {
     const links = document.createElement("ul");
     links.className = "swh-replacement-links";
-    for (const { id, title, versions } of matches) {
+    for (const match of matches) {
+      const { id, title, versions } = match;
       const row = document.createElement("li");
       row.append(itemLink(id, title || id));
-      row.append(versions.size ? ` — RimWorld ${[...versions].join(", ")}` : " — RimWorld versions unknown");
+      row.append(
+        versions.size ? ` — RimWorld ${[...versions].join(", ")}` : " — RimWorld versions unknown",
+        makeAction(match)
+      );
       links.append(row);
     }
     return links;
@@ -4890,11 +4894,7 @@ ${text2}`;
         );
         box.append(
           replacementSourceLink(),
-          makeItemList(matches, (item) => {
-            const row = document.createElement("div");
-            row.append(itemLink(item.id, item.title || item.id), replacementLinks(index.get(item.id)));
-            return row;
-          }).box
+          makeItemList(matches, (item) => replacementRow(item, index.get(item.id), report2)).box
         );
       } catch (error) {
         console.error("[HideSubscribed] loading replacements failed:", error);
@@ -4904,6 +4904,49 @@ ${text2}`;
       }
     });
     return [check, box];
+  }
+  var confirmedReplacements = /* @__PURE__ */ new Set();
+  async function replaceSubscription(item, replacement) {
+    const sessionid = steamSessionId();
+    const { id } = replacement;
+    if (!confirmedReplacements.has(id) || !isKnownSubscribed(id)) {
+      await requestSubscribe(replacement, sessionid);
+      confirmedReplacements.add(id);
+      markItemSubscribed(replacement);
+      addSubscriptions([replacement]);
+    }
+    await requestUnsubscribe({ ...item, appid: RIMWORLD_APP_ID }, sessionid);
+    forgetSubscription(item);
+  }
+  function replacementRow(item, matches, report2) {
+    const row = document.createElement("div");
+    const title = item.title || item.id;
+    const buttons = [];
+    const makeReplaceButton = (match) => {
+      const replacement = { id: match.id, title: match.title || match.id, appid: RIMWORLD_APP_ID };
+      const button = makeDialogButton(null, "Replace", async () => {
+        for (const other of buttons) other.disabled = true;
+        report2(`Replacing “${title}”…`);
+        try {
+          await replaceSubscription(item, replacement);
+          const newLink = itemLink(replacement.id, replacement.title);
+          row.replaceChildren(itemLink(item.id, title), " — replaced by ", newLink, " ✓");
+          report2(`Replaced “${title}” by “${replacement.title}”.`);
+        } catch (error) {
+          console.error(`[HideSubscribed] replacing ${item.id} by ${replacement.id} failed:`, error);
+          report2(
+            confirmedReplacements.has(replacement.id) ? `Subscribed to “${replacement.title}”, but unsubscribing from “${title}” failed: ${error.message}.` : `Subscribing to “${replacement.title}” failed, so “${title}” stays: ${error.message}.`
+          );
+          button.textContent = "Failed, Retry";
+          for (const other of buttons) other.disabled = false;
+        }
+      });
+      button.title = "Subscribe to this mod, then unsubscribe from the old one. Its required items are not subscribed to";
+      buttons.push(button);
+      return button;
+    };
+    row.append(itemLink(item.id, title), replacementLinks(matches, makeReplaceButton));
+    return row;
   }
   function vanishedRow(item) {
     const label = document.createElement("span");
@@ -5623,7 +5666,10 @@ ${text2}`;
 				text-decoration: underline;
 				overflow-wrap: anywhere;
 			}
-			#hide-subscribed-container :is(.swh-replacement-links, #hide-subscribed-collection-readiness-results ul) {
+			#hide-subscribed-container .swh-replacement-links button {
+		margin-left: 8px;
+	}
+	#hide-subscribed-container :is(.swh-replacement-links, #hide-subscribed-collection-readiness-results ul) {
 				list-style: disc;
 				margin: 4px 0 8px;
 				padding-left: 24px;
