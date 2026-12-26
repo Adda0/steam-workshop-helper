@@ -1,4 +1,5 @@
 import { cardTitle, isSubscribed, ITEM_LINK_SELECTOR, itemId, LEGACY_SUBSCRIBED_SELECTOR } from './cards.js';
+import { isSavedSubscription } from './subscription-store.js';
 
 // Items of other pages of the same listing, by ID, for open and copy.
 export const collected = new Map();
@@ -18,6 +19,12 @@ export function setListedItems(items) {
 	listedItems = items;
 }
 
+// Steam does not always tell the page what you are subscribed to, so the saved
+// list counts too.
+function isRemembered(id) {
+	return subscribedItemIds.has(id) || isSavedSubscription(id);
+}
+
 export function cardItem(card, appid) {
 	const link = card.querySelector(ITEM_LINK_SELECTOR);
 	const id = link && itemId(link);
@@ -26,13 +33,13 @@ export function cardItem(card, appid) {
 		// User workshop lists can mix apps; their cards carry their own.
 		appid: card.querySelector('[data-appid]')?.dataset.appid ?? appid,
 		title: cardTitle(card),
-		subscribed: isSubscribed(card) || subscribedItemIds.has(id),
+		subscribed: isSubscribed(card) || isRemembered(id),
 	};
 }
 
 export function isKnownSubscribed(id) {
 	const card = cardsById.get(id);
-	return subscribedItemIds.has(id) || Boolean(collected.get(id)?.subscribed || (card && isSubscribed(card)));
+	return isRemembered(id) || Boolean(collected.get(id)?.subscribed || (card && isSubscribed(card)));
 }
 
 export function markItemSubscribed(item, subscribed = true) {

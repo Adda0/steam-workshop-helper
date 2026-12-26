@@ -15,8 +15,7 @@ export function parseItemPage(html) {
 		if (match && title) required.push({ id: match[1], title, subscribed: link.dataset.subscribed === '1' });
 	}
 	const button = page.querySelector(ITEM_SUBSCRIBE_SELECTOR);
-	// Null when the page has no button to tell.
-	const subscribed = button && button.classList.contains('toggled');
+	const subscribed = Boolean(button?.classList.contains('toggled'));
 	return { subscribed, required, shots: parseScreenshots(html) };
 }
 

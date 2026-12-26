@@ -15,6 +15,7 @@ import { review, reviewIndex } from './review-queue.js';
 import { seenIds } from './seen.js';
 import { AGE_FILTERS, FILTER_MODES, settings, VERSION_MODES } from './settings.js';
 import { SORTS } from './sorts.js';
+import { isLoggedOut } from './steam-requests.js';
 import { mySubs } from './subscription-store.js';
 import { knownVersions, version } from './versions.js';
 import { FIND_VERSIONS } from './view-details.js';
@@ -218,6 +219,7 @@ export function updateStatus(cardCount, subscribedCount, itemCount) {
 	const ruledCount = knownItems.filter(matchesHideRule).length;
 	if (ruledCount > 0) text += `, ${ruledCount} hidden by rules`;
 	if (collectedPages > 0) text += ` on ${collectedPages + 1} pages`;
+	if (isLoggedOut()) text += ', not logged into Steam';
 	setText(ui.status, text);
 	const title = hasList ? text : '';
 	if (ui.panel.title !== title) ui.panel.title = title;

@@ -4,6 +4,7 @@ import { hooks } from './hooks.js';
 const SUBS_KEY = 'mySubscriptions';
 // { fetchedAt, items: [{ id, title, appid }] } from the account's own list.
 export let mySubs = GM_getValue(SUBS_KEY, null);
+let savedIds = new Set(mySubs?.items.map(({ id }) => id));
 const UPDATES_KEY = 'subscriptionUpdateTimes';
 // Last seen time_updated per subscribed item, for the What Changed check.
 const updateTimes = GM_getValue(UPDATES_KEY, {});
@@ -13,8 +14,9 @@ export const snapshots = GM_getValue(SNAPSHOTS_KEY, {});
 
 function saveSubscriptions(subs) {
 	mySubs = subs;
+	savedIds = new Set(subs.items.map(({ id }) => id));
 	GM_setValue(SUBS_KEY, mySubs);
-	hooks.updateReviewButtons();
+	hooks.applyFilter();
 }
 
 export function replaceSubscriptions(items) {
@@ -26,11 +28,11 @@ export function addSubscriptions(items) {
 }
 
 export function removeSubscription(id) {
-	if (mySubs) saveSubscriptions({ ...mySubs, items: mySubs.items.filter((item) => item.id !== id) });
+	if (savedIds.has(id)) saveSubscriptions({ ...mySubs, items: mySubs.items.filter((item) => item.id !== id) });
 }
 
 export function isSavedSubscription(id) {
-	return Boolean(mySubs?.items.some((item) => item.id === id));
+	return savedIds.has(id);
 }
 
 // The items whose details are loaded; the others are gone from the Workshop.

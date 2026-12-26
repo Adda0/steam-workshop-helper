@@ -22,7 +22,7 @@ test('parseScreenshots strips Steam sizing queries and deduplicates URLs', () =>
 	assert.deepEqual(parseScreenshots('<html></html>'), []);
 });
 
-test('parseItemPage tells whether you are subscribed, or that the page does not say', () => {
+test('parseItemPage tells whether you are subscribed', () => {
 	const subscribedOn = (button) => {
 		globalThis.DOMParser = class {
 			parseFromString() {
@@ -33,7 +33,7 @@ test('parseItemPage tells whether you are subscribed, or that the page does not 
 	};
 	assert.equal(subscribedOn({ classList: { contains: (name) => name === 'toggled' } }), true);
 	assert.equal(subscribedOn({ classList: { contains: () => false } }), false);
-	assert.equal(subscribedOn(null), null);
+	assert.equal(subscribedOn(null), false);
 });
 
 test('parseItemPage reads required item IDs, titles and subscription state', () => {
@@ -67,7 +67,7 @@ test('parseItemPage reads required item IDs, titles and subscription state', () 
 
 	const html = "var rgFullScreenshotURLs = [ {'url':'https://images.example/shot.jpg?imw=5000'} ];";
 	assert.deepEqual(parseItemPage(html), {
-		subscribed: null,
+		subscribed: false,
 		required: [
 			{ id: '123', title: 'Required Mod', subscribed: true },
 			{ id: '456', title: 'Other Mod', subscribed: false },

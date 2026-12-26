@@ -100,8 +100,8 @@ function undoSection(report) {
 }
 
 function forgetSubscription(item) {
-	removeSubscription(item.id);
 	markItemSubscribed(item, false);
+	removeSubscription(item.id);
 	hooks.applyFilter();
 }
 

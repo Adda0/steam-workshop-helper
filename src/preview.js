@@ -10,7 +10,6 @@ import { review, saveReview, syncReview } from './review-queue.js';
 import { leaveItem, toggleNotInterested } from './review.js';
 import { requestSubscribe, steamSessionId } from './steam-requests.js';
 import { ITEM_URL_PREFIX } from './steam.js';
-import { isSavedSubscription } from './subscription-store.js';
 
 const REVIEW_TAB = 'steam-workshop-helper-review';
 // Asks Steam's image server for a scaled-down copy; originals can be megabytes.
@@ -245,9 +244,7 @@ export function updatePreview() {
 		if (upcoming) previewPreload.src = upcoming + PREVIEW_IMAGE_QUERY;
 	}
 
-	// A review outlives the list it started from, so there may be no card to
-	// tell. The saved list can be outdated: the item's own page overrules it.
-	const subscribed = isKnownSubscribed(item.id) || (page?.subscribed !== false && isSavedSubscription(item.id));
+	const subscribed = isKnownSubscribed(item.id);
 	const state = previewSubscribes.get(item.id);
 	setControlDisabled(subscribeRequired, missing.length === 0 || state === 'busy' || !details);
 	setTitle(

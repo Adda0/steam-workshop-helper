@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { fetchCollectionIds, requestSubscribe } from '../src/steam-requests.js';
+import { fetchCollectionIds, requestSubscribe, saysLoggedOut } from '../src/steam-requests.js';
 
 const originalFetch = globalThis.fetch;
 
@@ -45,4 +45,9 @@ test('requestSubscribe sends the session and rejects unless Steam reports succes
 	await assert.rejects(requestSubscribe({ id: '1', appid: '440' }, 'session'), /success 2/);
 	await assert.rejects(requestSubscribe({ id: '1' }, 'session'), /no app ID/);
 	await assert.rejects(requestSubscribe({ id: '1', appid: '440' }, null), /session not found/);
+});
+
+test('a logged-out page is told apart from a logged-in one', () => {
+	assert.equal(saysLoggedOut('g_sessionID = "abc";\n\tg_steamID = false;'), true);
+	assert.equal(saysLoggedOut('g_steamID = "76561190000000000";'), false);
 });

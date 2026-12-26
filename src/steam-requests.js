@@ -28,6 +28,18 @@ export async function fetchChangelog(id) {
 	});
 }
 
+export function saysLoggedOut(script) {
+	return /\bg_steamID\s*=\s*false\b/.test(script);
+}
+
+let loggedOut;
+export function isLoggedOut() {
+	// Logging in or out loads a new page, so the scripts need only one look.
+	loggedOut ??= [...document.scripts].some((script) => saysLoggedOut(script.textContent));
+	// React pages remove that script; their header has a sign-in link instead.
+	return loggedOut || document.querySelector('header a[href^="/login/"]') !== null;
+}
+
 export function steamSessionId() {
 	for (const script of document.scripts) {
 		const match = /\bg_sessionID\s*=\s*"([0-9a-f]+)"/.exec(script.textContent);

@@ -134,6 +134,126 @@
     }
   }
 
+  // src/steam.js
+  var ITEM_URL_PREFIX = "https://steamcommunity.com/sharedfiles/filedetails/?id=";
+
+  // src/details.js
+  var DETAILS_API_URL = "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/";
+  var DETAILS_BATCH = 100;
+  var DETAILS_COLUMNS = [
+    "id",
+    "appid",
+    "title",
+    "updated",
+    "size_bytes",
+    "subscriptions",
+    "favorites",
+    "tags",
+    "url"
+  ];
+  var itemDetails = /* @__PURE__ */ new Map();
+  var itemSummaries = /* @__PURE__ */ new Map();
+  function detailsRow(item) {
+    const d = itemDetails.get(item.id);
+    return {
+      id: item.id,
+      appid: d ? d.consumer_app_id : item.appid ?? "",
+      title: d ? d.title : item.title ?? "",
+      updated: d ? new Date(d.time_updated * 1e3).toISOString() : "",
+      size_bytes: d ? Number(d.file_size) : "",
+      subscriptions: d ? d.subscriptions : "",
+      favorites: d ? d.favorited : "",
+      tags: d ? d.tags.map((tag) => tag.tag).join(",") : "",
+      url: ITEM_URL_PREFIX + item.id
+    };
+  }
+  function fetchDetails(items, report) {
+    return fetchInto(itemDetails, (details) => details, items, report);
+  }
+  function fetchSummaries(items, report) {
+    const summary = ({ title, consumer_app_id, time_updated }) => ({ title, consumer_app_id, time_updated });
+    return fetchInto(itemSummaries, summary, items, report);
+  }
+  async function fetchInto(cache, keep, items, report) {
+    const missing = items.filter((item) => !cache.has(item.id));
+    for (let start = 0; start < missing.length; start += DETAILS_BATCH) {
+      const batch = missing.slice(start, start + DETAILS_BATCH);
+      const body = new URLSearchParams({ itemcount: String(batch.length) });
+      batch.forEach((item, index) => body.set(`publishedfileids[${index}]`, item.id));
+      const response = await fetch(DETAILS_API_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body
+      });
+      if (!response.ok) throw new Error(`Steam Web API answered HTTP ${response.status}`);
+      const { response: data } = await response.json();
+      for (const item of batch) cache.set(item.id, null);
+      for (const d of data.publishedfiledetails) {
+        if (d.result === 1) cache.set(d.publishedfileid, keep(d));
+      }
+      report(`Fetching Details ${Math.min(start + batch.length, missing.length)}/${missing.length}`);
+    }
+  }
+
+  // src/subscription-store.js
+  var SUBS_KEY = "mySubscriptions";
+  var mySubs = GM_getValue(SUBS_KEY, null);
+  var savedIds = new Set(mySubs?.items.map(({ id }) => id));
+  var UPDATES_KEY = "subscriptionUpdateTimes";
+  var updateTimes = GM_getValue(UPDATES_KEY, {});
+  var SNAPSHOTS_KEY = "subscriptionSnapshots";
+  var snapshots = GM_getValue(SNAPSHOTS_KEY, {});
+  function saveSubscriptions(subs) {
+    mySubs = subs;
+    savedIds = new Set(subs.items.map(({ id }) => id));
+    GM_setValue(SUBS_KEY, mySubs);
+    hooks.applyFilter();
+  }
+  function replaceSubscriptions(items) {
+    saveSubscriptions({ fetchedAt: Date.now(), items });
+  }
+  function addSubscriptions(items) {
+    saveSubscriptions({ ...mySubs, items: [...mySubs.items, ...items] });
+  }
+  function removeSubscription(id) {
+    if (savedIds.has(id)) saveSubscriptions({ ...mySubs, items: mySubs.items.filter((item) => item.id !== id) });
+  }
+  function isSavedSubscription(id) {
+    return savedIds.has(id);
+  }
+  function availableSubscriptions() {
+    return mySubs.items.filter((item) => itemSummaries.get(item.id));
+  }
+  function vanishedSubscriptions() {
+    return mySubs.items.filter((item) => !itemSummaries.get(item.id));
+  }
+  function markVersionsSeen(items) {
+    for (const { id } of items) updateTimes[id] = itemSummaries.get(id).time_updated;
+    GM_setValue(UPDATES_KEY, updateTimes);
+  }
+  function checkForUpdates(items) {
+    const fresh = items.filter(({ id }) => updateTimes[id] === void 0);
+    if (fresh.length > 0) markVersionsSeen(fresh);
+    if (fresh.length === items.length) return null;
+    return items.filter(({ id }) => itemSummaries.get(id).time_updated > updateTimes[id]);
+  }
+  function saveSnapshot(name) {
+    snapshots[name] = { at: Date.now(), items: mySubs.items };
+    GM_setValue(SNAPSHOTS_KEY, snapshots);
+  }
+  function deleteSnapshot(name) {
+    delete snapshots[name];
+    GM_setValue(SNAPSHOTS_KEY, snapshots);
+  }
+  function compareWithSnapshot({ items }) {
+    const current = new Set(mySubs.items.map(({ id }) => id));
+    const before = new Set(items.map(({ id }) => id));
+    return {
+      added: mySubs.items.filter(({ id }) => !before.has(id)),
+      missing: items.filter(({ id }) => !current.has(id))
+    };
+  }
+
   // src/listing.js
   var collected = /* @__PURE__ */ new Map();
   var listedItems = [];
@@ -147,6 +267,9 @@
   function setListedItems(items) {
     listedItems = items;
   }
+  function isRemembered(id) {
+    return subscribedItemIds.has(id) || isSavedSubscription(id);
+  }
   function cardItem(card, appid) {
     const link = card.querySelector(ITEM_LINK_SELECTOR);
     const id = link && itemId(link);
@@ -155,12 +278,12 @@
       // User workshop lists can mix apps; their cards carry their own.
       appid: card.querySelector("[data-appid]")?.dataset.appid ?? appid,
       title: cardTitle(card),
-      subscribed: isSubscribed(card) || subscribedItemIds.has(id)
+      subscribed: isSubscribed(card) || isRemembered(id)
     };
   }
   function isKnownSubscribed(id) {
     const card = cardsById.get(id);
-    return subscribedItemIds.has(id) || Boolean(collected.get(id)?.subscribed || card && isSubscribed(card));
+    return isRemembered(id) || Boolean(collected.get(id)?.subscribed || card && isSubscribed(card));
   }
   function markItemSubscribed(item, subscribed = true) {
     if (subscribed) subscribedItemIds.add(item.id);
@@ -200,6 +323,14 @@
       return `${date}
 ${text}`;
     });
+  }
+  function saysLoggedOut(script) {
+    return /\bg_steamID\s*=\s*false\b/.test(script);
+  }
+  var loggedOut;
+  function isLoggedOut() {
+    loggedOut ??= [...document.scripts].some((script) => saysLoggedOut(script.textContent));
+    return loggedOut || document.querySelector('header a[href^="/login/"]') !== null;
   }
   function steamSessionId() {
     for (const script of document.scripts) {
@@ -305,67 +436,6 @@ ${text}`;
     }
     hooks.applyFilter();
     showSubscribeNotice(`Subscribed ${subscribed}` + (failed ? `, ${failed} Failed` : ""));
-  }
-
-  // src/steam.js
-  var ITEM_URL_PREFIX = "https://steamcommunity.com/sharedfiles/filedetails/?id=";
-
-  // src/details.js
-  var DETAILS_API_URL = "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/";
-  var DETAILS_BATCH = 100;
-  var DETAILS_COLUMNS = [
-    "id",
-    "appid",
-    "title",
-    "updated",
-    "size_bytes",
-    "subscriptions",
-    "favorites",
-    "tags",
-    "url"
-  ];
-  var itemDetails = /* @__PURE__ */ new Map();
-  var itemSummaries = /* @__PURE__ */ new Map();
-  function detailsRow(item) {
-    const d = itemDetails.get(item.id);
-    return {
-      id: item.id,
-      appid: d ? d.consumer_app_id : item.appid ?? "",
-      title: d ? d.title : item.title ?? "",
-      updated: d ? new Date(d.time_updated * 1e3).toISOString() : "",
-      size_bytes: d ? Number(d.file_size) : "",
-      subscriptions: d ? d.subscriptions : "",
-      favorites: d ? d.favorited : "",
-      tags: d ? d.tags.map((tag) => tag.tag).join(",") : "",
-      url: ITEM_URL_PREFIX + item.id
-    };
-  }
-  function fetchDetails(items, report) {
-    return fetchInto(itemDetails, (details) => details, items, report);
-  }
-  function fetchSummaries(items, report) {
-    const summary = ({ title, consumer_app_id, time_updated }) => ({ title, consumer_app_id, time_updated });
-    return fetchInto(itemSummaries, summary, items, report);
-  }
-  async function fetchInto(cache, keep, items, report) {
-    const missing = items.filter((item) => !cache.has(item.id));
-    for (let start = 0; start < missing.length; start += DETAILS_BATCH) {
-      const batch = missing.slice(start, start + DETAILS_BATCH);
-      const body = new URLSearchParams({ itemcount: String(batch.length) });
-      batch.forEach((item, index) => body.set(`publishedfileids[${index}]`, item.id));
-      const response = await fetch(DETAILS_API_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body
-      });
-      if (!response.ok) throw new Error(`Steam Web API answered HTTP ${response.status}`);
-      const { response: data } = await response.json();
-      for (const item of batch) cache.set(item.id, null);
-      for (const d of data.publishedfiledetails) {
-        if (d.result === 1) cache.set(d.publishedfileid, keep(d));
-      }
-      report(`Fetching Details ${Math.min(start + batch.length, missing.length)}/${missing.length}`);
-    }
   }
 
   // src/number-formats.js
@@ -924,7 +994,7 @@ ${text}`;
       if (match && title) required.push({ id: match[1], title, subscribed: link.dataset.subscribed === "1" });
     }
     const button = page.querySelector(ITEM_SUBSCRIBE_SELECTOR);
-    const subscribed = button && button.classList.contains("toggled");
+    const subscribed = Boolean(button?.classList.contains("toggled"));
     return { subscribed, required, shots: parseScreenshots(html) };
   }
   function parseScreenshots(html) {
@@ -1401,63 +1471,6 @@ ${text}`;
     return reviewChoice;
   }
 
-  // src/subscription-store.js
-  var SUBS_KEY = "mySubscriptions";
-  var mySubs = GM_getValue(SUBS_KEY, null);
-  var UPDATES_KEY = "subscriptionUpdateTimes";
-  var updateTimes = GM_getValue(UPDATES_KEY, {});
-  var SNAPSHOTS_KEY = "subscriptionSnapshots";
-  var snapshots = GM_getValue(SNAPSHOTS_KEY, {});
-  function saveSubscriptions(subs) {
-    mySubs = subs;
-    GM_setValue(SUBS_KEY, mySubs);
-    hooks.updateReviewButtons();
-  }
-  function replaceSubscriptions(items) {
-    saveSubscriptions({ fetchedAt: Date.now(), items });
-  }
-  function addSubscriptions(items) {
-    saveSubscriptions({ ...mySubs, items: [...mySubs.items, ...items] });
-  }
-  function removeSubscription(id) {
-    if (mySubs) saveSubscriptions({ ...mySubs, items: mySubs.items.filter((item) => item.id !== id) });
-  }
-  function isSavedSubscription(id) {
-    return Boolean(mySubs?.items.some((item) => item.id === id));
-  }
-  function availableSubscriptions() {
-    return mySubs.items.filter((item) => itemSummaries.get(item.id));
-  }
-  function vanishedSubscriptions() {
-    return mySubs.items.filter((item) => !itemSummaries.get(item.id));
-  }
-  function markVersionsSeen(items) {
-    for (const { id } of items) updateTimes[id] = itemSummaries.get(id).time_updated;
-    GM_setValue(UPDATES_KEY, updateTimes);
-  }
-  function checkForUpdates(items) {
-    const fresh = items.filter(({ id }) => updateTimes[id] === void 0);
-    if (fresh.length > 0) markVersionsSeen(fresh);
-    if (fresh.length === items.length) return null;
-    return items.filter(({ id }) => itemSummaries.get(id).time_updated > updateTimes[id]);
-  }
-  function saveSnapshot(name) {
-    snapshots[name] = { at: Date.now(), items: mySubs.items };
-    GM_setValue(SNAPSHOTS_KEY, snapshots);
-  }
-  function deleteSnapshot(name) {
-    delete snapshots[name];
-    GM_setValue(SNAPSHOTS_KEY, snapshots);
-  }
-  function compareWithSnapshot({ items }) {
-    const current = new Set(mySubs.items.map(({ id }) => id));
-    const before = new Set(items.map(({ id }) => id));
-    return {
-      added: mySubs.items.filter(({ id }) => !before.has(id)),
-      missing: items.filter(({ id }) => !current.has(id))
-    };
-  }
-
   // src/preview.js
   var REVIEW_TAB = "steam-workshop-helper-review";
   var PREVIEW_IMAGE_QUERY = "?imw=640&imh=360&ima=fit&impolicy=Letterbox&letterbox=false";
@@ -1648,7 +1661,7 @@ ${text}`;
       const upcoming = itemDetails.get(items[position + 1]?.id)?.preview_url;
       if (upcoming) previewPreload.src = upcoming + PREVIEW_IMAGE_QUERY;
     }
-    const subscribed = isKnownSubscribed(item.id) || page?.subscribed !== false && isSavedSubscription(item.id);
+    const subscribed = isKnownSubscribed(item.id);
     const state = previewSubscribes.get(item.id);
     setControlDisabled(subscribeRequired, missing.length === 0 || state === "busy" || !details);
     setTitle(
@@ -2366,6 +2379,7 @@ ${text}`;
     const ruledCount = knownItems.filter(matchesHideRule).length;
     if (ruledCount > 0) text += `, ${ruledCount} hidden by rules`;
     if (collectedPages > 0) text += ` on ${collectedPages + 1} pages`;
+    if (isLoggedOut()) text += ", not logged into Steam";
     setText(ui.status, text);
     const title = hasList ? text : "";
     if (ui.panel.title !== title) ui.panel.title = title;
@@ -2444,7 +2458,15 @@ ${text}`;
   // src/filter-pass.js
   var DIM_OPACITY = "0.3";
   var collectKey = null;
+  var pageItemSubscribed = false;
+  function followItemPage() {
+    const subscribed = Boolean(document.querySelector(ITEM_SUBSCRIBE_SELECTOR)?.classList.contains("toggled"));
+    const unsubscribed = pageItemSubscribed && !subscribed;
+    pageItemSubscribed = subscribed;
+    if (unsubscribed) removeSubscription(new URLSearchParams(location.search).get("id"));
+  }
   function applyFilter() {
+    followItemPage();
     forgetOtherListing();
     const cards = findCards();
     const appid = pageAppId();
@@ -3151,8 +3173,8 @@ ${text}`;
     return section;
   }
   function forgetSubscription(item) {
-    removeSubscription(item.id);
     markItemSubscribed(item, false);
+    removeSubscription(item.id);
     hooks.applyFilter();
   }
   function checkSection(name, label, failure, report, listFindings) {

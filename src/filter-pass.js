@@ -6,7 +6,7 @@ import { resetCollected } from './collect.js';
 import { itemView, needsDetails } from './item-view.js';
 import { cardItem, collected, setKnownItems, setListedItems } from './listing.js';
 import { log } from './log.js';
-import { listingKey, pageAppId } from './page.js';
+import { ITEM_SUBSCRIBE_SELECTOR, listingKey, pageAppId } from './page.js';
 import {
 	updateButton,
 	updateCollectButtons,
@@ -20,13 +20,26 @@ import {
 import { seenIds, watchSeen } from './seen.js';
 import { settings } from './settings.js';
 import { sortComparator } from './sorts.js';
+import { removeSubscription } from './subscription-store.js';
 import { forgetListingApp, selectListingApp, updateKnownVersions } from './versions.js';
 import { allowDetailsRetry, loadMissingDetails } from './view-details.js';
 
 const DIM_OPACITY = '0.3';
 let collectKey = null;
 
+let pageItemSubscribed = false;
+
+// Unsubscribing on an item's own page has to reach the saved list as well, or
+// the item would keep counting as subscribed.
+function followItemPage() {
+	const subscribed = Boolean(document.querySelector(ITEM_SUBSCRIBE_SELECTOR)?.classList.contains('toggled'));
+	const unsubscribed = pageItemSubscribed && !subscribed;
+	pageItemSubscribed = subscribed;
+	if (unsubscribed) removeSubscription(new URLSearchParams(location.search).get('id'));
+}
+
 export function applyFilter() {
+	followItemPage();
 	forgetOtherListing();
 	const cards = findCards();
 	const appid = pageAppId();
