@@ -244,10 +244,9 @@ You need to be logged in to Steam Community; logged out, nothing is marked as su
 
 ## Development
 
-Source lives in `src/`: `main.js` holds Steam page integration, while `bbcode.js`, `item-page.js` and `details.js`
-contain independently testable logic. `userscript-meta.txt` holds the userscript metadata. The committed
-`steam-workshop-helper.user.js` is generated from these sources with esbuild; reinstall or reload that file after
-building.
+Source lives in `src/`: `main.js` only wires the modules together, and every feature has modules of its own.
+`userscript-meta.txt` holds the userscript metadata. The committed `steam-workshop-helper.user.js` is generated from
+these sources with esbuild; reinstall or reload that file after building.
 
 `nix develop` enters a shell with the tooling. The usual commands are:
 
