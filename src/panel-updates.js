@@ -1,4 +1,5 @@
 import { activeListStatus } from './active-profile-status.js';
+import { backupState, isBackupFailing } from './auto-backup.js';
 import { subscribeNotice, subscribeProgress, subscribing } from './bulk-subscribe.js';
 import { collectedPages, collecting, collectNotice, collectProgress } from './collect.js';
 import { compareSelection, detailsPageItem } from './compare.js';
@@ -98,7 +99,6 @@ export function updateRailButtons() {
 	setControlLabel(railButtons.notes, ui.notesButton.textContent);
 	setControlLabel(railButtons.hideRules, ui.hideRulesButton.textContent);
 	setControlLabel(railButtons.collection, 'Collection tools');
-	setControlLabel(railButtons.backup, 'Back up and restore');
 	setControlLabel(railButtons.subscriptions, ui.subsButton.textContent);
 	setControlLabel(railButtons.paste, 'Review a pasted list');
 	railButtons.collection.style.display = IS_DETAILS_PAGE && knownItems.length > 0 ? '' : 'none';
@@ -126,6 +126,14 @@ export function updateRailButtons() {
 	setControlLabel(railButtons.collectConfig, `Page collection: ${ui.collectButton.textContent}`);
 	if (ui.railCollectButton) setText(ui.railCollectButton, ui.collectButton.textContent);
 	if (ui.railForgetButton) ui.railForgetButton.style.display = collectedPages > 0 ? '' : 'none';
+}
+
+// A backup that silently stopped is worse than none.
+export function updateBackupButton() {
+	const failing = isBackupFailing(settings.autoBackupServer, backupState('server'), Date.now());
+	setText(ui.backupButton, failing ? 'Back Up & Restore (Uploads Fail)' : 'Back Up & Restore');
+	setControlLabel(railButtons.backup, failing ? 'Back up and restore: uploads fail' : 'Back up and restore');
+	for (const control of [ui.backupButton, railButtons.backup]) control.classList.toggle('swh-undo', failing);
 }
 
 export function updateOpenButton() {

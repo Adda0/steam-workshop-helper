@@ -195,18 +195,25 @@ export const PANEL_CSS = `
 				max-height: calc(100vh - 32px);
 			}
 			#hide-subscribed-auto-backup {
-		margin-top: 16px;
-		padding-top: 12px;
-		border-top: 1px solid #2a475e;
-	}
-	#hide-subscribed-container .swh-backup-row {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 8px;
-		margin-top: 8px;
-	}
-	#hide-subscribed-container .swh-list-row {
+				margin-top: 16px;
+				padding-top: 12px;
+				border-top: 1px solid #2a475e;
+			}
+			#hide-subscribed-container .swh-backup-row {
+				display: flex;
+				flex-wrap: wrap;
+				align-items: center;
+				gap: 8px;
+				margin-top: 8px;
+			}
+			#hide-subscribed-backup-address {
+				flex: 1 1 100%;
+			}
+			#hide-subscribed-backup-server-status:not(:empty) {
+				margin: 8px 0;
+				color: #fff;
+			}
+			#hide-subscribed-container .swh-list-row {
 				display: flex;
 				align-items: center;
 				justify-content: space-between;

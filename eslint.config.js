@@ -29,6 +29,8 @@ const browserGlobals = {
 	Option: 'readonly',
 	URLSearchParams: 'readonly',
 	Blob: 'readonly',
+	TextEncoder: 'readonly',
+	btoa: 'readonly',
 	fetch: 'readonly',
 	Response: 'readonly',
 	caches: 'readonly',

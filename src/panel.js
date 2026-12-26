@@ -240,12 +240,11 @@ function createToolButtons() {
 		openActiveProfile,
 	);
 	ui.activeProfileButton.textContent = 'Import Active List';
-	const backupButton = makeListButton(
+	ui.backupButton = makeListButton(
 		'backup',
 		'Save your settings, notes, rules and lists to a file, or restore them',
 		openBackup,
 	);
-	backupButton.textContent = 'Back Up & Restore';
 	return [
 		ui.notInterestedButton,
 		ui.compareButton,
@@ -255,7 +254,7 @@ function createToolButtons() {
 		ui.collectionButton,
 		ui.managerExportButton,
 		ui.activeProfileButton,
-		backupButton,
+		ui.backupButton,
 	];
 }
 

@@ -59,6 +59,7 @@ const SETTINGS = {
 	seenMode: { key: 'seenMode', fallback: 'off', options: Object.keys(SEEN_MODES) },
 	endlessReview: { key: 'reviewEndless', fallback: false },
 	autoBackupFile: { key: 'autoBackupFile', fallback: 'off', options: Object.keys(BACKUP_PERIODS) },
+	autoBackupServer: { key: 'autoBackupServer', fallback: 'off', options: Object.keys(BACKUP_PERIODS) },
 	pasteSkipSubscribed: { key: 'pasteSkipSubscribed', fallback: true },
 };
 

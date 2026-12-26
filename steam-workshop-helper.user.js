@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.31.0
+// @version      2.32.0
 // @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, review one by one, copy or subscribe to listed items across pages; copy Web API details, show them on cards and sort/filter by them, game version included; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -19,6 +19,7 @@
 // @grant        GM_getValue
 // @grant        GM_xmlhttpRequest
 // @connect      raw.githubusercontent.com
+// @connect      *
 // @run-at       document-idle
 // @noframes
 // ==/UserScript==
@@ -42,7 +43,8 @@
     updateSubscribeAllButton: nothing,
     updateCollectButtons: nothing,
     updateVersionSelects: nothing,
-    setDetailsStatus: nothing
+    setDetailsStatus: nothing,
+    updateBackup: nothing
   };
   var applyScheduled = false;
   function scheduleApplyFilter() {
@@ -1000,6 +1002,7 @@
     seenMode: { key: "seenMode", fallback: "off", options: Object.keys(SEEN_MODES) },
     endlessReview: { key: "reviewEndless", fallback: false },
     autoBackupFile: { key: "autoBackupFile", fallback: "off", options: Object.keys(BACKUP_PERIODS) },
+    autoBackupServer: { key: "autoBackupServer", fallback: "off", options: Object.keys(BACKUP_PERIODS) },
     pasteSkipSubscribed: { key: "pasteSkipSubscribed", fallback: true }
   };
   function isValid({ fallback, options, valid = (value2) => typeof value2 === typeof fallback }, value) {
@@ -1356,21 +1359,92 @@
     return PARTS.filter(([name, , part]) => part.accepts(data[name])).map(([name, label, part]) => [label, part.restore(data[name])]).filter(([, count]) => count > 0);
   }
 
+  // src/webdav.js
+  var SERVER_KEY = "backupServer";
+  var readServer = () => GM_getValue(SERVER_KEY, null);
+  function folderAddress(text2) {
+    if (!URL.canParse(text2)) return null;
+    const { protocol, origin, pathname } = new URL(text2);
+    return protocol === "https:" ? origin + pathname.replace(/\/*$/, "/") : null;
+  }
+  function saveServer({ address, user, password }) {
+    if (!address) {
+      GM_setValue(SERVER_KEY, null);
+      return "";
+    }
+    const folder = folderAddress(address);
+    if (!folder) return "Enter the full https:// address of a folder on the server.";
+    const saved = readServer();
+    const sameAccount = saved?.user === user && new URL(saved.folder).origin === new URL(folder).origin;
+    if (!password && user && !sameAccount) return "Enter the password for this server.";
+    GM_setValue(SERVER_KEY, { folder, user, password: password || (sameAccount ? saved.password : "") });
+    return "";
+  }
+  function basicAuth(user, password) {
+    return `Basic ${btoa(String.fromCharCode(...new TextEncoder().encode(`${user}:${password}`)))}`;
+  }
+  function failureText(status) {
+    if (status === 401 || status === 403) return "the server refused the user name or password";
+    if (status === 404 || status === 409) return "the folder does not exist on the server";
+    if (status === 507) return "the server is out of space";
+    return `the server answered HTTP ${status}`;
+  }
+  function uploadFile({ folder, user, password }, name, text2) {
+    return new Promise((resolve, reject) => {
+      const failed = () => reject(new Error("the server did not answer"));
+      GM_xmlhttpRequest({
+        method: "PUT",
+        url: folder + name,
+        data: text2,
+        headers: {
+          "Content-Type": "application/json",
+          ...user ? { Authorization: basicAuth(user, password) } : {}
+        },
+        // The cookies of a login to Nextcloud would override the password.
+        anonymous: true,
+        timeout: 6e4,
+        // Not any 2xx: a login page answers 200 and stores nothing.
+        onload: ({ status }) => status === 201 || status === 204 ? resolve() : reject(new Error(failureText(status))),
+        onerror: failed,
+        onabort: failed,
+        ontimeout: failed
+      });
+    });
+  }
+
   // src/auto-backup.js
   var STATE_KEY = "autoBackupState";
   var DAY_MS = 24 * 60 * 60 * 1e3;
+  var RETRY_MS = 10 * 60 * 1e3;
   var backupState = (target) => GM_getValue(STATE_KEY, {})[target] ?? {};
   function saveBackupState(target, changes) {
     const state = { ...backupState(target), ...changes };
     GM_setValue(STATE_KEY, { ...GM_getValue(STATE_KEY, {}), [target]: state });
   }
-  function isBackupDue(period, { savedAt = 0 }, now) {
+  function isBackupDue(period, { savedAt = 0, triedAt = 0 }, now) {
     const { days } = BACKUP_PERIODS[period];
-    return days > 0 && now - savedAt >= days * DAY_MS;
+    return days > 0 && now - savedAt >= days * DAY_MS && now - triedAt >= RETRY_MS;
+  }
+  function isBackupFailing(period, { savedAt = 0, error }, now) {
+    const { days } = BACKUP_PERIODS[period];
+    return Boolean(error) && days > 0 && now - savedAt >= (days + 1) * DAY_MS;
   }
   function downloadBackup() {
     const backup = createBackup();
     downloadJson(`steam-workshop-helper-${backup.savedAt.slice(0, 10)}.json`, backup);
+  }
+  async function uploadBackup() {
+    saveBackupState("server", { triedAt: Date.now() });
+    const backup = createBackup();
+    const name = `steam-workshop-helper-${backup.savedAt.slice(0, 19).replaceAll(":", "-")}.json`;
+    try {
+      await uploadFile(readServer(), name, JSON.stringify(backup, null, 2));
+      saveBackupState("server", { savedAt: Date.now(), error: "" });
+    } catch (error) {
+      console.error("[HideSubscribed] uploading a backup failed:", error);
+      saveBackupState("server", { error: error.message });
+    }
+    hooks.updateBackup();
   }
   function runAutoBackups() {
     if (document.hidden) return;
@@ -1378,6 +1452,111 @@
       saveBackupState("file", { savedAt: Date.now() });
       downloadBackup();
     }
+    if (readServer() && isBackupDue(settings.autoBackupServer, backupState("server"), Date.now())) void uploadBackup();
+  }
+
+  // src/auto-backup-controls.js
+  var fileStatus = null;
+  var serverStatus = null;
+  var serverFields = null;
+  function updateAutoBackup() {
+    const { savedAt } = backupState("file");
+    setText(fileStatus, savedAt ? `Last saved ${new Date(savedAt).toLocaleString()}.` : "");
+    setText(serverStatus, serverText());
+  }
+  function serverText() {
+    const repeats = settings.autoBackupServer !== "off";
+    if (!readServer()) return repeats ? "Nothing is uploaded yet: enter a folder on your server." : "";
+    const { savedAt, error } = backupState("server");
+    const last = savedAt ? `Last uploaded ${new Date(savedAt).toLocaleString()}.` : "";
+    if (error) return `The last upload failed: ${error}. ${last}`;
+    return last && !repeats ? `${last} Choose above how often to repeat it.` : last;
+  }
+  function fillServerFields() {
+    const server = readServer();
+    const { address, user, password } = serverFields;
+    address.value = server?.folder ?? "";
+    user.value = server?.user ?? "";
+    password.value = "";
+    password.placeholder = server?.password ? "Saved; leave empty to keep it" : "App password";
+  }
+  async function saveAndUpload(button) {
+    const { address, user, password } = serverFields;
+    const problem = saveServer({
+      address: address.value.trim(),
+      user: user.value.trim(),
+      password: password.value
+    });
+    if (problem) {
+      setText(serverStatus, problem);
+      return;
+    }
+    fillServerFields();
+    saveBackupState("server", { savedAt: 0, error: "" });
+    if (!readServer()) {
+      setText(serverStatus, "No server is saved.");
+      return;
+    }
+    button.disabled = true;
+    setText(serverStatus, "Uploading…");
+    await uploadBackup();
+    button.disabled = false;
+  }
+  function makeField(name, type, placeholder, autocomplete) {
+    const field = document.createElement("input");
+    field.id = `hide-subscribed-backup-${name}`;
+    field.type = type;
+    field.placeholder = placeholder;
+    field.setAttribute("aria-label", placeholder);
+    field.autocomplete = autocomplete;
+    return field;
+  }
+  function periodSelect(setting, text2) {
+    const label = document.createElement("label");
+    const select = document.createElement("select");
+    select.id = `hide-subscribed-${setting}`;
+    for (const [value, { label: name }] of Object.entries(BACKUP_PERIODS)) select.append(new Option(name, value));
+    select.value = settings[setting];
+    select.addEventListener("change", () => {
+      saveSetting(setting, select.value);
+      runAutoBackups();
+      updateAutoBackup();
+    });
+    label.append(text2, select);
+    return label;
+  }
+  function createAutoBackupControls() {
+    const heading = document.createElement("strong");
+    heading.textContent = "Automatic Backup";
+    const explanation = document.createElement("div");
+    explanation.textContent = "Made when you visit a Workshop page and the last one is old enough.";
+    fileStatus = document.createElement("span");
+    const fileRow = document.createElement("div");
+    fileRow.className = "swh-backup-row";
+    fileRow.append(periodSelect("autoBackupFile", "Save a file to your downloads: "), fileStatus);
+    serverFields = {
+      address: makeField("address", "url", "https://cloud.example/remote.php/dav/files/USER/backup/", "off"),
+      user: makeField("user", "text", "User name", "off"),
+      // Keeps the browser from filling in the Steam password.
+      password: makeField("password", "password", "App password", "new-password")
+    };
+    serverFields.address.setAttribute("aria-label", "Address of the WebDAV folder");
+    const upload = makeDialogButton("backup-upload", "Save & Upload Now", () => saveAndUpload(upload));
+    const serverRow = document.createElement("div");
+    serverRow.className = "swh-backup-row";
+    serverRow.append(...Object.values(serverFields), upload);
+    const serverHint = document.createElement("div");
+    serverHint.textContent = "The folder has to exist. Every upload is a new file; old ones are never replaced or deleted. Use an app password, not your main one: the userscript manager stores it unencrypted. To forget the server, save an empty address.";
+    const periodRow = document.createElement("div");
+    periodRow.className = "swh-backup-row";
+    periodRow.append(periodSelect("autoBackupServer", "Upload to a WebDAV server, such as Nextcloud: "));
+    serverStatus = document.createElement("div");
+    serverStatus.id = "hide-subscribed-backup-server-status";
+    serverStatus.setAttribute("role", "status");
+    const section = document.createElement("div");
+    section.id = "hide-subscribed-auto-backup";
+    section.append(heading, explanation, fileRow, periodRow, serverRow, serverStatus, serverHint);
+    return section;
   }
 
   // src/steam-requests.js
@@ -3521,7 +3700,6 @@ ${text2}`;
     setControlLabel(railButtons.notes, ui.notesButton.textContent);
     setControlLabel(railButtons.hideRules, ui.hideRulesButton.textContent);
     setControlLabel(railButtons.collection, "Collection tools");
-    setControlLabel(railButtons.backup, "Back up and restore");
     setControlLabel(railButtons.subscriptions, ui.subsButton.textContent);
     setControlLabel(railButtons.paste, "Review a pasted list");
     railButtons.collection.style.display = IS_DETAILS_PAGE && knownItems.length > 0 ? "" : "none";
@@ -3549,6 +3727,12 @@ ${text2}`;
     setControlLabel(railButtons.collectConfig, `Page collection: ${ui.collectButton.textContent}`);
     if (ui.railCollectButton) setText(ui.railCollectButton, ui.collectButton.textContent);
     if (ui.railForgetButton) ui.railForgetButton.style.display = collectedPages > 0 ? "" : "none";
+  }
+  function updateBackupButton() {
+    const failing = isBackupFailing(settings.autoBackupServer, backupState("server"), Date.now());
+    setText(ui.backupButton, failing ? "Back Up & Restore (Uploads Fail)" : "Back Up & Restore");
+    setControlLabel(railButtons.backup, failing ? "Back up and restore: uploads fail" : "Back up and restore");
+    for (const control of [ui.backupButton, railButtons.backup]) control.classList.toggle("swh-undo", failing);
   }
   function updateOpenButton() {
     if (!ui.openButton) return;
@@ -4031,41 +4215,6 @@ ${text2}`;
     return profileDialog;
   }
 
-  // src/auto-backup-controls.js
-  var fileStatus = null;
-  function updateAutoBackup() {
-    const { savedAt } = backupState("file");
-    setText(fileStatus, savedAt ? `Last saved ${new Date(savedAt).toLocaleString()}.` : "");
-  }
-  function periodSelect(setting, text2) {
-    const label = document.createElement("label");
-    const select = document.createElement("select");
-    select.id = `hide-subscribed-${setting}`;
-    for (const [value, { label: name }] of Object.entries(BACKUP_PERIODS)) select.append(new Option(name, value));
-    select.value = settings[setting];
-    select.addEventListener("change", () => {
-      saveSetting(setting, select.value);
-      runAutoBackups();
-      updateAutoBackup();
-    });
-    label.append(text2, select);
-    return label;
-  }
-  function createAutoBackupControls() {
-    const heading = document.createElement("strong");
-    heading.textContent = "Automatic Backup";
-    const explanation = document.createElement("div");
-    explanation.textContent = "Made when you visit a Workshop page and the last one is old enough.";
-    fileStatus = document.createElement("span");
-    const fileRow = document.createElement("div");
-    fileRow.className = "swh-backup-row";
-    fileRow.append(periodSelect("autoBackupFile", "Save a file to your downloads: "), fileStatus);
-    const section = document.createElement("div");
-    section.id = "hide-subscribed-auto-backup";
-    section.append(heading, explanation, fileRow);
-    return section;
-  }
-
   // src/backup-dialog.js
   var backupDialog = null;
   var backupStatus = null;
@@ -4094,6 +4243,7 @@ ${text2}`;
   }
   function openBackup() {
     showStatus("");
+    fillServerFields();
     updateAutoBackup();
     backupDialog.showModal();
   }
@@ -5599,18 +5749,25 @@ ${text2}`;
 				max-height: calc(100vh - 32px);
 			}
 			#hide-subscribed-auto-backup {
-		margin-top: 16px;
-		padding-top: 12px;
-		border-top: 1px solid #2a475e;
-	}
-	#hide-subscribed-container .swh-backup-row {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 8px;
-		margin-top: 8px;
-	}
-	#hide-subscribed-container .swh-list-row {
+				margin-top: 16px;
+				padding-top: 12px;
+				border-top: 1px solid #2a475e;
+			}
+			#hide-subscribed-container .swh-backup-row {
+				display: flex;
+				flex-wrap: wrap;
+				align-items: center;
+				gap: 8px;
+				margin-top: 8px;
+			}
+			#hide-subscribed-backup-address {
+				flex: 1 1 100%;
+			}
+			#hide-subscribed-backup-server-status:not(:empty) {
+				margin: 8px 0;
+				color: #fff;
+			}
+			#hide-subscribed-container .swh-list-row {
 				display: flex;
 				align-items: center;
 				justify-content: space-between;
@@ -6369,12 +6526,11 @@ ${text2}`;
       openActiveProfile
     );
     ui.activeProfileButton.textContent = "Import Active List";
-    const backupButton = makeListButton(
+    ui.backupButton = makeListButton(
       "backup",
       "Save your settings, notes, rules and lists to a file, or restore them",
       openBackup
     );
-    backupButton.textContent = "Back Up & Restore";
     return [
       ui.notInterestedButton,
       ui.compareButton,
@@ -6384,7 +6540,7 @@ ${text2}`;
       ui.collectionButton,
       ui.managerExportButton,
       ui.activeProfileButton,
-      backupButton
+      ui.backupButton
     ];
   }
   function createCopyRow() {
@@ -6623,6 +6779,7 @@ ${text2}`;
     createFloatingPanel();
     startSeenTracking();
     applyFilter();
+    updateBackupButton();
     runAutoBackups();
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) return;
@@ -6649,7 +6806,11 @@ ${text2}`;
     updateSubscribeAllButton,
     updateCollectButtons,
     updateVersionSelects,
-    setDetailsStatus
+    setDetailsStatus,
+    updateBackup: () => {
+      updateBackupButton();
+      updateAutoBackup();
+    }
   });
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);

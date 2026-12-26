@@ -1,4 +1,4 @@
-import { createAutoBackupControls, updateAutoBackup } from './auto-backup-controls.js';
+import { createAutoBackupControls, fillServerFields, updateAutoBackup } from './auto-backup-controls.js';
 import { downloadBackup } from './auto-backup.js';
 import { restoreBackup } from './backup.js';
 import { makeDialog, makeDialogButton, pickJsonFile, setText } from './dom.js';
@@ -39,6 +39,7 @@ async function chooseBackup() {
 
 export function openBackup() {
 	showStatus('');
+	fillServerFields();
 	updateAutoBackup();
 	backupDialog.showModal();
 }

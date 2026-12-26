@@ -27,9 +27,9 @@ const shim = (seed, file) => `
 	window.open = (...args) => log('open', ...args);
 	Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => log('clip', text) } });
 	const realFetch = window.fetch;
-	window.GM_xmlhttpRequest = ({ url, onload, onerror }) => {
-		log('gmxhr', url);
-		realFetch(url).then(async (r) => onload({ status: r.status, responseText: await r.text() })).catch(onerror);
+	window.GM_xmlhttpRequest = ({ url, method = 'GET', headers, data, onload, onerror }) => {
+		log('gmxhr', url, method);
+		realFetch(url, { method, headers, body: data }).then(async (r) => onload({ status: r.status, responseText: await r.text() })).catch(onerror);
 	};
 	window.fetch = (url, options) => {
 		log('fetch', String(url), options?.method ?? 'GET', String(options?.body ?? ''), options?.credentials ?? '');
@@ -142,7 +142,11 @@ export async function openPage(browser, url, { bundle = BUNDLE, seed = {}, file 
 		if (message.sessionId !== sessionId || message.method !== 'Fetch.requestPaused') return;
 		const { requestId, request, resourceType } = message.params;
 		const address = new URL(request.url);
-		const reply = answer(request, address) ?? respond(request, address);
+		// Requests of a userscript manager have no preflight, so tests do not see it.
+		const reply =
+			request.method === 'OPTIONS'
+				? { type: 'text/plain', body: '' }
+				: (answer(request, address) ?? respond(request, address));
 		const isFetch = ['Fetch', 'XHR'].includes(resourceType);
 		if (isFetch) {
 			inflight++;
@@ -154,6 +158,8 @@ export async function openPage(browser, url, { bundle = BUNDLE, seed = {}, file 
 			responseHeaders: [
 				{ name: 'content-type', value: reply.type },
 				{ name: 'access-control-allow-origin', value: '*' },
+				{ name: 'access-control-allow-methods', value: 'PUT' },
+				{ name: 'access-control-allow-headers', value: 'authorization, content-type' },
 			],
 			body: Buffer.from(reply.body).toString('base64'),
 		}).catch(() => {}); // The page moved on.

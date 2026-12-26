@@ -157,6 +157,17 @@ outdated copy would hide items you are not subscribed to, so load it from Steam 
 **Automatic Backup** in the same dialog saves such a file to your downloads every day, week or month. It runs when you
 visit a Workshop page and the last file is old enough. A browser set to ask where to save each file asks every time.
 
+It can also upload backups to a WebDAV server on such a schedule. For Nextcloud, create a folder and an app password
+(**Personal settings → Security → Devices & sessions**), and enter the folder as
+`https://<server>/remote.php/dav/files/<user>/<folder>/`. **Save & Upload Now** tries it right away.
+
+- Every upload is a new file with its date and time. Nothing on the server is replaced or deleted, so clean up old files
+  there now and then. To restore one, download it from the server and pick it with **Restore Backup**.
+- A failed upload is tried again after ten minutes. Once a backup is a day late, the button says **Uploads Fail** and the
+  dialog tells why.
+- The userscript manager stores the address, user name and password unencrypted. They are never part of a backup.
+- The script may contact any server (`@connect *`), as it cannot know yours. Tampermonkey asks before the first upload.
+
 ## Collection tools
 
 On a collection page, **Collection** opens a dialog that shows how much of the collection you already have,

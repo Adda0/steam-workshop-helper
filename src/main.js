@@ -1,10 +1,12 @@
 import { runAutoBackups } from './auto-backup.js';
+import { updateAutoBackup } from './auto-backup-controls.js';
 import { applyFilter } from './filter-pass.js';
 import { hooks, scheduleApplyFilter } from './hooks.js';
 import { log } from './log.js';
 import { ui } from './panel-parts.js';
 import {
 	setDetailsStatus,
+	updateBackupButton,
 	updateCollectButtons,
 	updateReviewButtons,
 	updateSubscribeAllButton,
@@ -20,6 +22,7 @@ function init() {
 	createFloatingPanel();
 	startSeenTracking();
 	applyFilter();
+	updateBackupButton();
 	runAutoBackups();
 	document.addEventListener('visibilitychange', () => {
 		if (document.hidden) return;
@@ -54,6 +57,10 @@ Object.assign(hooks, {
 	updateCollectButtons,
 	updateVersionSelects,
 	setDetailsStatus,
+	updateBackup: () => {
+		updateBackupButton();
+		updateAutoBackup();
+	},
 });
 
 if (document.readyState === 'loading') {

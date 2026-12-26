@@ -13,6 +13,7 @@ export const hooks = {
 	updateCollectButtons: nothing,
 	updateVersionSelects: nothing,
 	setDetailsStatus: nothing,
+	updateBackup: nothing,
 };
 
 let applyScheduled = false;

@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import './userscript-stub.js';
-import { isBackupDue } from '../src/auto-backup.js';
+import { Buffer } from 'node:buffer';
+import { beforeEach, test } from 'node:test';
+import { stored } from './userscript-stub.js';
+import { isBackupDue, isBackupFailing } from '../src/auto-backup.js';
+import { createBackup } from '../src/backup.js';
+import { folderAddress, readServer, saveServer, uploadFile } from '../src/webdav.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.UTC(2026, 0, 15);
+const account = { address: 'https://cloud.example/dav/backup', user: 'me', password: 'secret' };
+
+beforeEach(() => stored.clear());
 
 test('a backup is due once its period has passed, and never when off', () => {
 	assert.equal(isBackupDue('off', {}, NOW), false);
@@ -12,4 +18,66 @@ test('a backup is due once its period has passed, and never when off', () => {
 	assert.equal(isBackupDue('week', { savedAt: NOW - 7 * DAY + 1 }, NOW), false);
 	assert.equal(isBackupDue('week', { savedAt: NOW - 7 * DAY }, NOW), true);
 	assert.equal(isBackupDue('day', { savedAt: NOW - 7 * DAY + 1 }, NOW), true);
+});
+
+test('a failed upload is tried again after a while, and reported once it is a day late', () => {
+	const minutes = (count) => NOW - count * 60 * 1000;
+	assert.equal(isBackupDue('day', { triedAt: minutes(9) }, NOW), false);
+	assert.equal(isBackupDue('day', { triedAt: minutes(10) }, NOW), true);
+	assert.equal(isBackupFailing('day', { savedAt: NOW - 1.5 * DAY, error: 'x' }, NOW), false);
+	assert.equal(isBackupFailing('day', { savedAt: NOW - 2 * DAY, error: 'x' }, NOW), true);
+	assert.equal(isBackupFailing('day', { error: 'x' }, NOW), true, 'it never worked');
+	assert.equal(isBackupFailing('off', { error: 'x' }, NOW), false);
+	assert.equal(isBackupFailing('day', { savedAt: NOW - 9 * DAY, error: '' }, NOW), false, 'just not visited');
+});
+
+test('only encrypted folder addresses are accepted, without what is not part of them', () => {
+	assert.equal(folderAddress('https://a.example/dav/my files'), 'https://a.example/dav/my%20files/');
+	assert.equal(folderAddress('https://u:p@a.example/dav//?x#y'), 'https://a.example/dav/');
+	for (const text of ['http://a.example/dav/', 'a.example/dav', 'davs://a.example/', ''])
+		assert.equal(folderAddress(text), null, text);
+});
+
+test('a saved password stays with its server and account', () => {
+	assert.equal(saveServer(account), '');
+	assert.equal(saveServer({ ...account, address: 'https://cloud.example/other/', password: '' }), '');
+	assert.deepEqual(readServer(), { folder: 'https://cloud.example/other/', user: 'me', password: 'secret' });
+	const kept = readServer();
+	for (const change of [{ address: 'https://evil.example/' }, { user: 'you' }, { address: 'http://cloud.example/' }])
+		assert.notEqual(saveServer({ ...account, ...change, password: '' }), '');
+	assert.deepEqual(readServer(), kept);
+	saveServer({ address: '', user: '', password: '' });
+	assert.equal(readServer(), null);
+});
+
+test('a backup never holds the server or its password', () => {
+	saveServer(account);
+	const text = JSON.stringify(createBackup());
+	assert.doesNotMatch(text, /secret|cloud\.example/);
+});
+
+test('an upload counts only when the server says it stored the file', async (t) => {
+	let request;
+	let respond;
+	globalThis.GM_xmlhttpRequest = (details) => {
+		request = details;
+		respond(details);
+	};
+	t.after(() => delete globalThis.GM_xmlhttpRequest);
+	const server = { folder: 'https://cloud.example/', user: 'jiří', password: 'heslo:ž' };
+	const answer = (status) => {
+		respond = ({ onload }) => onload({ status });
+		return uploadFile(server, 'a.json', '{}');
+	};
+	await answer(201);
+	assert.deepEqual([request.method, request.url, request.data], ['PUT', 'https://cloud.example/a.json', '{}']);
+	assert.equal(request.anonymous, true, 'without the cookies of a Nextcloud login');
+	const [scheme, credentials] = request.headers.Authorization.split(' ');
+	assert.deepEqual([scheme, Buffer.from(credentials, 'base64').toString()], ['Basic', 'jiří:heslo:ž']);
+	await answer(204);
+	await assert.rejects(answer(200), /HTTP 200/, 'a login page');
+	await assert.rejects(answer(401), /refused the user name or password/);
+	await assert.rejects(answer(409), /folder does not exist/);
+	respond = ({ ontimeout }) => ontimeout();
+	await assert.rejects(uploadFile(server, 'a.json', '{}'), /did not answer/);
 });

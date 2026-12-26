@@ -318,6 +318,42 @@ describe('what the page shows', { concurrency: true }, () => {
 		assert.equal(await downloads(), 1);
 	});
 
+	test('backups are uploaded on schedule, and a failing server is reported', async (t) => {
+		const uploads = [];
+		let status = 201;
+		const page = await open(t, BROWSE, {
+			seed: { itemNotes: { 1000001: { note: 'keep me', tags: [] } } },
+			answer: (request, url) => {
+				if (url.host !== 'cloud.example') return null;
+				uploads.push({ path: url.pathname, body: JSON.parse(request.postData) });
+				return { status, type: 'text/plain', body: '' };
+			},
+		});
+		const serverStatus = () => textOf(page, 'backup-server-status');
+		await page.step(click('backup'));
+		await page.step(set('autoBackupServer', 'day'));
+		assert.match(await serverStatus(), /Nothing is uploaded yet/);
+		await page.step(set('backup-address', 'https://cloud.example/dav/backup'));
+		await page.step(set('backup-user', 'me'));
+		await page.step(set('backup-password', 'secret'));
+		await page.step(click('backup-upload'));
+		assert.match(await serverStatus(), /^Last uploaded/);
+		assert.equal(uploads.length, 1);
+		assert.match(uploads[0].path, /^\/dav\/backup\/steam-workshop-helper-[\dT-]+\.json$/);
+		assert.equal(uploads[0].body.notes['1000001'].note, 'keep me');
+		assert.equal(await page.evaluate(`document.getElementById('hide-subscribed-backup-password').value`), '');
+
+		await page.step(['reload', 'location.reload()']);
+		assert.equal(uploads.length, 1, 'not due yet');
+		status = 401;
+		await page.evaluate(`GM_setValue('autoBackupState', { server: { savedAt: ${NOW - 3 * 86400000} } })`);
+		await page.step(['reload days later', 'location.reload()']);
+		assert.equal(uploads.length, 2);
+		assert.match(await textOf(page, 'backup'), /Uploads Fail/);
+		await page.step(click('backup'));
+		assert.match(await serverStatus(), /failed: the server refused the user name or password\. Last uploaded/);
+	});
+
 	test('another file restores nothing', async (t) => {
 		const page = await open(t, BROWSE, { file: '{"version":1,"notes":{}}' });
 		await page.step(click('backup'));
