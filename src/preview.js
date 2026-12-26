@@ -6,6 +6,8 @@ import { hooks } from './hooks.js';
 import { parseItemPage } from './item-page.js';
 import { isKnownSubscribed, markItemSubscribed } from './listing.js';
 import { notInterested, setNotInterested } from './not-interested.js';
+import { updatePreviewReplacements } from './replacement-suggestions.js';
+import { RIMWORLD_APP_ID } from './replacements.js';
 import { review, saveReview, syncReview } from './review-queue.js';
 import { leaveItem, toggleNotInterested } from './review.js';
 import { requestSubscribe, steamSessionId } from './steam-requests.js';
@@ -51,8 +53,8 @@ export function openPreview() {
 	previewParts.next.focus();
 }
 
-export function openCardPreview(item) {
-	singlePreview = { items: [{ id: item.id, title: item.title }], position: 0 };
+export function openCardPreview({ id, title, appid }) {
+	singlePreview = { items: [{ id, title, appid }], position: 0 };
 	previewFailed = false;
 	if (!preview.open) preview.showModal();
 	updatePreview();
@@ -167,6 +169,7 @@ export function updatePreview() {
 		previewParts.title.textContent = 'Loading the next page…';
 		previewParts.meta.textContent = '';
 		previewParts.description.textContent = '';
+		updatePreviewReplacements(previewParts.replacements, '');
 		previewParts.image.removeAttribute('src');
 		previewParts.page.removeAttribute('href');
 		previewParts.next.disabled = true;
@@ -177,6 +180,8 @@ export function updatePreview() {
 	}
 	const details = itemDetails.get(item.id);
 	if (details === undefined && !previewLoading && !previewFailed) loadPreviewDetails();
+	const appid = details?.consumer_app_id ?? item.appid;
+	updatePreviewReplacements(previewParts.replacements, String(appid) === RIMWORLD_APP_ID ? item.id : '');
 
 	const {
 		title,
@@ -368,6 +373,7 @@ export function createPreview() {
 		meta: makePart('div', 'meta'),
 		description: makePart('div', 'description'),
 		required: makePart('div', 'required'),
+		replacements: makePart('div', 'replacements'),
 		previous: makeDialogButton('preview-previous', 'Previous', previousPreview),
 		subscribe: makeDialogButton('preview-subscribe', 'Subscribe', () => subscribeFromPreview()),
 		subscribeRequired: makeDialogButton('preview-subscribe-required', 'Subscribe with Required', () =>
@@ -402,6 +408,7 @@ export function createPreview() {
 		meta,
 		description,
 		required: requiredBox,
+		replacements,
 		previous,
 		subscribe,
 		subscribeRequired,
@@ -418,13 +425,15 @@ export function createPreview() {
 	shotsToggle.title = 'Show every screenshot of this item, and click one to enlarge it';
 	shotsBox.hidden = true;
 	requiredBox.hidden = true;
+	replacements.className = 'swh-replacement';
+	replacements.hidden = true;
 	reject.title = 'Hide this item from every list until you restore it, and move on (X)';
 	later.title = 'Move this item to the end of the review (L)';
 	page.title =
 		'Open the item’s Steam page in the review tab, where the review can continue too (O); middle-click or Ctrl+click opens it in the background';
 	next.title = 'Move on without deciding (→)';
 	image.alt = '';
-	body.append(image, shotsToggle, shotsBox, meta, requiredBox, description);
+	body.append(image, shotsToggle, shotsBox, meta, replacements, requiredBox, description);
 	const actions = document.createElement('div');
 	actions.className = 'swh-dialog-row';
 	actions.append(previous, subscribe, subscribeRequired, reject, later, page, next, previewParts.hideAuthor);

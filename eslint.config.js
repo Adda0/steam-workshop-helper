@@ -32,6 +32,7 @@ const browserGlobals = {
 	fetch: 'readonly',
 	GM_getValue: 'readonly',
 	GM_setValue: 'readonly',
+	GM_xmlhttpRequest: 'readonly',
 };
 export default [
 	ignores,

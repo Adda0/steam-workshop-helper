@@ -108,6 +108,10 @@ The panel offers these actions:
 - **Subscribe / ✓ Subscribed** (single item pages) shows whether you are subscribed to the item without scrolling down
   to Steam's own button, and clicking it subscribes or unsubscribes, just like that button. It stays visible while the
   panel is collapsed.
+- **Replacements** (RimWorld item pages and previews) links to known alternatives from
+  [Mlie’s Use This Instead database](https://github.com/emipa606/UseThisInstead), with the RimWorld versions the
+  database lists for each. The helper fetches the public list without sending it your Steam item IDs or subscriptions.
+  Suggestions are not a guarantee of save compatibility and do not change your subscriptions or load order.
 
 ## Card actions
 
@@ -152,6 +156,8 @@ Loading requires a Steam login; every button that changes subscriptions acts onl
   Seen** resets the baseline. Mods you subscribe to later join the baseline at the next check.
 - **Find Vanished Mods** lists subscribed items that are gone from the Workshop, still with their remembered titles,
   and offers unsubscribing them.
+- **Find Replacements** lists your RimWorld subscriptions with known alternatives, with links to the original and its
+  suggested replacements. Load your subscriptions first.
 - **Save Snapshot** remembers the list under a name. Snapshots can be compared with the current list (new and gone
   items), restored (**Restore Missing** subscribes what is missing), exported as JSON to the clipboard, and deleted.
 
@@ -170,8 +176,8 @@ Loading requires a Steam login; every button that changes subscriptions acts onl
   `steamcommunity.com/profiles/<steamid>/myworkshopfiles/…`
 - Collections: `steamcommunity.com/sharedfiles/filedetails/?id=…` and
   `steamcommunity.com/workshop/filedetails/?id=…`
-- Single items, at the same addresses as collections: only the subscribe button and the controls of a running review,
-  plus the list tools when the item has required items.
+- Single items, at the same addresses as collections: subscribe, RimWorld replacement suggestions and the controls of a
+  running review, plus the list tools when the item has required items.
 
 You need to be logged in to Steam Community; logged out, nothing is marked as subscribed.
 

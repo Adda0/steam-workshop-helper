@@ -204,6 +204,31 @@ export const PANEL_CSS = `
 				color: #67c1f5;
 				text-decoration: underline;
 			}
+			#hide-subscribed-container .swh-replacement a {
+				color: #67c1f5;
+				text-decoration: underline;
+				overflow-wrap: anywhere;
+			}
+			#hide-subscribed-container .swh-replacement-links {
+				list-style: disc;
+				margin: 4px 0 8px;
+				padding-left: 24px;
+			}
+			#hide-subscribed-preview-replacements:not([hidden]) {
+				margin: 8px 0 10px;
+				padding: 8px 10px;
+				background: #20303f;
+				border-left: 3px solid #67c1f5;
+			}
+			#hide-subscribed-container #hide-subscribed-item-replacement-list {
+				width: min(560px, calc(100vw - 32px));
+				height: fit-content;
+				max-height: calc(100vh - 32px);
+			}
+			#hide-subscribed-container[data-panel-mode="rail"] #hide-subscribed-item-replacements {
+				padding: 6px 2px;
+				font-size: 10px;
+			}
 			#hide-subscribed-preview-screenshots {
 				align-self: center;
 				color: #8f98a0;

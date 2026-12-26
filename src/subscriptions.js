@@ -4,6 +4,8 @@ import { makeDialog, makeDialogButton, setText } from './dom.js';
 import { hooks } from './hooks.js';
 import { itemLink, makeItemList } from './item-list.js';
 import { markItemSubscribed } from './listing.js';
+import { replacementLinks, replacementSourceLink } from './replacement-suggestions.js';
+import { loadReplacements, RIMWORLD_APP_ID } from './replacements.js';
 import { fetchChangelog, requestSubscribe, requestUnsubscribe, steamSessionId } from './steam-requests.js';
 import { loadMySubscriptions } from './subscription-loader.js';
 import {
@@ -41,6 +43,7 @@ function renderSubscriptions(status = '') {
 		...(lastBulk?.items.length > 0 ? [undoSection(report)] : []),
 		...updatesSection(report),
 		...vanishedSection(report),
+		...replacementsSection(report),
 		...snapshotsSection(report),
 		...(mySubs ? listSection() : []),
 	);
@@ -183,6 +186,48 @@ function vanishedSection(report) {
 		report(`${vanished.length} subscribed items are gone from the Workshop.`);
 		box.append(makeItemList(vanished, vanishedRow).box);
 	});
+}
+
+function replacementsSection(report) {
+	const box = document.createElement('div');
+	box.className = 'swh-replacement';
+	const check = makeDialogButton('subs-find-replacements', 'Find Replacements', async () => {
+		if (!mySubs?.fetchedAt) {
+			report(NOT_LOADED);
+			return;
+		}
+		check.disabled = true;
+		box.replaceChildren();
+		report('Loading the RimWorld replacement database…');
+		try {
+			const index = await loadReplacements();
+			if (!box.isConnected) return;
+			const matches = mySubs.items.filter(
+				(item) => index.has(item.id) && (!item.appid || String(item.appid) === RIMWORLD_APP_ID),
+			);
+			if (matches.length === 0) {
+				report('No known replacements for your RimWorld subscriptions.');
+				return;
+			}
+			report(
+				`${matches.length} RimWorld ${matches.length === 1 ? 'subscription has' : 'subscriptions have'} known replacements.`,
+			);
+			box.append(
+				replacementSourceLink(),
+				makeItemList(matches, (item) => {
+					const row = document.createElement('div');
+					row.append(itemLink(item.id, item.title || item.id), replacementLinks(index.get(item.id)));
+					return row;
+				}).box,
+			);
+		} catch (error) {
+			console.error('[HideSubscribed] loading replacements failed:', error);
+			report('Loading the replacement database failed; try again.');
+		} finally {
+			check.disabled = false;
+		}
+	});
+	return [check, box];
 }
 
 function vanishedRow(item) {

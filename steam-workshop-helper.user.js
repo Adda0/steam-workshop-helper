@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.23.0
+// @version      2.24.0
 // @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, review one by one, copy or subscribe to listed items across pages; copy Web API details, show them on cards and sort/filter by them, game version included; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -17,6 +17,8 @@
 // @match        https://steamcommunity.com/sharedfiles/filedetails/*
 // @grant        GM_setValue
 // @grant        GM_getValue
+// @grant        GM_xmlhttpRequest
+// @connect      raw.githubusercontent.com
 // @run-at       document-idle
 // @noframes
 // ==/UserScript==
@@ -1046,6 +1048,162 @@ ${text}`;
     return shots;
   }
 
+  // src/item-list.js
+  var ROWS_STEP = 100;
+  function itemLink(id, text) {
+    const link = bbLink(ITEM_URL_PREFIX + id);
+    link.textContent = text;
+    return link;
+  }
+  function matchingTitles(items, query) {
+    const wanted = query.trim().toLowerCase();
+    return wanted ? items.filter(({ title }) => title.toLowerCase().includes(wanted)) : items;
+  }
+  function makeItemList(items, makeRow2) {
+    const rows = /* @__PURE__ */ new Map();
+    const box = document.createElement("div");
+    let matches = [];
+    let shown = 0;
+    const more = makeDialogButton(null, "", () => showMore());
+    function rowOf(item) {
+      if (!rows.has(item.id)) rows.set(item.id, makeRow2(item));
+      return rows.get(item.id);
+    }
+    function showMore() {
+      const next = matches.slice(shown, shown + ROWS_STEP);
+      more.before(...next.map(rowOf));
+      shown += next.length;
+      setText(more, `Show More (${matches.length - shown} Left)`);
+      more.style.display = shown < matches.length ? "" : "none";
+    }
+    function show(query) {
+      matches = matchingTitles(items, query);
+      shown = 0;
+      box.replaceChildren(more);
+      showMore();
+    }
+    show("");
+    return { box, show };
+  }
+
+  // src/replacements.js
+  var RIMWORLD_APP_ID = "294100";
+  var REPLACEMENTS_SOURCE = "https://github.com/emipa606/UseThisInstead";
+  var REPLACEMENTS_URL = "https://raw.githubusercontent.com/emipa606/UseThisInstead/master/replacements.json";
+  var isWorkshopId = (id) => typeof id === "string" && /^[1-9]\d*$/.test(id);
+  function indexReplacements(data) {
+    if (!Array.isArray(data?.rules)) throw new Error("Invalid replacement database");
+    const index = /* @__PURE__ */ new Map();
+    for (const rule of data.rules) {
+      const old = rule?.oldWorkshopId;
+      const id = rule?.newWorkshopId;
+      if (!isWorkshopId(old) || !isWorkshopId(id) || old === id) continue;
+      let matches = index.get(old);
+      if (!matches) index.set(old, matches = []);
+      let match = matches.find((entry) => entry.id === id);
+      if (!match) {
+        match = { id, title: typeof rule.newName === "string" ? rule.newName.trim() : "", versions: /* @__PURE__ */ new Set() };
+        matches.push(match);
+      }
+      if (Array.isArray(rule.newVersions)) {
+        for (const version2 of rule.newVersions) {
+          if (typeof version2 === "string" && /^\d+\.\d+$/.test(version2)) match.versions.add(version2);
+        }
+      }
+    }
+    return index;
+  }
+  var replacements;
+  function loadReplacements() {
+    replacements ??= new Promise((resolve, reject) => {
+      const failed = () => reject(new Error("Replacement database request failed"));
+      GM_xmlhttpRequest({
+        method: "GET",
+        url: REPLACEMENTS_URL,
+        anonymous: true,
+        timeout: 1e4,
+        onload: ({ status, responseText }) => {
+          if (status >= 200 && status < 300) resolve(responseText);
+          else failed();
+        },
+        onerror: failed,
+        ontimeout: failed
+      });
+    }).then((text) => indexReplacements(JSON.parse(text))).catch((error) => {
+      replacements = void 0;
+      throw error;
+    });
+    return replacements;
+  }
+
+  // src/replacement-suggestions.js
+  function replacementSourceLink() {
+    const source = bbLink(REPLACEMENTS_SOURCE);
+    source.textContent = "Source: Mlie’s Use This Instead";
+    return source;
+  }
+  function replacementLinks(matches) {
+    const links = document.createElement("ul");
+    links.className = "swh-replacement-links";
+    for (const { id, title, versions } of matches) {
+      const row = document.createElement("li");
+      row.append(itemLink(id, title || id));
+      row.append(versions.size ? ` — RimWorld ${[...versions].join(", ")}` : " — RimWorld versions unknown");
+      links.append(row);
+    }
+    return links;
+  }
+  function showMatches(id, isCurrent, show) {
+    if (!id) return;
+    loadReplacements().then((index) => {
+      const matches = index.get(id);
+      if (matches && isCurrent()) show(matches);
+    }).catch((error) => console.error("[HideSubscribed] loading replacements failed:", error));
+  }
+  function updatePreviewReplacements(box, id) {
+    if (box.dataset.item === id) return;
+    box.dataset.item = id;
+    box.hidden = true;
+    box.replaceChildren();
+    showMatches(
+      id,
+      () => box.dataset.item === id,
+      (matches) => {
+        const heading = document.createElement("strong");
+        heading.textContent = matches.length === 1 ? "Replacement available" : "Replacements available";
+        box.replaceChildren(heading, replacementLinks(matches), replacementSourceLink());
+        box.hidden = false;
+      }
+    );
+  }
+  var itemId2 = "";
+  var itemButton;
+  var itemDialog;
+  var itemBody;
+  function createItemReplacements() {
+    itemDialog = makeDialog("item-replacement-list", "Suggested Replacements", "Close replacements").dialog;
+    itemBody = document.createElement("div");
+    itemBody.className = "swh-dialog-body swh-replacement";
+    itemDialog.append(itemBody);
+    itemButton = makeDialogButton("item-replacements", "Replacements", () => itemDialog.showModal());
+    itemButton.hidden = true;
+    return [itemButton, itemDialog];
+  }
+  function updateItemReplacements(id) {
+    if (id === itemId2) return;
+    itemId2 = id;
+    itemButton.hidden = true;
+    if (itemDialog.open) itemDialog.close();
+    showMatches(
+      id,
+      () => itemId2 === id,
+      (matches) => {
+        itemBody.replaceChildren(replacementLinks(matches), replacementSourceLink());
+        itemButton.hidden = false;
+      }
+    );
+  }
+
   // src/review-queue.js
   var REVIEW_KEY = "reviewQueue";
   var review = GM_getValue(REVIEW_KEY, null);
@@ -1535,8 +1693,8 @@ ${text}`;
     updatePreview();
     previewParts.next.focus();
   }
-  function openCardPreview(item) {
-    singlePreview = { items: [{ id: item.id, title: item.title }], position: 0 };
+  function openCardPreview({ id, title, appid }) {
+    singlePreview = { items: [{ id, title, appid }], position: 0 };
     previewFailed = false;
     if (!preview.open) preview.showModal();
     updatePreview();
@@ -1631,6 +1789,7 @@ ${text}`;
       previewParts.title.textContent = "Loading the next page…";
       previewParts.meta.textContent = "";
       previewParts.description.textContent = "";
+      updatePreviewReplacements(previewParts.replacements, "");
       previewParts.image.removeAttribute("src");
       previewParts.page.removeAttribute("href");
       previewParts.next.disabled = true;
@@ -1641,6 +1800,8 @@ ${text}`;
     }
     const details = itemDetails.get(item.id);
     if (details === void 0 && !previewLoading && !previewFailed) loadPreviewDetails();
+    const appid = details?.consumer_app_id ?? item.appid;
+    updatePreviewReplacements(previewParts.replacements, String(appid) === RIMWORLD_APP_ID ? item.id : "");
     const {
       title,
       body,
@@ -1804,6 +1965,7 @@ ${text}`;
       meta: makePart("div", "meta"),
       description: makePart("div", "description"),
       required: makePart("div", "required"),
+      replacements: makePart("div", "replacements"),
       previous: makeDialogButton("preview-previous", "Previous", previousPreview),
       subscribe: makeDialogButton("preview-subscribe", "Subscribe", () => subscribeFromPreview()),
       subscribeRequired: makeDialogButton(
@@ -1840,6 +2002,7 @@ ${text}`;
       meta,
       description,
       required: requiredBox,
+      replacements: replacements2,
       previous,
       subscribe,
       subscribeRequired,
@@ -1856,12 +2019,14 @@ ${text}`;
     shotsToggle.title = "Show every screenshot of this item, and click one to enlarge it";
     shotsBox.hidden = true;
     requiredBox.hidden = true;
+    replacements2.className = "swh-replacement";
+    replacements2.hidden = true;
     reject.title = "Hide this item from every list until you restore it, and move on (X)";
     later.title = "Move this item to the end of the review (L)";
     page.title = "Open the item’s Steam page in the review tab, where the review can continue too (O); middle-click or Ctrl+click opens it in the background";
     next.title = "Move on without deciding (→)";
     image.alt = "";
-    body.append(image, shotsToggle, shotsBox, meta, requiredBox, description);
+    body.append(image, shotsToggle, shotsBox, meta, replacements2, requiredBox, description);
     const actions = document.createElement("div");
     actions.className = "swh-dialog-row";
     actions.append(previous, subscribe, subscribeRequired, reject, later, page, next, previewParts.hideAuthor);
@@ -1929,7 +2094,7 @@ ${text}`;
   var TRACKED_COLLECTIONS_KEY = "trackedCollections";
   var trackedCollections = GM_getValue(TRACKED_COLLECTIONS_KEY, {});
   var trackedIndex = null;
-  function trackedTitles(itemId2) {
+  function trackedTitles(itemId3) {
     if (!trackedIndex) {
       trackedIndex = /* @__PURE__ */ new Map();
       for (const collection of Object.values(trackedCollections)) {
@@ -1939,7 +2104,7 @@ ${text}`;
         }
       }
     }
-    return trackedIndex.get(itemId2) ?? [];
+    return trackedIndex.get(itemId3) ?? [];
   }
   function saveTrackedCollections() {
     GM_setValue(TRACKED_COLLECTIONS_KEY, trackedCollections);
@@ -2445,8 +2610,12 @@ ${text}`;
     const steamButton = document.querySelector(ITEM_SUBSCRIBE_SELECTOR);
     const display = steamButton ? "" : "none";
     if (ui.itemSubscribeButton.style.display !== display) ui.itemSubscribeButton.style.display = display;
-    if (!steamButton) return false;
+    if (!steamButton) {
+      updateItemReplacements("");
+      return false;
+    }
     const item = detailsPageItem();
+    updateItemReplacements(String(item?.appid) === RIMWORLD_APP_ID ? item.id : "");
     const picked = item !== null && compareSelection.has(item.id);
     const itemDisplay = steamButton ? "" : "none";
     if (ui.itemCompareButton.style.display !== itemDisplay) ui.itemCompareButton.style.display = itemDisplay;
@@ -2567,44 +2736,6 @@ ${text}`;
     forgetListingApp();
     resetCollected();
     abandonBulkSubscribe();
-  }
-
-  // src/item-list.js
-  var ROWS_STEP = 100;
-  function itemLink(id, text) {
-    const link = bbLink(ITEM_URL_PREFIX + id);
-    link.textContent = text;
-    return link;
-  }
-  function matchingTitles(items, query) {
-    const wanted = query.trim().toLowerCase();
-    return wanted ? items.filter(({ title }) => title.toLowerCase().includes(wanted)) : items;
-  }
-  function makeItemList(items, makeRow2) {
-    const rows = /* @__PURE__ */ new Map();
-    const box = document.createElement("div");
-    let matches = [];
-    let shown = 0;
-    const more = makeDialogButton(null, "", () => showMore());
-    function rowOf(item) {
-      if (!rows.has(item.id)) rows.set(item.id, makeRow2(item));
-      return rows.get(item.id);
-    }
-    function showMore() {
-      const next = matches.slice(shown, shown + ROWS_STEP);
-      more.before(...next.map(rowOf));
-      shown += next.length;
-      setText(more, `Show More (${matches.length - shown} Left)`);
-      more.style.display = shown < matches.length ? "" : "none";
-    }
-    function show(query) {
-      matches = matchingTitles(items, query);
-      shown = 0;
-      box.replaceChildren(more);
-      showMore();
-    }
-    show("");
-    return { box, show };
   }
 
   // src/collection-tools.js
@@ -3168,6 +3299,7 @@ ${text}`;
       ...lastBulk?.items.length > 0 ? [undoSection(report)] : [],
       ...updatesSection(report),
       ...vanishedSection(report),
+      ...replacementsSection(report),
       ...snapshotsSection(report),
       ...mySubs ? listSection() : []
     );
@@ -3297,6 +3429,47 @@ ${text}`;
       report(`${vanished.length} subscribed items are gone from the Workshop.`);
       box.append(makeItemList(vanished, vanishedRow).box);
     });
+  }
+  function replacementsSection(report) {
+    const box = document.createElement("div");
+    box.className = "swh-replacement";
+    const check = makeDialogButton("subs-find-replacements", "Find Replacements", async () => {
+      if (!mySubs?.fetchedAt) {
+        report(NOT_LOADED);
+        return;
+      }
+      check.disabled = true;
+      box.replaceChildren();
+      report("Loading the RimWorld replacement database…");
+      try {
+        const index = await loadReplacements();
+        if (!box.isConnected) return;
+        const matches = mySubs.items.filter(
+          (item) => index.has(item.id) && (!item.appid || String(item.appid) === RIMWORLD_APP_ID)
+        );
+        if (matches.length === 0) {
+          report("No known replacements for your RimWorld subscriptions.");
+          return;
+        }
+        report(
+          `${matches.length} RimWorld ${matches.length === 1 ? "subscription has" : "subscriptions have"} known replacements.`
+        );
+        box.append(
+          replacementSourceLink(),
+          makeItemList(matches, (item) => {
+            const row = document.createElement("div");
+            row.append(itemLink(item.id, item.title || item.id), replacementLinks(index.get(item.id)));
+            return row;
+          }).box
+        );
+      } catch (error) {
+        console.error("[HideSubscribed] loading replacements failed:", error);
+        report("Loading the replacement database failed; try again.");
+      } finally {
+        check.disabled = false;
+      }
+    });
+    return [check, box];
   }
   function vanishedRow(item) {
     const label = document.createElement("span");
@@ -3856,6 +4029,31 @@ ${text}`;
 			#hide-subscribed-preview-required a {
 				color: #67c1f5;
 				text-decoration: underline;
+			}
+			#hide-subscribed-container .swh-replacement a {
+				color: #67c1f5;
+				text-decoration: underline;
+				overflow-wrap: anywhere;
+			}
+			#hide-subscribed-container .swh-replacement-links {
+				list-style: disc;
+				margin: 4px 0 8px;
+				padding-left: 24px;
+			}
+			#hide-subscribed-preview-replacements:not([hidden]) {
+				margin: 8px 0 10px;
+				padding: 8px 10px;
+				background: #20303f;
+				border-left: 3px solid #67c1f5;
+			}
+			#hide-subscribed-container #hide-subscribed-item-replacement-list {
+				width: min(560px, calc(100vw - 32px));
+				height: fit-content;
+				max-height: calc(100vh - 32px);
+			}
+			#hide-subscribed-container[data-panel-mode="rail"] #hide-subscribed-item-replacements {
+				padding: 6px 2px;
+				font-size: 10px;
 			}
 			#hide-subscribed-preview-screenshots {
 				align-self: center;
@@ -4529,6 +4727,7 @@ ${text}`;
       createHeader(moveButton),
       createItemSubscribeButton(),
       createItemCompareButton(),
+      ...createItemReplacements(),
       createReviewRow(),
       createContent(),
       createRailPanel(),

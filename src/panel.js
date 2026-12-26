@@ -26,6 +26,7 @@ import {
 import { createPasteDialog, openPasteList } from './paste-list.js';
 import { createPreview } from './preview.js';
 import { closeConfig, createRailPanel } from './rail.js';
+import { createItemReplacements } from './replacement-suggestions.js';
 import { saveReview } from './review-queue.js';
 import { createReviewChoice, createReviewSummary, leavePage, rejectPage, resumeReview, startReview } from './review.js';
 import { changeSeenMode, clearSeen } from './seen.js';
@@ -423,6 +424,7 @@ export function createFloatingPanel() {
 		createHeader(moveButton),
 		createItemSubscribeButton(),
 		createItemCompareButton(),
+		...createItemReplacements(),
 		createReviewRow(),
 		createContent(),
 		createRailPanel(),

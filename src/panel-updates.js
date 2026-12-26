@@ -11,6 +11,8 @@ import { knownItems, listedItems } from './listing.js';
 import { isRejected, notInterested } from './not-interested.js';
 import { IS_DETAILS_PAGE, IS_PAGED_LIST, ITEM_SUBSCRIBE_SELECTOR, IS_USER_LIST } from './page.js';
 import { railButtons, ui } from './panel-parts.js';
+import { updateItemReplacements } from './replacement-suggestions.js';
+import { RIMWORLD_APP_ID } from './replacements.js';
 import { review, reviewIndex } from './review-queue.js';
 import { seenIds } from './seen.js';
 import { AGE_FILTERS, FILTER_MODES, settings, VERSION_MODES } from './settings.js';
@@ -248,8 +250,12 @@ function updateItemSubscribeButton() {
 	const steamButton = document.querySelector(ITEM_SUBSCRIBE_SELECTOR);
 	const display = steamButton ? '' : 'none';
 	if (ui.itemSubscribeButton.style.display !== display) ui.itemSubscribeButton.style.display = display;
-	if (!steamButton) return false;
+	if (!steamButton) {
+		updateItemReplacements('');
+		return false;
+	}
 	const item = detailsPageItem();
+	updateItemReplacements(String(item?.appid) === RIMWORLD_APP_ID ? item.id : '');
 	const picked = item !== null && compareSelection.has(item.id);
 	const itemDisplay = steamButton ? '' : 'none';
 	if (ui.itemCompareButton.style.display !== itemDisplay) ui.itemCompareButton.style.display = itemDisplay;
