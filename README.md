@@ -163,15 +163,16 @@ The databases are loaded on demand, matched locally, and never change subscripti
 ## Mod manager handoff
 
 For RimWorld pages, **Copy for Mod Manager** copies the listed items (or the compared items, or the kept items of a
-finished review) as a mod list that [RimSort](https://github.com/RimSort/RimSort) and
-[RimStack](https://github.com/AdamChlupacek/RimStack) can import: each line is `Name [package.id][Workshop URL]`.
-Package IDs are not on the Workshop page; they come from the RimSort Steam Workshop Database, loaded on demand.
-Items without a known package ID are reported and skipped.
+finished review) for the mod manager you pick: one Workshop URL per line for
+[RimStack](https://github.com/AdamChlupacek/RimStack), one Workshop ID per line for
+[RimSort](https://github.com/RimSort/RimSort). The dialog says where to paste them. Items of other games, and items
+whose game Steam does not confirm, are listed and skipped.
 
 **Import Active List** pastes or loads a RimWorld active-mod list (RimSort/RimStack text lists, `ModsConfig.xml`, or
-RimSort JSON) and remembers it as a snapshot. Items whose package ID or Workshop ID appears in the snapshot get an
-**Active in imported list** badge on cards, in the preview, and next to the subscribe button on item pages. Both
-features are read-only: they never change subscriptions or any mod manager's load order.
+RimSort JSON) and remembers it as a snapshot. Package IDs are matched to Workshop items with the RimSort Steam Workshop
+Database, loaded when you import. Cards of matching items get a badge: **In active-list export** when the list names the
+Workshop item, **Package in active list** when it names its package ID. The preview and item pages say the same next to
+the subscription state. Both features are read-only: they never change subscriptions or any mod manager's load order.
 
 ## My subscriptions
 
