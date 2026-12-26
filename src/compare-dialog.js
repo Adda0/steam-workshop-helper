@@ -12,6 +12,7 @@ import {
 	moveCompared,
 	toggleCompare,
 } from './compare.js';
+import { openManagerExport } from './manager-export.js';
 import { fetchDetails } from './details.js';
 import { makeDialog, makeDialogButton, setControlDisabled, setControlLabel } from './dom.js';
 import { icon } from './icons.js';
@@ -34,11 +35,14 @@ function toolbar() {
 		addListedToCompare(listedItems);
 		openCompare();
 	});
+	const managerExport = makeDialogButton('compare-manager-export', 'Export to Mod Manager', () => {
+		void openManagerExport(comparedItems());
+	});
 	clear = makeDialogButton('compare-clear', 'Clear', () => {
 		clearCompare();
 		renderCompare();
 	});
-	row.append(addAll, clear);
+	row.append(addAll, managerExport, clear);
 	return row;
 }
 

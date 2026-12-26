@@ -1,6 +1,7 @@
 import { detailsPageItem } from './compare.js';
 import { lastLoadedPage, loadPageItems, markPageLoaded } from './collect.js';
 import { makeDialog, makeDialogButton } from './dom.js';
+import { openManagerExport } from './manager-export.js';
 import { hooks } from './hooks.js';
 import { listedItems } from './listing.js';
 import { notInterested, setNotInterested } from './not-interested.js';
@@ -120,6 +121,9 @@ function showReviewSummary(items) {
 			copy.textContent = 'Copy failed';
 		}
 	});
+	const managerExport = makeDialogButton('review-summary-manager-export', 'Export Kept to Mod Manager', () => {
+		void openManagerExport(kept);
+	});
 	const undo = makeDialogButton('review-summary-undo', 'Undo Last Step', () => {
 		reviewSummaryDialog.close();
 		saveReview({ items: lastFinishedReview, position: lastFinishedReview.length - 1 });
@@ -133,7 +137,7 @@ function showReviewSummary(items) {
 		void extendReviewEndless(lastFinishedReview);
 		hooks.openPreview();
 	});
-	reviewSummaryBody.append(text, copy, undo, keepGoing);
+	reviewSummaryBody.append(text, copy, managerExport, undo, keepGoing);
 	reviewSummaryDialog.showModal();
 }
 
