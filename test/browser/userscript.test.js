@@ -45,6 +45,19 @@ describe('what the page shows', { concurrency: true }, () => {
 		assert.deepEqual(await visibleCards(page), all);
 	});
 
+	test('leaving the page at once keeps the items seen on it', async (t) => {
+		const page = await open(t, BROWSE, { seed: { seenMode: 'fade' } });
+		const seen = () => page.evaluate('window.__gm.seenItems ?? []');
+		await page.step(['open an item', `document.querySelector('#grid a[href$="1000004"]').click()`]);
+		assert.equal(await page.evaluate('location.search'), '?id=1000004');
+		assert.ok((await seen()).includes('1000004'), 'the opened item');
+
+		await page.evaluate(`location.href = ${JSON.stringify(BROWSE)}`);
+		await new Promise((resolve) => setTimeout(resolve, 1500));
+		await page.step(['leave', `location.href = ${JSON.stringify(itemUrl(1000001))}`]);
+		assert.ok((await seen()).includes('1000001'), 'an item that was on screen');
+	});
+
 	test('not interested in a preview hides the item from the list', async (t) => {
 		const page = await open(t, BROWSE);
 		await page.step(card(0, 'preview'));

@@ -18,10 +18,15 @@ let seenSaveTimer = null;
 // Adds to the stored list instead of replacing it: another tab may have added
 // its own items, or cleared the list.
 function saveSeen(older = []) {
+	clearTimeout(seenSaveTimer);
 	const all = new Set([...older, ...GM_getValue(SEEN_KEY, []), ...unsavedSeen]);
 	seenIds = new Set([...all].slice(-SEEN_CAP));
 	unsavedSeen.clear();
 	GM_setValue(SEEN_KEY, [...seenIds]);
+}
+
+function saveUnsaved() {
+	if (unsavedSeen.size > 0) saveSeen();
 }
 
 export function markSeen(id) {
@@ -86,8 +91,12 @@ export function startSeenTracking() {
 		'click',
 		(event) => {
 			const link = event.target.closest?.('a[href*="/sharedfiles/filedetails/"]');
-			if (link) markSeen(itemId(link));
+			if (!link) return;
+			markSeen(itemId(link));
+			// The page may be gone before the timer runs.
+			saveUnsaved();
 		},
 		true,
 	);
+	window.addEventListener('pagehide', saveUnsaved);
 }

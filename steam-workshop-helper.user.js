@@ -3206,10 +3206,14 @@ ${text2}`;
   var unsavedSeen = /* @__PURE__ */ new Set();
   var seenSaveTimer = null;
   function saveSeen(older = []) {
+    clearTimeout(seenSaveTimer);
     const all = /* @__PURE__ */ new Set([...older, ...GM_getValue(SEEN_KEY, []), ...unsavedSeen]);
     seenIds = new Set([...all].slice(-SEEN_CAP));
     unsavedSeen.clear();
     GM_setValue(SEEN_KEY, [...seenIds]);
+  }
+  function saveUnsaved() {
+    if (unsavedSeen.size > 0) saveSeen();
   }
   function markSeen(id) {
     if (!id || seenIds.has(id)) return;
@@ -3267,10 +3271,13 @@ ${text2}`;
       "click",
       (event) => {
         const link = event.target.closest?.('a[href*="/sharedfiles/filedetails/"]');
-        if (link) markSeen(itemId(link));
+        if (!link) return;
+        markSeen(itemId(link));
+        saveUnsaved();
       },
       true
     );
+    window.addEventListener("pagehide", saveUnsaved);
   }
 
   // src/item-view.js
