@@ -113,9 +113,9 @@ The panel offers these actions:
   still is. Hover it for the exact numbers. It is off by default, because it fetches the details on every page.
 
 - **Add Next N Pages** (browse pages and user workshop lists) appends the next `N` pages below the current Steam results.
-  The cards follow the active filters, and **Open Listed Items**, **Copy Listed …** and other listed actions include them.
-  Change `N` in the panel. Click while a load runs to stop it; **✕** clears added pages. Steam’s normal pagination still
-  works and starts a fresh list.
+  Cards follow the active filters, and **Open Listed Items**, **Copy Listed …** and other listed actions include them.
+  Cards sort within each page so that newly loaded items stay below earlier results. Change `N` in the panel.
+  Click while a load runs to stop it; **✕** clears added pages. Steam’s normal pagination still works and starts a fresh list.
 - **Load on scroll** is off by default. Turn it on in the panel (under **Page collection** in the icon rail) to load
   one page at a time near the end. After three pages in a row with no new matches, click **Keep Looking** to continue.
   A failed page can be retried without losing what has already loaded.

@@ -646,11 +646,12 @@ export const PANEL_CSS = `
 			.swh-collected-grid {
 				display: grid;
 				grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
-				gap: 12px;
+				column-gap: 12px;
 			}
 			.swh-collected-card {
 				position: relative;
 				min-width: 0;
+				margin-bottom: 12px;
 				background: #1b2838;
 			}
 			.swh-collected-card a {

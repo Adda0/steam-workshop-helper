@@ -207,7 +207,11 @@ async function loadPages(count, automatic = false) {
 			previousPage = signature;
 			const fresh = automatic ? new Set(items.map(({ id }) => id)) : null;
 			if (fresh) for (const { id } of knownItems) fresh.delete(id);
-			for (const item of items) if (!collected.has(item.id)) collected.set(item.id, item);
+			for (const item of items) {
+				if (collected.has(item.id)) continue;
+				item.sourcePage = loadingPage;
+				collected.set(item.id, item);
+			}
 			collectedPages++;
 			lastCollectedPage = loadingPage;
 			const y = window.scrollY;

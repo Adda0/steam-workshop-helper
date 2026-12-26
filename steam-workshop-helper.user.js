@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.37.1
+// @version      2.37.2
 // @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, review one by one, copy or subscribe to listed items across pages; copy Web API details, show them on cards and sort/filter by them, game version included; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -2483,7 +2483,11 @@ ${mine.note}`,
         previousPage = signature;
         const fresh = automatic ? new Set(items.map(({ id }) => id)) : null;
         if (fresh) for (const { id } of knownItems) fresh.delete(id);
-        for (const item of items) if (!collected.has(item.id)) collected.set(item.id, item);
+        for (const item of items) {
+          if (collected.has(item.id)) continue;
+          item.sourcePage = loadingPage;
+          collected.set(item.id, item);
+        }
         collectedPages++;
         lastCollectedPage = loadingPage;
         const y = window.scrollY;
@@ -2529,8 +2533,6 @@ ${mine.note}`,
     const section = document.createElement("section");
     section.className = "swh-collected-pages";
     section.setAttribute("aria-label", "Workshop page loading");
-    const grid = document.createElement("div");
-    grid.className = "swh-collected-grid";
     const footer = document.createElement("div");
     footer.className = "swh-page-footer";
     const status = document.createElement("span");
@@ -2538,8 +2540,8 @@ ${mine.note}`,
     status.setAttribute("role", "status");
     const button = makeDialogButton("page-more", "", collectPages);
     footer.append(status, button);
-    section.append(grid, footer);
-    return { section, grid, footer, status, button };
+    section.append(footer);
+    return { section, grids: /* @__PURE__ */ new Map(), footer, status, button };
   }
   function mountCollectedView(lastCard) {
     if (!lastCard) return;
@@ -2557,10 +2559,21 @@ ${mine.note}`,
   function isInCollectedView(node) {
     return Boolean(view?.section.contains(node));
   }
+  function pageGrid(page) {
+    let grid = view.grids.get(page);
+    if (!grid) {
+      grid = document.createElement("div");
+      grid.className = "swh-collected-grid";
+      view.grids.set(page, grid);
+      view.footer.before(grid);
+    }
+    return grid;
+  }
   function clearCards() {
     for (const card of cards.values()) unwatchSeen(card);
     cards.clear();
-    view.grid.replaceChildren();
+    for (const grid of view.grids.values()) grid.remove();
+    view.grids.clear();
   }
   function clearCollectedView() {
     if (!view) return;
@@ -2571,6 +2584,7 @@ ${mine.note}`,
   }
   function updateCollectedCard(item, duplicate) {
     if (!view) return null;
+    const grid = pageGrid(item.sourcePage);
     let card = cards.get(item.id);
     if (duplicate) {
       if (card) {
@@ -2598,7 +2612,7 @@ ${mine.note}`,
       badge.textContent = "Subscribed";
       card.append(link, badge);
       cards.set(item.id, card);
-      view.grid.append(card);
+      grid.append(card);
     }
     card.querySelector(".swh-collected-subscribed").hidden = !item.subscribed;
     return card;
@@ -2608,7 +2622,7 @@ ${mine.note}`,
   }
   function updateCollectedFooter(label, disabled, matches) {
     if (!view) return;
-    if (!collectedPages && cards.size) clearCards();
+    if (!collectedPages && view.grids.size) clearCards();
     const first = firstLoadedPage();
     const pageLabel = collectedPages ? `Pages ${first}–${lastLoadedPage()}` : `Page ${first}`;
     const notice = collectStatusText();
@@ -7071,11 +7085,12 @@ ${text2}`;
 			.swh-collected-grid {
 				display: grid;
 				grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
-				gap: 12px;
+				column-gap: 12px;
 			}
 			.swh-collected-card {
 				position: relative;
 				min-width: 0;
+				margin-bottom: 12px;
 				background: #1b2838;
 			}
 			.swh-collected-card a {

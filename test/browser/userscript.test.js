@@ -114,6 +114,41 @@ describe('inline pagination', () => {
 		assert.equal(await textOf(page, 'open-all'), 'Open Listed Items (2)');
 	});
 
+	test('scroll pagination keeps higher-ranked items below earlier pages after details arrive', async (t) => {
+		const page = await open(t, BROWSE, {
+			seed: { sortOrder: 'size', collectPageCount: 1 },
+			answer: (_, url) => {
+				if (url.pathname !== '/workshop/browse/') return null;
+				const n = Number(url.searchParams.get('p'));
+				if (n === 1) return pagedBrowse([[1000001], [1000002]], { tall: true, sidebar: true });
+				return pagedBrowse(n === 2 ? [[1000009], [1000010]] : [[1000020], [1000021]]);
+			},
+		});
+		const earlierBottom = `(document.querySelector('[data-item-id="1000009"]').getBoundingClientRect().bottom + scrollY)`;
+		await page.step(click('collect'));
+		await waitFor(page, `document.querySelector('.swh-collected-card')?.dataset.itemId === '1000010'`);
+		assert.deepEqual(await inlineCards(page), ['1000010', '1000009']);
+		const endOfEarlierPage = await page.evaluate(earlierBottom);
+
+		await page.step(set('load-on-scroll', true));
+		await scrollToPaging(page);
+		await waitFor(
+			page,
+			`document.querySelectorAll('.swh-collected-card').length === 4 &&
+				!document.getElementById('hide-subscribed-page-more').textContent.startsWith('Stop')`,
+		);
+		assert.deepEqual(await inlineCards(page), ['1000010', '1000009', '1000021', '1000020']);
+		assert.equal(await page.evaluate(earlierBottom), endOfEarlierPage);
+		assert.ok(
+			(await page.evaluate(
+				`document.querySelector('[data-item-id="1000021"]').getBoundingClientRect().top + scrollY`,
+			)) >= endOfEarlierPage,
+		);
+
+		await page.step(set('sort', 'page'));
+		assert.deepEqual(await inlineCards(page), ['1000009', '1000010', '1000020', '1000021']);
+	});
+
 	test('scroll pagination waits for the footer, pauses on no matches and retries the failed page', async (t) => {
 		const requests = [];
 		const page = await open(t, BROWSE, {
