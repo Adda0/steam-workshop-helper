@@ -1,7 +1,7 @@
 import { ITEM_LINK_SELECTOR, itemId } from './cards.js';
 import { renderCollectionReadiness } from './collection-readiness-view.js';
 import { loadCommunityRules, loadSteamWorkshopDatabase } from './collection-readiness.js';
-import { fetchDetails, itemDetails } from './details.js';
+import { fetchDetails, goneIds, itemDetails } from './details.js';
 import { makeDialog, makeDialogButton, setText } from './dom.js';
 import { itemLink } from './item-list.js';
 import { knownItems } from './listing.js';
@@ -103,26 +103,28 @@ export function collectionHealth(items) {
 	const removed = [];
 	const banned = [];
 	const stale = [];
+	const unanswered = [];
 	const cutoff = Date.now() / 1000 - STALE_DAYS * 86400;
 	for (const { id, title } of items) {
 		const d = itemDetails.get(id);
-		if (!d) removed.push({ id, title, note: '' });
+		if (!d) (goneIds.has(id) ? removed : unanswered).push({ id, title, note: '' });
 		else if (d.banned === 1) banned.push({ id, title: d.title, note: d.ban_reason || 'banned' });
 		else if (d.time_updated < cutoff) {
 			const updated = new Date(d.time_updated * 1000).toLocaleDateString();
 			stale.push({ id, title: d.title, note: `last updated ${updated}` });
 		}
 	}
-	return { removed, banned, stale };
+	return { removed, banned, stale, unanswered };
 }
 
 function renderHealth(box) {
-	const { removed, banned, stale } = collectionHealth(knownItems);
+	const { removed, banned, stale, unanswered } = collectionHealth(knownItems);
 	box.replaceChildren(
 		...[
 			['Removed from the Workshop', removed],
 			['Banned', banned],
 			['Not updated for over a year', stale],
+			['No details from Steam, check again', unanswered],
 		]
 			.filter(([, entries]) => entries.length > 0)
 			.map(([label, entries]) => healthList(label, entries)),

@@ -1,4 +1,4 @@
-import { itemSummaries } from './details.js';
+import { goneIds, itemSummaries } from './details.js';
 import { hooks } from './hooks.js';
 
 const SUBS_KEY = 'mySubscriptions';
@@ -85,13 +85,18 @@ export function isSavedSubscription(id) {
 	return savedIds.has(id);
 }
 
-// The items whose details are loaded; the others are gone from the Workshop.
+// The items whose details are loaded.
 export function availableSubscriptions() {
 	return mySubs.items.filter((item) => itemSummaries.get(item.id));
 }
 
+// The others: gone from the Workshop, or left unanswered by Steam.
 export function vanishedSubscriptions() {
-	return mySubs.items.filter((item) => !itemSummaries.get(item.id));
+	const missing = mySubs.items.filter((item) => !itemSummaries.get(item.id));
+	return {
+		gone: missing.filter(({ id }) => goneIds.has(id)),
+		unanswered: missing.filter(({ id }) => !goneIds.has(id)),
+	};
 }
 
 export function markVersionsSeen(items) {

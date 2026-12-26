@@ -171,13 +171,14 @@ function updatedRow(item) {
 function vanishedSection(report) {
 	const failure = 'Checking for vanished mods failed; try again.';
 	return checkSection('subs-find-vanished', 'Find Vanished Mods', failure, report, (box) => {
-		const vanished = vanishedSubscriptions();
-		if (vanished.length === 0) {
-			report('Every subscribed item is still on the Workshop.');
+		const { gone, unanswered } = vanishedSubscriptions();
+		const rest = unanswered.length > 0 ? ` Steam gave no details for ${unanswered.length} more; try again.` : '';
+		if (gone.length === 0) {
+			report(rest ? `No vanished items found.${rest}` : 'Every subscribed item is still on the Workshop.');
 			return;
 		}
-		report(`${vanished.length} subscribed items are gone from the Workshop.`);
-		box.append(makeItemList(vanished, vanishedRow).box);
+		report(`${gone.length} subscribed items are gone from the Workshop.${rest}`);
+		box.append(makeItemList(gone, vanishedRow).box);
 	});
 }
 

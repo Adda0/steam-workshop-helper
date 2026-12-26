@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { stored } from './userscript-stub.js';
-import { itemSummaries } from '../src/details.js';
+import { goneIds, itemSummaries } from '../src/details.js';
 import * as store from '../src/subscription-store.js';
 
 const ids = (items) => items.map((item) => item.id);
 const [one, two, three] = ['1', '2', '3'].map((id) => ({ id, title: `Mod ${id}`, appid: '440' }));
 
-afterEach(() => itemSummaries.clear());
+afterEach(() => {
+	itemSummaries.clear();
+	goneIds.clear();
+});
 
 test('a snapshot reports what was added and what went missing since', () => {
 	store.replaceSubscriptions([one, two]);
@@ -20,11 +23,14 @@ test('a snapshot reports what was added and what went missing since', () => {
 });
 
 test('updates are reported against the versions seen before', () => {
-	store.replaceSubscriptions([one, two, three]);
+	const four = { id: '4', title: 'Mod 4', appid: '440' };
+	store.replaceSubscriptions([one, two, three, four]);
 	itemSummaries.set('1', { time_updated: 10 });
 	itemSummaries.set('2', { time_updated: 10 });
 	itemSummaries.set('3', null);
-	assert.deepEqual(ids(store.vanishedSubscriptions()), ['3']);
+	goneIds.add('3');
+	itemSummaries.set('4', null);
+	assert.deepEqual(store.vanishedSubscriptions(), { gone: [three], unanswered: [four] });
 	const available = store.availableSubscriptions();
 	assert.equal(store.checkForUpdates(available), null, 'no baseline yet');
 	itemSummaries.set('2', { time_updated: 20 });

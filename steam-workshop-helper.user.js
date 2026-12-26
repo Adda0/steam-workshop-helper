@@ -181,6 +181,9 @@
   ];
   var itemDetails = /* @__PURE__ */ new Map();
   var itemSummaries = /* @__PURE__ */ new Map();
+  var goneIds = /* @__PURE__ */ new Set();
+  var RESULT_OK = 1;
+  var RESULT_NOT_FOUND = 9;
   function detailsRow(item) {
     const d = itemDetails.get(item.id);
     return {
@@ -203,7 +206,10 @@
     return fetchInto(itemSummaries, summary2, items, report2);
   }
   async function fetchInto(cache, keep, items, report2) {
-    const missing = items.filter((item) => !cache.has(item.id));
+    const missing = items.filter(({ id }) => {
+      const known = cache.get(id);
+      return known === void 0 || known === null && !goneIds.has(id);
+    });
     for (let start = 0; start < missing.length; start += DETAILS_BATCH) {
       const batch = missing.slice(start, start + DETAILS_BATCH);
       const body = new URLSearchParams({ itemcount: String(batch.length) });
@@ -214,10 +220,12 @@
         body
       });
       if (!response.ok) throw new Error(`Steam Web API answered HTTP ${response.status}`);
-      const { response: data } = await response.json();
+      const published = (await response.json()).response?.publishedfiledetails;
+      if (!Array.isArray(published)) throw new Error("Steam Web API answered without details");
       for (const item of batch) cache.set(item.id, null);
-      for (const d of data.publishedfiledetails) {
-        if (d.result === 1) cache.set(d.publishedfileid, keep(d));
+      for (const d of published) {
+        if (d.result === RESULT_OK) cache.set(d.publishedfileid, keep(d));
+        else if (d.result === RESULT_NOT_FOUND) goneIds.add(d.publishedfileid);
       }
       report2(`Fetching Details ${Math.min(start + batch.length, missing.length)}/${missing.length}`);
     }
@@ -286,7 +294,11 @@
     return mySubs.items.filter((item) => itemSummaries.get(item.id));
   }
   function vanishedSubscriptions() {
-    return mySubs.items.filter((item) => !itemSummaries.get(item.id));
+    const missing = mySubs.items.filter((item) => !itemSummaries.get(item.id));
+    return {
+      gone: missing.filter(({ id }) => goneIds.has(id)),
+      unanswered: missing.filter(({ id }) => !goneIds.has(id))
+    };
   }
   function markVersionsSeen(items) {
     const updateTimes = readUpdateTimes();
@@ -3931,25 +3943,27 @@ ${text2}`;
     const removed = [];
     const banned = [];
     const stale = [];
+    const unanswered = [];
     const cutoff = Date.now() / 1e3 - STALE_DAYS * 86400;
     for (const { id, title } of items) {
       const d = itemDetails.get(id);
-      if (!d) removed.push({ id, title, note: "" });
+      if (!d) (goneIds.has(id) ? removed : unanswered).push({ id, title, note: "" });
       else if (d.banned === 1) banned.push({ id, title: d.title, note: d.ban_reason || "banned" });
       else if (d.time_updated < cutoff) {
         const updated = new Date(d.time_updated * 1e3).toLocaleDateString();
         stale.push({ id, title: d.title, note: `last updated ${updated}` });
       }
     }
-    return { removed, banned, stale };
+    return { removed, banned, stale, unanswered };
   }
   function renderHealth(box) {
-    const { removed, banned, stale } = collectionHealth(knownItems);
+    const { removed, banned, stale, unanswered } = collectionHealth(knownItems);
     box.replaceChildren(
       ...[
         ["Removed from the Workshop", removed],
         ["Banned", banned],
-        ["Not updated for over a year", stale]
+        ["Not updated for over a year", stale],
+        ["No details from Steam, check again", unanswered]
       ].filter(([, entries]) => entries.length > 0).map(([label, entries]) => healthList(label, entries))
     );
     if (!box.hasChildNodes()) setText(box, "Nothing removed, banned or untouched for over a year.");
@@ -4572,13 +4586,14 @@ ${text2}`;
   function vanishedSection(report2) {
     const failure = "Checking for vanished mods failed; try again.";
     return checkSection("subs-find-vanished", "Find Vanished Mods", failure, report2, (box) => {
-      const vanished = vanishedSubscriptions();
-      if (vanished.length === 0) {
-        report2("Every subscribed item is still on the Workshop.");
+      const { gone, unanswered } = vanishedSubscriptions();
+      const rest = unanswered.length > 0 ? ` Steam gave no details for ${unanswered.length} more; try again.` : "";
+      if (gone.length === 0) {
+        report2(rest ? `No vanished items found.${rest}` : "Every subscribed item is still on the Workshop.");
         return;
       }
-      report2(`${vanished.length} subscribed items are gone from the Workshop.`);
-      box.append(makeItemList(vanished, vanishedRow).box);
+      report2(`${gone.length} subscribed items are gone from the Workshop.${rest}`);
+      box.append(makeItemList(gone, vanishedRow).box);
     });
   }
   function replacementsSection(report2) {

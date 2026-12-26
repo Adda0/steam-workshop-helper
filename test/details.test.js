@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { DETAILS_BATCH, detailsRow, fetchDetails, fetchSummaries, itemDetails, itemSummaries } from '../src/details.js';
+import {
+	DETAILS_BATCH,
+	detailsRow,
+	fetchDetails,
+	fetchSummaries,
+	goneIds,
+	itemDetails,
+	itemSummaries,
+} from '../src/details.js';
 
 const originalFetch = globalThis.fetch;
 
@@ -8,6 +16,7 @@ afterEach(() => {
 	globalThis.fetch = originalFetch;
 	itemDetails.clear();
 	itemSummaries.clear();
+	goneIds.clear();
 });
 
 test('fetchDetails batches requests, caches unavailable IDs and reports progress', async () => {
@@ -101,4 +110,53 @@ test('fetchDetails surfaces HTTP failures', async () => {
 		fetchDetails([{ id: '42' }], () => {}),
 		/HTTP 503/,
 	);
+});
+
+test('an answer without details fails and leaves its items to the next fetch', async () => {
+	const item = { id: '42' };
+	const details = { result: 1, publishedfileid: '42', title: 'Alive' };
+	let answer = {};
+	globalThis.fetch = async () => ({ ok: true, json: async () => answer });
+	await assert.rejects(
+		fetchSummaries([item], () => {}),
+		/without details/,
+	);
+	answer = { response: {} };
+	await assert.rejects(
+		fetchSummaries([item], () => {}),
+		/without details/,
+	);
+	assert.equal(itemSummaries.has('42'), false);
+	answer = { response: { publishedfiledetails: [details] } };
+	await fetchSummaries([item], () => {});
+	assert.equal(itemSummaries.get('42').title, 'Alive');
+});
+
+test('only items Steam cannot find are gone, others are asked for again', async () => {
+	const items = [{ id: 'gone' }, { id: 'refused' }, { id: 'omitted' }];
+	const asked = [];
+	globalThis.fetch = async (_url, { body }) => {
+		asked.push([...body.values()].slice(1));
+		return {
+			ok: true,
+			json: async () => ({
+				response: {
+					publishedfiledetails: [
+						{ publishedfileid: 'gone', result: 9 },
+						{ publishedfileid: 'refused', result: 15 },
+					],
+				},
+			}),
+		};
+	};
+	await fetchSummaries(items, () => {});
+	assert.deepEqual([...goneIds], ['gone']);
+	assert.equal(itemSummaries.get('refused'), null, 'counts as loaded, so a filter pass does not loop');
+	await fetchSummaries(items, () => {});
+	assert.deepEqual(asked, [
+		['gone', 'refused', 'omitted'],
+		['refused', 'omitted'],
+	]);
+	await fetchDetails(items, () => {});
+	assert.equal(itemDetails.get('gone'), null, 'known to be gone, but new to this cache');
 });

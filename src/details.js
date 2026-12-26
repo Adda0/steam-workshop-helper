@@ -19,6 +19,11 @@ export const itemDetails = new Map();
 // The few fields the subscriptions need. Whole details, descriptions included,
 // take tens of megabytes for thousands of items.
 export const itemSummaries = new Map();
+// Items Steam says do not exist (removed or hidden). Others without details
+// just got no usable answer, and are asked for again.
+export const goneIds = new Set();
+const RESULT_OK = 1;
+const RESULT_NOT_FOUND = 9;
 
 export function detailsRow(item) {
 	const d = itemDetails.get(item.id);
@@ -45,7 +50,10 @@ export function fetchSummaries(items, report) {
 }
 
 async function fetchInto(cache, keep, items, report) {
-	const missing = items.filter((item) => !cache.has(item.id));
+	const missing = items.filter(({ id }) => {
+		const known = cache.get(id);
+		return known === undefined || (known === null && !goneIds.has(id));
+	});
 	for (let start = 0; start < missing.length; start += DETAILS_BATCH) {
 		const batch = missing.slice(start, start + DETAILS_BATCH);
 		const body = new URLSearchParams({ itemcount: String(batch.length) });
@@ -56,10 +64,12 @@ async function fetchInto(cache, keep, items, report) {
 			body,
 		});
 		if (!response.ok) throw new Error(`Steam Web API answered HTTP ${response.status}`);
-		const { response: data } = await response.json();
+		const published = (await response.json()).response?.publishedfiledetails;
+		if (!Array.isArray(published)) throw new Error('Steam Web API answered without details');
 		for (const item of batch) cache.set(item.id, null);
-		for (const d of data.publishedfiledetails) {
-			if (d.result === 1) cache.set(d.publishedfileid, keep(d));
+		for (const d of published) {
+			if (d.result === RESULT_OK) cache.set(d.publishedfileid, keep(d));
+			else if (d.result === RESULT_NOT_FOUND) goneIds.add(d.publishedfileid);
 		}
 		report(`Fetching Details ${Math.min(start + batch.length, missing.length)}/${missing.length}`);
 	}
