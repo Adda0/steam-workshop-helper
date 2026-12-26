@@ -175,6 +175,7 @@ export function updatePreview() {
 		updatePreviewReplacements(previewParts.replacements, '');
 		previewParts.compatibility.update('');
 		setText(previewParts.activeStatus, '');
+		setText(previewParts.position, '');
 		previewParts.image.removeAttribute('src');
 		previewParts.page.removeAttribute('href');
 		previewParts.next.disabled = true;
@@ -296,7 +297,7 @@ export function updatePreview() {
 			? `Next item (${position + 1}/${items.length}): ${upcoming.title || upcoming.id} (→)`
 			: `Finish review (${position + 1}/${items.length}) (→)`,
 	);
-	next.replaceChildren(icon('next'), document.createTextNode(` ${position + 1}/${items.length}`));
+	setText(previewParts.position, single ? '' : `${position + 1}/${items.length}`);
 	previewParts.hideAuthor.hidden = !details?.creator;
 }
 // The strip is built on the first click, so an item's screenshots cost
@@ -391,6 +392,7 @@ export function createPreview() {
 		replacements: makePart('div', 'replacements'),
 		activeStatus: makePart('div', 'active-status'),
 		compatibility: createPreviewCompatibility(),
+		position: makePart('span', 'position'),
 		previous: makeDialogButton('preview-previous', 'Previous', previousPreview),
 		subscribe: makeDialogButton('preview-subscribe', 'Subscribe', () => subscribeFromPreview()),
 		subscribeRequired: makeDialogButton('preview-subscribe-required', 'Subscribe with Required', () =>
@@ -462,11 +464,13 @@ export function createPreview() {
 		requiredBox,
 		description,
 	);
-	const actions = document.createElement('div');
+	const actions = makePart('div', 'actions');
+	actions.className = 'swh-dialog-row';
 	const navigation = document.createElement('div');
 	navigation.className = 'swh-review-navigation';
-	navigation.append(previous, next);
-	actions.append(subscribe, subscribeRequired, reject, later, page, navigation, previewParts.hideAuthor);
+	next.replaceChildren(icon('next'));
+	navigation.append(previewParts.position, previous, next);
+	actions.append(subscribe, subscribeRequired, reject, later, page, previewParts.hideAuthor, navigation);
 	previewParts.hideAuthor.title = 'Hide every item by this author, until you remove the rule';
 	preview.append(body, actions);
 	preview.addEventListener('close', () => {

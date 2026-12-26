@@ -167,8 +167,20 @@ export const PANEL_CSS = `
 			}
 			#hide-subscribed-container .swh-dialog-row > .swh-review-navigation {
 				display: flex;
+				flex: none;
+				align-items: center;
 				gap: 6px;
 				margin-left: auto;
+			}
+			/* One line: long labels shorten, so the arrows stay in view. */
+			@media (min-width: 700px) {
+				#hide-subscribed-container #hide-subscribed-preview-actions {
+					flex-wrap: nowrap;
+				}
+				#hide-subscribed-preview-actions > .swh-review-button {
+					overflow: hidden;
+					text-overflow: ellipsis;
+				}
 			}
 			#hide-subscribed-container .swh-dialog-body {
 				flex: 1;

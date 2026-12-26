@@ -49,7 +49,7 @@ The panel offers these actions:
     Steam's own **Subscribe to All** button.
   - **Not Interested** hides the item from every list from now on, and moves on.
   - **Later** moves the item to the end of the review.
-  - **Next Item (3/30)** moves on without deciding; **Previous** goes back, e.g. to undo **Not Interested**.
+  - **→** moves on without deciding; **←** goes back, e.g. to undo **Not Interested**. Left of them is your place (3/30).
     **Full Page** opens the item's Steam page, e.g. for screenshots, required items or comments. The page has its own
     **Next Item** and **Later** buttons, which load the next one in the same tab, so you can also review on full pages
     throughout. **Not Interested** moves on too; if you undo it, you stay on the item. **✕** next to them stops the
