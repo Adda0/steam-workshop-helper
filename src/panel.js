@@ -27,7 +27,7 @@ import {
 	updateVersionSelects,
 } from './panel-updates.js';
 import { createPasteDialog, openPasteList } from './paste-list.js';
-import { createPreview } from './preview.js';
+import { createPreview, openCardPreview } from './preview.js';
 import { closeConfig, createRailPanel } from './rail.js';
 import { createItemReplacements } from './replacement-suggestions.js';
 import { saveReview } from './review-queue.js';
@@ -406,6 +406,14 @@ function createItemCompareButton() {
 	return ui.itemCompareButton;
 }
 
+function createItemPreviewButton() {
+	ui.itemPreviewButton = makeListButton('item-preview', 'Preview this item here, without starting a review', () =>
+		openCardPreview(ui.itemPreviewButton.item),
+	);
+	ui.itemPreviewButton.style.cssText = LIST_BUTTON_STYLE;
+	return ui.itemPreviewButton;
+}
+
 function createItemActions() {
 	const item = () => ui.itemRejectButton.item;
 	ui.itemRejectButton = makeListButton('item-reject', '', rejectPage);
@@ -455,6 +463,7 @@ export function createFloatingPanel() {
 		createHeader(moveButton),
 		createItemSubscribeButton(),
 		createItemCompareButton(),
+		createItemPreviewButton(),
 		createItemActions(),
 		createItemActiveStatus(),
 		...createItemReplacements(),

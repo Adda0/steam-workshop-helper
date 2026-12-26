@@ -11,6 +11,7 @@ import { openNoteEditor, openNotes } from './item-notes.js';
 import { changeCollectCount, copyListedItems, openListedItems } from './list-actions.js';
 import { openNotInterested } from './not-interested-dialog.js';
 import { railButtons, ui } from './panel-parts.js';
+import { openCardPreview } from './preview.js';
 import { updateButton, updateCopyButton, updateRailButtons, updateVersionSelects } from './panel-updates.js';
 import { openPasteList } from './paste-list.js';
 import { rejectPage, resumeReview, startReview } from './review.js';
@@ -221,6 +222,7 @@ export function createRailPanel() {
 		makeRailButton('notInterested', 'reject', openNotInterested),
 		makeRailButton('compare', 'compare', openCompare),
 		makeRailButton('itemCompare', 'compare', addDetailsItemToCompare),
+		makeRailButton('itemPreview', 'eye', () => openCardPreview(ui.itemPreviewButton.item)),
 		makeRailButton('itemReject', 'reject', rejectPage),
 		makeRailButton('itemNote', 'note', openItemNote),
 		makeRailButton('notes', 'note', openNotes),

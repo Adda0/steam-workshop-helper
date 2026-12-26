@@ -62,6 +62,7 @@ export function updatePanelLayout() {
 	ui.layoutButton.replaceChildren(icon(settings.panelMode === 'rail' ? 'wide' : 'rail'));
 	setControlLabel(ui.layoutButton, settings.panelMode === 'rail' ? 'Use wide panel' : 'Use icon side panel');
 	ui.itemSubscribeButton.classList.toggle('swh-rail-button', settings.panelMode === 'rail');
+	ui.itemPreviewButton.classList.toggle('swh-rail-button', settings.panelMode === 'rail');
 	ui.itemCompareButton.classList.toggle('swh-rail-button', settings.panelMode === 'rail');
 	for (const control of ui.itemActions.children)
 		control.classList.toggle('swh-rail-button', settings.panelMode === 'rail');
@@ -95,6 +96,9 @@ export function updateRailButtons() {
 	setControlDisabled(railButtons.notInterested, notInterested.size === 0);
 	setControlLabel(railButtons.compare, ui.compareButton.textContent);
 	railButtons.itemCompare.style.display = IS_DETAILS_PAGE ? '' : 'none';
+	railButtons.itemPreview.style.display = ui.itemPreviewButton.style.display;
+	setControlLabel(railButtons.itemPreview, ui.itemPreviewButton.title);
+	setControlDisabled(railButtons.itemPreview, ui.itemPreviewButton.disabled);
 	for (const name of ['itemReject', 'itemNote']) railButtons[name].style.display = ui.itemActions.style.display;
 	setControlLabel(railButtons.itemReject, ui.itemRejectButton.title);
 	setControlLabel(railButtons.itemNote, ui.itemNoteButton.title);
@@ -273,8 +277,14 @@ function updateItemSubscribeButton() {
 	updateItemReplacements(rimworldId);
 	updateItemCompatibility(rimworldId);
 	setText(ui.itemActiveStatus, activeListStatus(rimworldId, steamButton.classList.contains('toggled')));
-	const picked = item !== null && compareSelection.has(item.id);
 	const itemDisplay = steamButton ? '' : 'none';
+	ui.itemPreviewButton.style.display = itemDisplay;
+	ui.itemPreviewButton.item = item;
+	setControlDisabled(ui.itemPreviewButton, !item);
+	ui.itemPreviewButton.replaceChildren(
+		settings.panelMode === 'rail' ? icon('eye') : document.createTextNode('Preview'),
+	);
+	const picked = item !== null && compareSelection.has(item.id);
 	if (ui.itemCompareButton.style.display !== itemDisplay) ui.itemCompareButton.style.display = itemDisplay;
 	setControlDisabled(ui.itemCompareButton, !item || picked);
 	setControlDisabled(railButtons.itemCompare, !item || picked);

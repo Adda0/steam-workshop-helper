@@ -2959,6 +2959,7 @@ ${text2}`;
     ui.layoutButton.replaceChildren(icon(settings.panelMode === "rail" ? "wide" : "rail"));
     setControlLabel(ui.layoutButton, settings.panelMode === "rail" ? "Use wide panel" : "Use icon side panel");
     ui.itemSubscribeButton.classList.toggle("swh-rail-button", settings.panelMode === "rail");
+    ui.itemPreviewButton.classList.toggle("swh-rail-button", settings.panelMode === "rail");
     ui.itemCompareButton.classList.toggle("swh-rail-button", settings.panelMode === "rail");
     for (const control of ui.itemActions.children)
       control.classList.toggle("swh-rail-button", settings.panelMode === "rail");
@@ -2990,6 +2991,9 @@ ${text2}`;
     setControlDisabled(railButtons.notInterested, notInterested.size === 0);
     setControlLabel(railButtons.compare, ui.compareButton.textContent);
     railButtons.itemCompare.style.display = IS_DETAILS_PAGE ? "" : "none";
+    railButtons.itemPreview.style.display = ui.itemPreviewButton.style.display;
+    setControlLabel(railButtons.itemPreview, ui.itemPreviewButton.title);
+    setControlDisabled(railButtons.itemPreview, ui.itemPreviewButton.disabled);
     for (const name of ["itemReject", "itemNote"]) railButtons[name].style.display = ui.itemActions.style.display;
     setControlLabel(railButtons.itemReject, ui.itemRejectButton.title);
     setControlLabel(railButtons.itemNote, ui.itemNoteButton.title);
@@ -3152,8 +3156,14 @@ ${text2}`;
     updateItemReplacements(rimworldId);
     updateItemCompatibility(rimworldId);
     setText(ui.itemActiveStatus, activeListStatus(rimworldId, steamButton.classList.contains("toggled")));
-    const picked = item !== null && compareSelection.has(item.id);
     const itemDisplay = steamButton ? "" : "none";
+    ui.itemPreviewButton.style.display = itemDisplay;
+    ui.itemPreviewButton.item = item;
+    setControlDisabled(ui.itemPreviewButton, !item);
+    ui.itemPreviewButton.replaceChildren(
+      settings.panelMode === "rail" ? icon("eye") : document.createTextNode("Preview")
+    );
+    const picked = item !== null && compareSelection.has(item.id);
     if (ui.itemCompareButton.style.display !== itemDisplay) ui.itemCompareButton.style.display = itemDisplay;
     setControlDisabled(ui.itemCompareButton, !item || picked);
     setControlDisabled(railButtons.itemCompare, !item || picked);
@@ -4694,6 +4704,7 @@ ${text2}`;
       makeRailButton("notInterested", "reject", openNotInterested),
       makeRailButton("compare", "compare", openCompare),
       makeRailButton("itemCompare", "compare", addDetailsItemToCompare),
+      makeRailButton("itemPreview", "eye", () => openCardPreview(ui.itemPreviewButton.item)),
       makeRailButton("itemReject", "reject", rejectPage),
       makeRailButton("itemNote", "note", openItemNote),
       makeRailButton("notes", "note", openNotes),
@@ -5647,6 +5658,15 @@ ${text2}`;
     ui.itemCompareButton.style.cssText = LIST_BUTTON_STYLE;
     return ui.itemCompareButton;
   }
+  function createItemPreviewButton() {
+    ui.itemPreviewButton = makeListButton(
+      "item-preview",
+      "Preview this item here, without starting a review",
+      () => openCardPreview(ui.itemPreviewButton.item)
+    );
+    ui.itemPreviewButton.style.cssText = LIST_BUTTON_STYLE;
+    return ui.itemPreviewButton;
+  }
   function createItemActions() {
     const item = () => ui.itemRejectButton.item;
     ui.itemRejectButton = makeListButton("item-reject", "", rejectPage);
@@ -5693,6 +5713,7 @@ ${text2}`;
       createHeader(moveButton),
       createItemSubscribeButton(),
       createItemCompareButton(),
+      createItemPreviewButton(),
       createItemActions(),
       createItemActiveStatus(),
       ...createItemReplacements(),

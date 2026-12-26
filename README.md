@@ -200,9 +200,9 @@ Loading requires a Steam login; every button that changes subscriptions acts onl
   `steamcommunity.com/profiles/<steamid>/myworkshopfiles/…`
 - Collections: `steamcommunity.com/sharedfiles/filedetails/?id=…` and
   `steamcommunity.com/workshop/filedetails/?id=…`
-- Single items, at the same addresses as collections: subscribe, not-interested, private note/tags, comparison and
-  RimWorld replacement suggestions, plus the controls of a running review and the list tools when the item has
-  required items.
+- Single items, at the same addresses as collections: subscribe, preview, not-interested, private note/tags,
+  comparison and RimWorld replacement suggestions, plus the controls of a running review and the list tools when the
+  item has required items.
 
 You need to be logged in to Steam Community; logged out, nothing is marked as subscribed.
 
