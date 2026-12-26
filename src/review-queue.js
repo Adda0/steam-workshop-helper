@@ -22,15 +22,36 @@ export function syncReview() {
 }
 
 // A review that is already going on here stays.
-function restoreReview({ items, position }) {
+const isReview = ({ items, position }) =>
+	Array.isArray(items) &&
+	items.every(isItem) &&
+	Number.isInteger(position) &&
+	position >= 0 &&
+	position <= items.length;
+
+function restoreReview(saved) {
 	syncReview();
-	if (review || !Array.isArray(items) || !items.every(isItem)) return 0;
-	if (!Number.isInteger(position) || position < 0 || position > items.length) return 0;
-	saveReview({ items: toReviewItems(items), position });
+	if (review || !isReview(saved)) return 0;
+	saveReview({ items: toReviewItems(saved.items), position: saved.position });
 	return 1;
 }
 
 export const reviewBackup = { accepts: isRecord, read: () => GM_getValue(REVIEW_KEY, null), restore: restoreReview };
+
+// Two browsers went on with it before they synced: what is left of both.
+function mergeReviews(mine, theirs) {
+	const queued = new Set(theirs.items.map(({ id }) => id));
+	const rest = mine.items.slice(mine.position).filter(({ id }) => !queued.has(id));
+	return { items: [...theirs.items, ...rest], position: theirs.position };
+}
+
+export const reviewSync = {
+	keys: [REVIEW_KEY],
+	read: () => Object.entries({ queue: GM_getValue(REVIEW_KEY, null) }).filter(([, queue]) => queue),
+	isValid: (key, value) => key === 'queue' && isRecord(value) && isReview(value),
+	merge: mergeReviews,
+	apply: (changes) => saveReview(changes.get('queue') ?? null),
+};
 
 export function toReviewItems(items) {
 	return items.map(({ id, title, cleanup }) => (cleanup === true ? { id, title, cleanup } : { id, title }));

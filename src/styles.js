@@ -194,7 +194,8 @@ export const PANEL_CSS = `
 				height: fit-content;
 				max-height: calc(100vh - 32px);
 			}
-			#hide-subscribed-auto-backup {
+			#hide-subscribed-auto-backup,
+			#hide-subscribed-sync-section {
 				margin-top: 16px;
 				padding-top: 12px;
 				border-top: 1px solid #2a475e;

@@ -1,5 +1,6 @@
 import { isId, isRecord } from './checks.js';
 import { itemDetails } from './details.js';
+import { recordSync } from './sync-record.js';
 
 // Steam has no version field: games that care use tags such as "1.7" or
 // "Build 42". A bare number needs a prefix, it could mean anything.
@@ -49,6 +50,10 @@ export const versionsBackup = {
 	read: () => GM_getValue(VERSIONS_KEY, {}),
 	restore: restoreVersions,
 };
+
+export const versionsSync = recordSync(VERSIONS_KEY, {
+	isValid: (appid, value) => isId(appid) && typeof value === 'string',
+});
 
 export function updateKnownVersions(items) {
 	const ofListingApp = items.map((item) => itemDetails.get(item.id)).filter((d) => d && isOfListingApp(d));

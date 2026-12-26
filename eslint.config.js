@@ -35,6 +35,7 @@ const browserGlobals = {
 	fetch: 'readonly',
 	Response: 'readonly',
 	caches: 'readonly',
+	GM_addValueChangeListener: 'readonly',
 	GM_getValue: 'readonly',
 	GM_setValue: 'readonly',
 	GM_xmlhttpRequest: 'readonly',

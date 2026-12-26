@@ -67,6 +67,23 @@ function restoreSeen(saved) {
 
 export const seenBackup = { accepts: Array.isArray, read: () => GM_getValue(SEEN_KEY, []), restore: restoreSeen };
 
+export const seenSync = {
+	keys: [SEEN_KEY],
+	read: () => GM_getValue(SEEN_KEY, []).map((id) => [id, true]),
+	isValid: (id, value) => isId(id) && value === true,
+	apply(changes) {
+		const stored = new Set(GM_getValue(SEEN_KEY, []));
+		for (const [id, seen] of changes) {
+			if (seen) stored.add(id);
+			else stored.delete(id);
+		}
+		const kept = [...stored].slice(-SEEN_CAP);
+		GM_setValue(SEEN_KEY, kept);
+		seenIds = new Set([...kept, ...unsavedSeen]);
+		hooks.applyFilter();
+	},
+};
+
 export function startSeenTracking() {
 	seenObserver = new IntersectionObserver(
 		(entries) => {

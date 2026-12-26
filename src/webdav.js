@@ -71,6 +71,34 @@ export async function downloadFile(server, name) {
 	return responseText;
 }
 
+// A proxy that compresses answers marks their ETag; the server knows it unmarked.
+function etagOf({ responseHeaders }) {
+	const etag = /^etag:\s*(.*?)\s*$/im.exec(responseHeaders ?? '')?.[1] ?? '';
+	return etag.replace(/^W\//, '').replace(/-(gzip|br|zstd)"$/, '"');
+}
+
+// { text, etag }, with a null text if there is no such file, or
+// { unchanged: true } if it is still the version of `etag`.
+export async function readVersion(server, name, etag) {
+	const headers = { 'Cache-Control': 'no-cache', ...(etag ? { 'If-None-Match': etag } : {}) };
+	const response = await send(server, 'GET', server.folder + name, { headers });
+	if (response.status === 304) return { unchanged: true };
+	if (response.status === 404) return { text: null, etag: '' };
+	if (response.status !== 200) throw new Error(failureText(response.status));
+	return { text: response.responseText, etag: etagOf(response) };
+}
+
+// Replaces only the version of `etag`, or with `isNew` no file at all. Returns
+// the new ETag, or null if another browser was faster.
+export async function writeVersion(server, name, text, { etag, isNew }) {
+	const condition = isNew ? { 'If-None-Match': '*' } : etag ? { 'If-Match': etag } : {};
+	const headers = { 'Content-Type': 'application/json', ...condition };
+	const response = await send(server, 'PUT', server.folder + name, { headers, data: text });
+	if (response.status === 412) return null;
+	if (response.status !== 201 && response.status !== 204) throw new Error(failureText(response.status));
+	return etagOf(response);
+}
+
 export async function deleteFile(server, name) {
 	const { status } = await send(server, 'DELETE', server.folder + name);
 	// 404: another browser deleted it first.

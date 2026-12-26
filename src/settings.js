@@ -46,15 +46,21 @@ export const isCollectCount = (value) => Number.isInteger(value) && value >= 1 &
 
 // The user's remembered choices. A stored value that is not one of `options`,
 // not `valid` or, without either, not of the fallback's type (from another
-// version of the script or a backup) falls back to the default.
+// version of the script or a backup) falls back to the default. Those that are
+// `perBrowser` are not synced: they depend on the screen or the computer.
 const SETTINGS = {
 	// The key predates the dim and only modes.
 	filterEnabled: { key: 'hideSubscribedItems', fallback: false },
 	filterMode: { key: 'filterMode', fallback: 'hide', options: Object.keys(FILTER_MODES) },
-	panelMode: { key: 'panelMode', fallback: 'wide', options: ['wide', 'collapsed', 'rail'] },
-	panelPosition: { key: 'panelPosition', fallback: bottomCorner('left'), valid: isPosition },
+	panelMode: { key: 'panelMode', fallback: 'wide', options: ['wide', 'collapsed', 'rail'], perBrowser: true },
+	panelPosition: { key: 'panelPosition', fallback: bottomCorner('left'), valid: isPosition, perBrowser: true },
 	// For collections and single items, whose main column is on the left.
-	detailsPanelPosition: { key: 'detailsPanelPosition', fallback: bottomCorner('right'), valid: isPosition },
+	detailsPanelPosition: {
+		key: 'detailsPanelPosition',
+		fallback: bottomCorner('right'),
+		valid: isPosition,
+		perBrowser: true,
+	},
 	copyFormat: { key: 'copyFormat', fallback: 'ids', options: Object.keys(COPY_FORMATS) },
 	copyTitles: { key: 'copyTitles', fallback: false },
 	collectCount: { key: 'collectPageCount', fallback: 5, valid: isCollectCount },
@@ -64,9 +70,15 @@ const SETTINGS = {
 	cardInfo: { key: 'cardInfo', fallback: false },
 	seenMode: { key: 'seenMode', fallback: 'off', options: Object.keys(SEEN_MODES) },
 	endlessReview: { key: 'reviewEndless', fallback: false },
-	autoBackupFile: { key: 'autoBackupFile', fallback: 'off', options: Object.keys(BACKUP_PERIODS) },
-	autoBackupServer: { key: 'autoBackupServer', fallback: 'off', options: Object.keys(BACKUP_PERIODS) },
-	autoBackupKeep: { key: 'autoBackupKeep', fallback: 'all', options: Object.keys(BACKUP_KEEP) },
+	autoBackupFile: { key: 'autoBackupFile', fallback: 'off', options: Object.keys(BACKUP_PERIODS), perBrowser: true },
+	autoBackupServer: {
+		key: 'autoBackupServer',
+		fallback: 'off',
+		options: Object.keys(BACKUP_PERIODS),
+		perBrowser: true,
+	},
+	autoBackupKeep: { key: 'autoBackupKeep', fallback: 'all', options: Object.keys(BACKUP_KEEP), perBrowser: true },
+	syncEnabled: { key: 'syncEnabled', fallback: false, perBrowser: true },
 	pasteSkipSubscribed: { key: 'pasteSkipSubscribed', fallback: true },
 };
 
@@ -100,3 +112,17 @@ function restoreSettings(saved) {
 }
 
 export const settingsBackup = { accepts: isRecord, read: readSettings, restore: restoreSettings };
+
+const syncedNames = Object.keys(SETTINGS).filter((name) => !SETTINGS[name].perBrowser);
+export const settingsSync = {
+	keys: syncedNames.map((name) => SETTINGS[name].key),
+	read() {
+		const values = readSettings();
+		return syncedNames.map((name) => [name, values[name]]);
+	},
+	isValid: (name, value) => syncedNames.includes(name) && isValid(SETTINGS[name], value),
+	// Only stored, for the next page: this one keeps showing its own.
+	apply(changes) {
+		for (const [name, value] of changes) if (value !== undefined) GM_setValue(SETTINGS[name].key, value);
+	},
+};

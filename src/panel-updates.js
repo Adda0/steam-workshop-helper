@@ -20,6 +20,7 @@ import { review, reviewIndex } from './review-queue.js';
 import { seenIds } from './seen.js';
 import { AGE_FILTERS, FILTER_MODES, settings, VERSION_MODES } from './settings.js';
 import { SORTS } from './sorts.js';
+import { isSyncFailing, isSyncOn, syncState } from './sync.js';
 import { isLoggedOut } from './steam-requests.js';
 import { mySubs } from './subscription-store.js';
 import { knownVersions, version } from './versions.js';
@@ -128,12 +129,17 @@ export function updateRailButtons() {
 	if (ui.railForgetButton) ui.railForgetButton.style.display = collectedPages > 0 ? '' : 'none';
 }
 
-// A backup that silently stopped is worse than none.
+// A backup or sync that silently stopped is worse than none.
 export function updateBackupButton() {
-	const failing = isBackupFailing(settings.autoBackupServer, backupState('server'), Date.now());
-	setText(ui.backupButton, failing ? 'Back Up & Restore (Uploads Fail)' : 'Back Up & Restore');
-	setControlLabel(railButtons.backup, failing ? 'Back up and restore: uploads fail' : 'Back up and restore');
-	for (const control of [ui.backupButton, railButtons.backup]) control.classList.toggle('swh-undo', failing);
+	const now = Date.now();
+	const problems = [];
+	if (isBackupFailing(settings.autoBackupServer, backupState('server'), now)) problems.push('Uploads Fail');
+	if (isSyncOn() && isSyncFailing(syncState(), now)) problems.push('Sync Fails');
+	const suffix = problems.length > 0 ? ` (${problems.join(', ')})` : '';
+	setText(ui.backupButton, `Back Up & Restore${suffix}`);
+	setControlLabel(railButtons.backup, `Back up and restore${suffix}`);
+	for (const control of [ui.backupButton, railButtons.backup])
+		control.classList.toggle('swh-undo', problems.length > 0);
 }
 
 export function updateOpenButton() {

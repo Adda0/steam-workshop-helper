@@ -17,6 +17,8 @@ import { openPreview, updatePreview } from './preview.js';
 import { isInConfig } from './rail.js';
 import { syncReview } from './review-queue.js';
 import { startSeenTracking } from './seen.js';
+import { updateSync } from './sync-controls.js';
+import { startSync } from './sync.js';
 
 function init() {
 	createFloatingPanel();
@@ -24,6 +26,7 @@ function init() {
 	applyFilter();
 	updateBackupButton();
 	runAutoBackups();
+	startSync();
 	document.addEventListener('visibilitychange', () => {
 		if (document.hidden) return;
 		syncReview();
@@ -60,6 +63,7 @@ Object.assign(hooks, {
 	updateBackup: () => {
 		updateBackupButton();
 		updateAutoBackup();
+		updateSync();
 	},
 });
 

@@ -19,8 +19,12 @@ const shim = (seed, file) => `
 	window.__log = [];
 	const log = (...entry) => __log.push(entry);
 	window.GM_getValue = (key, fallback) => (Object.hasOwn(__gm, key) ? structuredClone(__gm[key]) : fallback);
+	const listeners = {};
+	window.GM_addValueChangeListener = (key, listener) => { listeners[key] = listener; };
 	window.GM_setValue = (key, value) => {
+		const old = JSON.stringify(__gm[key]);
 		__gm[key] = JSON.parse(JSON.stringify(value));
+		if (old !== JSON.stringify(value)) listeners[key]?.(key, old, value, false);
 		log('gm', key, JSON.stringify(value));
 		sessionStorage.setItem('gm', JSON.stringify(__gm));
 	};
@@ -29,7 +33,7 @@ const shim = (seed, file) => `
 	const realFetch = window.fetch;
 	window.GM_xmlhttpRequest = ({ url, method = 'GET', headers, data, onload, onerror }) => {
 		log('gmxhr', url, method);
-		realFetch(url, { method, headers, body: data }).then(async (r) => onload({ status: r.status, responseText: await r.text() })).catch(onerror);
+		realFetch(url, { method, headers, body: data }).then(async (r) => onload({ status: r.status, responseHeaders: [...r.headers].map((h) => h.join(': ')).join('\\r\\n'), responseText: await r.text() })).catch(onerror);
 	};
 	window.fetch = (url, options) => {
 		log('fetch', String(url), options?.method ?? 'GET', String(options?.body ?? ''), options?.credentials ?? '');
@@ -159,7 +163,12 @@ export async function openPage(browser, url, { bundle = BUNDLE, seed = {}, file 
 				{ name: 'content-type', value: reply.type },
 				{ name: 'access-control-allow-origin', value: '*' },
 				{ name: 'access-control-allow-methods', value: 'PUT, PROPFIND, DELETE' },
-				{ name: 'access-control-allow-headers', value: 'authorization, content-type, depth' },
+				{
+					name: 'access-control-allow-headers',
+					value: 'authorization, cache-control, content-type, depth, if-match, if-none-match',
+				},
+				{ name: 'access-control-expose-headers', value: 'etag' },
+				...(reply.etag ? [{ name: 'etag', value: reply.etag }] : []),
 			],
 			body: Buffer.from(reply.body).toString('base64'),
 		}).catch(() => {}); // The page moved on.

@@ -38,3 +38,19 @@ export const notInterestedBackup = {
 	read: () => GM_getValue(NOT_INTERESTED_KEY, []),
 	restore: restoreNotInterested,
 };
+
+export const notInterestedSync = {
+	keys: [NOT_INTERESTED_KEY],
+	read: () => GM_getValue(NOT_INTERESTED_KEY, []),
+	isValid: (id, title) => isId(id) && typeof title === 'string',
+	apply(changes) {
+		syncNotInterested();
+		for (const [id, title] of changes) {
+			if (title === undefined) notInterested.delete(id);
+			else notInterested.set(id, title);
+		}
+		GM_setValue(NOT_INTERESTED_KEY, [...notInterested]);
+		hooks.applyFilter();
+		hooks.updatePreview();
+	},
+};

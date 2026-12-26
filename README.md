@@ -162,7 +162,7 @@ It can also upload backups to a WebDAV server on such a schedule. For Nextcloud,
 `https://<server>/remote.php/dav/files/<user>/<folder>/`. **Save & Upload Now** tries it right away.
 
 - Several browsers and computers can share one folder. Every upload is a new file named with its date, time and browser;
-  change the name in **This browser** to tell them apart. Backups are not merged: each holds what its own browser remembers.
+  change the name in **This browser** to tell them apart. Backups are not merged; see [Sync](#sync) for that.
 - **Keep** picks how many uploads of this browser stay: all of them, or the newest 5, 10 or 30. Older ones are deleted
   after its next successful upload. Uploads of other browsers and any other files are never touched.
 - **Restore From Server** lists the uploads of every browser, newest first, and restores the one you pick. In a new browser, enter the
@@ -171,6 +171,24 @@ It can also upload backups to a WebDAV server on such a schedule. For Nextcloud,
   dialog tells why.
 - The userscript manager stores the address, user name and password unencrypted. They are never part of a backup.
 - The script may contact any server (`@connect *`), as it cannot know yours. Tampermonkey asks before the first upload.
+
+### Sync
+
+**Sync with my other browsers through this folder** in the same dialog keeps several browsers and computers in step through
+one file, `steam-workshop-helper-sync.json`, in the WebDAV folder. Enter the same folder and turn it on in each of them.
+
+- Everything in a backup is synced, deletions included. Exceptions are the panel's mode and position and the backup and sync choices,
+  which stay with each browser. The subscribed list is not synced either: load it from Steam.
+- A browser syncs when you open or return to a Workshop page, at most once a minute, a few seconds after a change, and when
+  you leave its tab. If you close the browser within seconds of a change, that change waits for its next Workshop page;
+  **Sync Now** makes sure.
+- Browsers that were both used before they synced are merged entry by entry. If both changed the same one, a change
+  outweighs a deletion, both texts of a note and both snapshots are kept, and the newer mod list or tracked collection is used.
+  For settings, the ones on the server are used. A new browser therefore takes over your settings and adds its own entries.
+- Two browsers writing at once do not overwrite each other if the server supports ETags, as Nextcloud does.
+- Every browser needs the same version of the sync file's format; one that is too old says so and changes nothing.
+- Sync is not a backup: deleting something deletes it everywhere. Keep the automatic uploads on.
+- A failed sync is tried again after ten minutes. After a day of failures, the button says **Sync Fails**.
 
 ## Collection tools
 

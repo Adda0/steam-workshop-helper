@@ -1,6 +1,7 @@
 import { isId, isItem, isRecord } from './checks.js';
 import { goneIds, itemSummaries } from './details.js';
 import { hooks } from './hooks.js';
+import { recordSync } from './sync-record.js';
 
 const SUBS_KEY = 'mySubscriptions';
 // { fetchedAt, items: [{ id, title, appid }] } from the account's own list, plus
@@ -177,3 +178,17 @@ export const updateTimesBackup = {
 	restore: (saved) =>
 		restoreEntries(UPDATES_KEY, readUpdateTimes, saved, ([id, time]) => isId(id) && Number.isFinite(time)),
 };
+
+export const snapshotsSync = recordSync(SNAPSHOTS_KEY, {
+	isValid: (name, value) => isSnapshot([name, value]),
+	// Two browsers may both have made a "Snapshot 1".
+	copyKey(name, taken) {
+		let number = 2;
+		while (taken(`${name} (${number})`)) number++;
+		return `${name} (${number})`;
+	},
+});
+export const updateTimesSync = recordSync(UPDATES_KEY, {
+	isValid: (id, time) => isId(id) && Number.isFinite(time),
+	merge: Math.max,
+});

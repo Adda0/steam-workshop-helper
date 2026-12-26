@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.35.0
+// @version      2.36.0
 // @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, review one by one, copy or subscribe to listed items across pages; copy Web API details, show them on cards and sort/filter by them, game version included; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -17,6 +17,7 @@
 // @match        https://steamcommunity.com/sharedfiles/filedetails/*
 // @grant        GM_setValue
 // @grant        GM_getValue
+// @grant        GM_addValueChangeListener
 // @grant        GM_xmlhttpRequest
 // @connect      raw.githubusercontent.com
 // @connect      *
@@ -46,11 +47,11 @@
     ]);
     return [browser ?? "Browser", system].filter(Boolean).join(" on ");
   }
+  var randomId = () => [...crypto.getRandomValues(new Uint8Array(4))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   function readBrowser() {
     const saved = GM_getValue(BROWSER_KEY, null);
     if (saved) return saved;
-    const id = [...crypto.getRandomValues(new Uint8Array(4))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-    const browser = { id, name: defaultBrowserName(navigator.userAgent) };
+    const browser = { id: randomId(), name: defaultBrowserName(navigator.userAgent) };
     GM_setValue(BROWSER_KEY, browser);
     return browser;
   }
@@ -66,6 +67,7 @@
   // src/checks.js
   var isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
   var isId = (id) => typeof id === "string" && /^[1-9]\d*$/.test(id);
+  var isTextList = (value) => Array.isArray(value) && value.every((entry2) => typeof entry2 === "string");
   var isItem = (item) => isRecord(item) && isId(item.id) && typeof item.title === "string";
 
   // src/hooks.js
@@ -116,9 +118,10 @@
     setActiveProfile({ ...activeProfile, matchedIds });
     return activePackageMatches;
   }
-  var isTextList = (value) => Array.isArray(value) && value.every((entry2) => typeof entry2 === "string");
-  function restoreActiveProfile({ at, packageIds, workshopIds, matchedIds = [] }) {
-    if (!Number.isFinite(at) || ![packageIds, workshopIds, matchedIds].every(isTextList)) return 0;
+  var isProfile = ({ at, packageIds, workshopIds, matchedIds = [] }) => Number.isFinite(at) && [packageIds, workshopIds, matchedIds].every(isTextList);
+  function restoreActiveProfile(profile) {
+    if (!isProfile(profile)) return 0;
+    const { at, packageIds, workshopIds, matchedIds = [] } = profile;
     setActiveProfile({ at, packageIds, workshopIds, matchedIds });
     return 1;
   }
@@ -126,6 +129,13 @@
     accepts: isRecord,
     read: () => GM_getValue(PROFILE_KEY, null),
     restore: restoreActiveProfile
+  };
+  var activeProfileSync = {
+    keys: [PROFILE_KEY],
+    read: () => Object.entries({ list: GM_getValue(PROFILE_KEY, null) }).filter(([, profile]) => profile),
+    isValid: (key, value) => key === "list" && isRecord(value) && isProfile(value),
+    merge: (mine, theirs) => mine.at > theirs.at ? mine : theirs,
+    apply: (changes) => setActiveProfile(changes.get("list") ?? null)
   };
   var PACKAGE_ID = /^[a-z0-9][a-z0-9._-]*\.[a-z0-9._-]+$/i;
   function packageIdToken(token) {
@@ -416,10 +426,9 @@
     hooks.applyFilter();
     if (hideRulesDialog?.open) renderHideRules();
   }
+  var isRule = (rule) => ["keyword", "description", "author"].includes(rule?.type) && [rule.value, rule.label].every((text2) => typeof text2 === "string") && rule.value !== "";
   function restoreHideRules(saved) {
-    const valid = saved.filter(
-      (rule) => ["keyword", "description", "author"].includes(rule?.type) && [rule.value, rule.label].every((text2) => typeof text2 === "string") && rule.value !== ""
-    );
+    const valid = saved.filter(isRule);
     for (const { type, value, label } of valid) addHideRule({ type, value, label });
     return valid.length;
   }
@@ -427,6 +436,24 @@
     accepts: Array.isArray,
     read: () => GM_getValue(HIDE_RULES_KEY, []),
     restore: restoreHideRules
+  };
+  var ruleKey = ({ type, value }) => `${type}:${value}`;
+  var hideRulesSync = {
+    keys: [HIDE_RULES_KEY],
+    read: () => GM_getValue(HIDE_RULES_KEY, []).map((rule) => [ruleKey(rule), rule]),
+    isValid: (key, rule) => isRule(rule) && key === ruleKey(rule),
+    apply(changes) {
+      syncHideRules();
+      const rules = new Map(hideRules.map((rule) => [ruleKey(rule), rule]));
+      for (const [key, rule] of changes) {
+        if (rule) rules.set(key, rule);
+        else rules.delete(key);
+      }
+      hideRules = [...rules.values()];
+      GM_setValue(HIDE_RULES_KEY, hideRules);
+      hooks.applyFilter();
+      if (hideRulesDialog?.open) renderHideRules();
+    }
   };
   function renderHideRules() {
     const rows = hideRules.map((rule) => {
@@ -597,6 +624,23 @@
     return root;
   }
 
+  // src/sync-record.js
+  var recordSync = (key, { onApply = () => {
+  }, ...rules }) => ({
+    keys: [key],
+    read: () => Object.entries(GM_getValue(key, {})),
+    apply(changes) {
+      const record = GM_getValue(key, {});
+      for (const [name, value] of changes) {
+        if (value === void 0) delete record[name];
+        else record[name] = value;
+      }
+      GM_setValue(key, record);
+      onApply();
+    },
+    ...rules
+  });
+
   // src/item-notes.js
   var NOTES_KEY = "itemNotes";
   var itemNotes = new Map(Object.entries(GM_getValue(NOTES_KEY, {})));
@@ -611,10 +655,13 @@
   function syncNotes() {
     itemNotes = new Map(Object.entries(GM_getValue(NOTES_KEY, {})));
   }
-  function saveNotes() {
-    GM_setValue(NOTES_KEY, Object.fromEntries(itemNotes));
+  function notesChanged() {
     hooks.applyFilter();
     if (notesDialog?.open) renderNotes();
+  }
+  function saveNotes() {
+    GM_setValue(NOTES_KEY, Object.fromEntries(itemNotes));
+    notesChanged();
   }
   function setNote(id, value) {
     syncNotes();
@@ -632,6 +679,23 @@
     return valid.length;
   }
   var notesBackup = { accepts: isRecord, read: () => GM_getValue(NOTES_KEY, {}), restore: importNotes };
+  function mergeNotes(mine, theirs) {
+    const [longer, shorter] = [mine.note, theirs.note].sort((a, b) => b.length - a.length);
+    return {
+      note: longer.includes(shorter) ? longer : `${theirs.note}
+
+${mine.note}`,
+      tags: [.../* @__PURE__ */ new Set([...theirs.tags ?? [], ...mine.tags ?? []])]
+    };
+  }
+  var notesSync = recordSync(NOTES_KEY, {
+    isValid: (id, value) => isId(id) && typeof value?.note === "string" && isTextList(value.tags ?? []),
+    merge: mergeNotes,
+    onApply() {
+      syncNotes();
+      notesChanged();
+    }
+  });
   function openNoteEditor(item) {
     syncNotes();
     noteEditingId = item.id;
@@ -750,6 +814,21 @@
     read: () => GM_getValue(NOT_INTERESTED_KEY, []),
     restore: restoreNotInterested
   };
+  var notInterestedSync = {
+    keys: [NOT_INTERESTED_KEY],
+    read: () => GM_getValue(NOT_INTERESTED_KEY, []),
+    isValid: (id, title) => isId(id) && typeof title === "string",
+    apply(changes) {
+      syncNotInterested();
+      for (const [id, title] of changes) {
+        if (title === void 0) notInterested.delete(id);
+        else notInterested.set(id, title);
+      }
+      GM_setValue(NOT_INTERESTED_KEY, [...notInterested]);
+      hooks.applyFilter();
+      hooks.updatePreview();
+    }
+  };
 
   // src/page.js
   function pageAppId() {
@@ -789,14 +868,26 @@
     syncNotInterested();
     refreshReview();
   }
-  function restoreReview({ items, position }) {
+  var isReview = ({ items, position }) => Array.isArray(items) && items.every(isItem) && Number.isInteger(position) && position >= 0 && position <= items.length;
+  function restoreReview(saved) {
     syncReview();
-    if (review || !Array.isArray(items) || !items.every(isItem)) return 0;
-    if (!Number.isInteger(position) || position < 0 || position > items.length) return 0;
-    saveReview({ items: toReviewItems(items), position });
+    if (review || !isReview(saved)) return 0;
+    saveReview({ items: toReviewItems(saved.items), position: saved.position });
     return 1;
   }
   var reviewBackup = { accepts: isRecord, read: () => GM_getValue(REVIEW_KEY, null), restore: restoreReview };
+  function mergeReviews(mine, theirs) {
+    const queued = new Set(theirs.items.map(({ id }) => id));
+    const rest = mine.items.slice(mine.position).filter(({ id }) => !queued.has(id));
+    return { items: [...theirs.items, ...rest], position: theirs.position };
+  }
+  var reviewSync = {
+    keys: [REVIEW_KEY],
+    read: () => Object.entries({ queue: GM_getValue(REVIEW_KEY, null) }).filter(([, queue]) => queue),
+    isValid: (key, value) => key === "queue" && isRecord(value) && isReview(value),
+    merge: mergeReviews,
+    apply: (changes) => saveReview(changes.get("queue") ?? null)
+  };
   function toReviewItems(items) {
     return items.map(({ id, title, cleanup }) => cleanup === true ? { id, title, cleanup } : { id, title });
   }
@@ -1030,10 +1121,15 @@
     // The key predates the dim and only modes.
     filterEnabled: { key: "hideSubscribedItems", fallback: false },
     filterMode: { key: "filterMode", fallback: "hide", options: Object.keys(FILTER_MODES) },
-    panelMode: { key: "panelMode", fallback: "wide", options: ["wide", "collapsed", "rail"] },
-    panelPosition: { key: "panelPosition", fallback: bottomCorner("left"), valid: isPosition },
+    panelMode: { key: "panelMode", fallback: "wide", options: ["wide", "collapsed", "rail"], perBrowser: true },
+    panelPosition: { key: "panelPosition", fallback: bottomCorner("left"), valid: isPosition, perBrowser: true },
     // For collections and single items, whose main column is on the left.
-    detailsPanelPosition: { key: "detailsPanelPosition", fallback: bottomCorner("right"), valid: isPosition },
+    detailsPanelPosition: {
+      key: "detailsPanelPosition",
+      fallback: bottomCorner("right"),
+      valid: isPosition,
+      perBrowser: true
+    },
     copyFormat: { key: "copyFormat", fallback: "ids", options: Object.keys(COPY_FORMATS) },
     copyTitles: { key: "copyTitles", fallback: false },
     collectCount: { key: "collectPageCount", fallback: 5, valid: isCollectCount },
@@ -1043,9 +1139,15 @@
     cardInfo: { key: "cardInfo", fallback: false },
     seenMode: { key: "seenMode", fallback: "off", options: Object.keys(SEEN_MODES) },
     endlessReview: { key: "reviewEndless", fallback: false },
-    autoBackupFile: { key: "autoBackupFile", fallback: "off", options: Object.keys(BACKUP_PERIODS) },
-    autoBackupServer: { key: "autoBackupServer", fallback: "off", options: Object.keys(BACKUP_PERIODS) },
-    autoBackupKeep: { key: "autoBackupKeep", fallback: "all", options: Object.keys(BACKUP_KEEP) },
+    autoBackupFile: { key: "autoBackupFile", fallback: "off", options: Object.keys(BACKUP_PERIODS), perBrowser: true },
+    autoBackupServer: {
+      key: "autoBackupServer",
+      fallback: "off",
+      options: Object.keys(BACKUP_PERIODS),
+      perBrowser: true
+    },
+    autoBackupKeep: { key: "autoBackupKeep", fallback: "all", options: Object.keys(BACKUP_KEEP), perBrowser: true },
+    syncEnabled: { key: "syncEnabled", fallback: false, perBrowser: true },
     pasteSkipSubscribed: { key: "pasteSkipSubscribed", fallback: true }
   };
   function isValid({ fallback, options, valid = (value2) => typeof value2 === typeof fallback }, value) {
@@ -1072,6 +1174,19 @@
     return names.length;
   }
   var settingsBackup = { accepts: isRecord, read: readSettings, restore: restoreSettings };
+  var syncedNames = Object.keys(SETTINGS).filter((name) => !SETTINGS[name].perBrowser);
+  var settingsSync = {
+    keys: syncedNames.map((name) => SETTINGS[name].key),
+    read() {
+      const values = readSettings();
+      return syncedNames.map((name) => [name, values[name]]);
+    },
+    isValid: (name, value) => syncedNames.includes(name) && isValid(SETTINGS[name], value),
+    // Only stored, for the next page: this one keeps showing its own.
+    apply(changes) {
+      for (const [name, value] of changes) if (value !== void 0) GM_setValue(SETTINGS[name].key, value);
+    }
+  };
 
   // src/seen.js
   var SEEN_KEY = "seenItems";
@@ -1123,6 +1238,22 @@
     return valid.length;
   }
   var seenBackup = { accepts: Array.isArray, read: () => GM_getValue(SEEN_KEY, []), restore: restoreSeen };
+  var seenSync = {
+    keys: [SEEN_KEY],
+    read: () => GM_getValue(SEEN_KEY, []).map((id) => [id, true]),
+    isValid: (id, value) => isId(id) && value === true,
+    apply(changes) {
+      const stored = new Set(GM_getValue(SEEN_KEY, []));
+      for (const [id, seen] of changes) {
+        if (seen) stored.add(id);
+        else stored.delete(id);
+      }
+      const kept = [...stored].slice(-SEEN_CAP);
+      GM_setValue(SEEN_KEY, kept);
+      seenIds = /* @__PURE__ */ new Set([...kept, ...unsavedSeen]);
+      hooks.applyFilter();
+    }
+  };
   function startSeenTracking() {
     seenObserver = new IntersectionObserver(
       (entries) => {
@@ -1277,6 +1408,19 @@
     read: readUpdateTimes,
     restore: (saved) => restoreEntries(UPDATES_KEY, readUpdateTimes, saved, ([id, time]) => isId(id) && Number.isFinite(time))
   };
+  var snapshotsSync = recordSync(SNAPSHOTS_KEY, {
+    isValid: (name, value) => isSnapshot([name, value]),
+    // Two browsers may both have made a "Snapshot 1".
+    copyKey(name, taken) {
+      let number = 2;
+      while (taken(`${name} (${number})`)) number++;
+      return `${name} (${number})`;
+    }
+  });
+  var updateTimesSync = recordSync(UPDATES_KEY, {
+    isValid: (id, time) => isId(id) && Number.isFinite(time),
+    merge: Math.max
+  });
 
   // src/tracked-collections.js
   var TRACKED_COLLECTIONS_KEY = "trackedCollections";
@@ -1297,10 +1441,13 @@
   function syncTrackedCollections() {
     trackedCollections = GM_getValue(TRACKED_COLLECTIONS_KEY, {});
   }
-  function saveTrackedCollections() {
-    GM_setValue(TRACKED_COLLECTIONS_KEY, trackedCollections);
+  function trackingChanged() {
     trackedIndex = null;
     hooks.applyFilter();
+  }
+  function saveTrackedCollections() {
+    GM_setValue(TRACKED_COLLECTIONS_KEY, trackedCollections);
+    trackingChanged();
   }
   function trackCollection(id, title, ids) {
     syncTrackedCollections();
@@ -1329,6 +1476,14 @@
     read: () => GM_getValue(TRACKED_COLLECTIONS_KEY, {}),
     restore: restoreTrackedCollections
   };
+  var trackedCollectionsSync = recordSync(TRACKED_COLLECTIONS_KEY, {
+    isValid: (id, collection) => isTracked([id, collection]),
+    merge: (mine, theirs) => mine.savedAt > theirs.savedAt ? mine : theirs,
+    onApply() {
+      syncTrackedCollections();
+      trackingChanged();
+    }
+  });
 
   // src/versions.js
   var VERSION_TAG_RE = /^(?:(?:build|version|v)\s*\d+(?:\.\d+)*|\d+(?:\.\d+)+)$/i;
@@ -1362,6 +1517,9 @@
     read: () => GM_getValue(VERSIONS_KEY, {}),
     restore: restoreVersions
   };
+  var versionsSync = recordSync(VERSIONS_KEY, {
+    isValid: (appid, value) => isId(appid) && typeof value === "string"
+  });
   function updateKnownVersions(items) {
     const ofListingApp = items.map((item) => itemDetails.get(item.id)).filter((d) => d && isOfListingApp(d));
     knownVersions = itemVersions({ tags: ofListingApp.flatMap((d) => d.tags ?? []) }).filter(
@@ -1460,6 +1618,26 @@
     if (status === 404) throw new Error("the file is no longer on the server");
     if (status !== 200) throw new Error(failureText(status));
     return responseText;
+  }
+  function etagOf({ responseHeaders }) {
+    const etag = /^etag:\s*(.*?)\s*$/im.exec(responseHeaders ?? "")?.[1] ?? "";
+    return etag.replace(/^W\//, "").replace(/-(gzip|br|zstd)"$/, '"');
+  }
+  async function readVersion(server, name, etag) {
+    const headers = { "Cache-Control": "no-cache", ...etag ? { "If-None-Match": etag } : {} };
+    const response = await send(server, "GET", server.folder + name, { headers });
+    if (response.status === 304) return { unchanged: true };
+    if (response.status === 404) return { text: null, etag: "" };
+    if (response.status !== 200) throw new Error(failureText(response.status));
+    return { text: response.responseText, etag: etagOf(response) };
+  }
+  async function writeVersion(server, name, text2, { etag, isNew }) {
+    const condition = isNew ? { "If-None-Match": "*" } : etag ? { "If-Match": etag } : {};
+    const headers = { "Content-Type": "application/json", ...condition };
+    const response = await send(server, "PUT", server.folder + name, { headers, data: text2 });
+    if (response.status === 412) return null;
+    if (response.status !== 201 && response.status !== 204) throw new Error(failureText(response.status));
+    return etagOf(response);
   }
   async function deleteFile(server, name) {
     const { status } = await send(server, "DELETE", server.folder + name);
@@ -1592,6 +1770,208 @@
     return { box, show };
   }
 
+  // src/merge.js
+  var sortedKeys = (_key, value) => isRecord(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : 1)) : value;
+  function fingerprint(value) {
+    const text2 = JSON.stringify(value, sortedKeys);
+    if (text2 === void 0 || text2.length <= 16) return text2;
+    let a = 3735928559;
+    let b = 1103547991;
+    for (let i = 0; i < text2.length; i++) {
+      const code = text2.charCodeAt(i);
+      a = Math.imul(a ^ code, 2654435761);
+      b = Math.imul(b ^ code, 1597334677);
+    }
+    a = Math.imul(a ^ a >>> 16, 2246822507) ^ Math.imul(b ^ b >>> 13, 3266489909);
+    b = Math.imul(b ^ b >>> 16, 2246822507) ^ Math.imul(a ^ a >>> 13, 3266489909);
+    return `#${(4294967296 * (2097151 & b) + (a >>> 0)).toString(36)}`;
+  }
+  var withPrints = (entries) => new Map(entries.map(([key, value]) => [key, { value, print: fingerprint(value) }]));
+  var samePrints = (entries, prints) => entries.size === prints.size && [...entries].every(([key, { print }]) => prints.get(key) === print);
+  function mergeEntries({ merge, copyKey }, base, mine, theirs) {
+    const merged = /* @__PURE__ */ new Map();
+    const copies = [];
+    for (const key of /* @__PURE__ */ new Set([...theirs.keys(), ...mine.keys()])) {
+      const [my, their, before] = [mine.get(key), theirs.get(key), base.get(key)];
+      let entry2 = their;
+      if (their?.print === before) entry2 = my;
+      else if (my && my.print !== before && my.print !== their?.print) {
+        if (their && copyKey) copies.push([key, my]);
+        else if (their && merge) [[, entry2]] = withPrints([[key, merge(my.value, their.value)]]);
+        else entry2 = their ?? my;
+      }
+      if (entry2) merged.set(key, entry2);
+    }
+    const known = new Set([...merged.values()].map(({ print }) => print));
+    for (const [key, entry2] of copies)
+      if (!known.has(entry2.print))
+        merged.set(
+          copyKey(key, (name) => merged.has(name)),
+          entry2
+        );
+    return merged;
+  }
+
+  // src/sync.js
+  var SYNC_FILE = "steam-workshop-helper-sync.json";
+  var FORMAT2 = "steam-workshop-helper-sync";
+  var VERSION2 = 1;
+  var PARTS2 = {
+    settings: settingsSync,
+    gameVersions: versionsSync,
+    notes: notesSync,
+    hideRules: hideRulesSync,
+    notInterested: notInterestedSync,
+    seen: seenSync,
+    trackedCollections: trackedCollectionsSync,
+    snapshots: snapshotsSync,
+    updateTimes: updateTimesSync,
+    activeProfile: activeProfileSync,
+    review: reviewSync
+  };
+  var STATE_KEY2 = "syncState";
+  var BASE_KEY = "syncBase";
+  var CHECK_MS = 60 * 1e3;
+  var RETRY_MS2 = 10 * 60 * 1e3;
+  var DAY_MS2 = 24 * 60 * 60 * 1e3;
+  var CHANGE_DELAY_MS = 3e3;
+  var ATTEMPTS = 4;
+  var syncState = () => GM_getValue(STATE_KEY2, {});
+  var isSyncOn = () => readSettings().syncEnabled && readServer() !== null;
+  function resetSyncState() {
+    GM_setValue(STATE_KEY2, {});
+  }
+  var isSyncFailing = ({ syncedAt = 0, error }, now) => Boolean(error) && now - syncedAt >= DAY_MS2;
+  var syncDelay = ({ syncedAt = 0, triedAt = 0, error }, now) => Math.max(0, (error ? triedAt + RETRY_MS2 : syncedAt + CHECK_MS) - now);
+  var readBase = () => GM_getValue(BASE_KEY, null);
+  var printsOf = (base, name) => new Map(Object.entries(base?.parts[name] ?? {}));
+  var readPart = (part) => withPrints(part.read().filter(([key, value]) => part.isValid(key, value)));
+  var hasLocalChanges = (base) => Object.entries(PARTS2).some(([name, part]) => !samePrints(readPart(part), printsOf(base, name)));
+  var isEntry = (entry2) => Array.isArray(entry2) && entry2.length === 2 && typeof entry2[0] === "string";
+  function parseSyncFile(text2) {
+    const damaged = () => new Error("the sync file on the server is damaged; delete it there to start again");
+    let file;
+    try {
+      file = JSON.parse(text2);
+    } catch {
+      throw damaged();
+    }
+    if (file?.format !== FORMAT2 || typeof file.id !== "string" || !isRecord(file.parts)) throw damaged();
+    if (file.version !== VERSION2) throw new Error("another browser has a newer version of this script; update it here");
+    for (const name of Object.keys(PARTS2)) {
+      const entries = file.parts[name] ?? [];
+      if (!Array.isArray(entries) || !entries.every(isEntry)) throw damaged();
+    }
+    return file;
+  }
+  function mergePart(part, base, entries) {
+    const foreign = new Map(entries.filter(([key, value]) => !part.isValid(key, value)));
+    const theirs = withPrints(entries.filter(([key]) => !foreign.has(key)));
+    const mine = readPart(part);
+    for (const key of foreign.keys()) mine.delete(key);
+    const merged = mergeEntries(part, base, mine, theirs);
+    const mergedPrints = new Map([...merged].map(([key, { print }]) => [key, print]));
+    return { part, foreign, mine, merged, mergedPrints, changed: !samePrints(theirs, mergedPrints) };
+  }
+  function applyMerged({ part, foreign, mine, merged }) {
+    const now = readPart(part);
+    const changes = /* @__PURE__ */ new Map();
+    for (const key of /* @__PURE__ */ new Set([...merged.keys(), ...mine.keys()])) {
+      const before = mine.get(key)?.print;
+      const after = merged.get(key);
+      if (foreign.has(key) || after?.print === before || now.get(key)?.print !== before) continue;
+      changes.set(key, after?.value);
+    }
+    if (changes.size > 0) part.apply(changes);
+  }
+  async function trySync(server) {
+    const base = readBase();
+    const etag = base?.folder === server.folder && !hasLocalChanges(base) ? base.etag : "";
+    const file = await readVersion(server, SYNC_FILE, etag);
+    if (file.unchanged) return true;
+    if (readBase()?.stamp !== base?.stamp) return false;
+    const remote = file.text === null ? null : parseSyncFile(file.text);
+    const known = remote && remote.id === base?.id ? base : null;
+    const results = Object.entries(PARTS2).map(([name, part]) => [
+      name,
+      mergePart(part, printsOf(known, name), remote?.parts[name] ?? [])
+    ]);
+    const id = remote?.id ?? randomId();
+    let newEtag = file.etag;
+    if (!remote || results.some(([, { changed }]) => changed)) {
+      const parts = { ...remote?.parts };
+      for (const [name, { foreign, merged }] of results)
+        parts[name] = [...foreign, ...[...merged].map(([key, { value }]) => [key, value])];
+      const text2 = JSON.stringify({ format: FORMAT2, version: VERSION2, id, parts });
+      newEtag = await writeVersion(server, SYNC_FILE, text2, { etag: file.etag, isNew: !remote });
+      if (newEtag === null) return false;
+    }
+    for (const [, result] of results) applyMerged(result);
+    GM_setValue(BASE_KEY, {
+      stamp: randomId(),
+      id,
+      folder: server.folder,
+      etag: newEtag,
+      parts: Object.fromEntries(results.map(([name, { mergedPrints }]) => [name, Object.fromEntries(mergedPrints)]))
+    });
+    return true;
+  }
+  async function runSync() {
+    GM_setValue(STATE_KEY2, { ...syncState(), triedAt: Date.now() });
+    try {
+      let done = false;
+      for (let i = 0; i < ATTEMPTS && !done; i++) done = await trySync(readServer());
+      if (!done) throw new Error("other browsers keep changing the sync file");
+      GM_setValue(STATE_KEY2, { syncedAt: Date.now(), error: "" });
+    } catch (error) {
+      console.error("[HideSubscribed] syncing failed:", error);
+      GM_setValue(STATE_KEY2, { ...syncState(), error: error.message });
+    }
+    hooks.updateBackup();
+  }
+  var running = null;
+  var checkTimer = null;
+  var changeTimer = null;
+  function syncNow() {
+    clearTimeout(changeTimer);
+    changeTimer = null;
+    running ??= runSync().finally(() => running = null);
+    return running;
+  }
+  function syncChanges() {
+    changeTimer = null;
+    if (running) queueChanges();
+    else if (isSyncOn() && hasLocalChanges(readBase())) void syncNow();
+  }
+  function queueChanges() {
+    clearTimeout(changeTimer);
+    changeTimer = setTimeout(syncChanges, CHANGE_DELAY_MS);
+  }
+  function scheduleCheck() {
+    clearTimeout(checkTimer);
+    if (document.hidden || !isSyncOn()) return;
+    checkTimer = setTimeout(
+      () => {
+        if (!document.hidden && isSyncOn()) void syncNow();
+      },
+      syncDelay(syncState(), Date.now())
+    );
+  }
+  function startSync() {
+    for (const key of Object.values(PARTS2).flatMap(({ keys }) => keys))
+      GM_addValueChangeListener(key, (_key, _old, _new, fromOtherTab) => {
+        if (!fromOtherTab) queueChanges();
+      });
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) scheduleCheck();
+      else if (changeTimer !== null) {
+        clearTimeout(changeTimer);
+        syncChanges();
+      }
+    });
+    scheduleCheck();
+  }
+
   // src/auto-backup-controls.js
   var fileStatus = null;
   var serverStatus = null;
@@ -1636,8 +2016,10 @@
     saveBrowserName(serverFields.browser.value.trim());
     fillServerFields();
     const server = readServer();
-    if (server?.folder !== before?.folder || server?.user !== before?.user)
+    if (server?.folder !== before?.folder || server?.user !== before?.user) {
       saveBackupState("server", { savedAt: 0, error: "", cleanupError: "" });
+      resetSyncState();
+    }
     if (!server) setText(serverStatus, "No server is saved.");
     return Boolean(server);
   }
@@ -3900,10 +4282,15 @@ ${text2}`;
     if (ui.railForgetButton) ui.railForgetButton.style.display = collectedPages > 0 ? "" : "none";
   }
   function updateBackupButton() {
-    const failing = isBackupFailing(settings.autoBackupServer, backupState("server"), Date.now());
-    setText(ui.backupButton, failing ? "Back Up & Restore (Uploads Fail)" : "Back Up & Restore");
-    setControlLabel(railButtons.backup, failing ? "Back up and restore: uploads fail" : "Back up and restore");
-    for (const control of [ui.backupButton, railButtons.backup]) control.classList.toggle("swh-undo", failing);
+    const now = Date.now();
+    const problems = [];
+    if (isBackupFailing(settings.autoBackupServer, backupState("server"), now)) problems.push("Uploads Fail");
+    if (isSyncOn() && isSyncFailing(syncState(), now)) problems.push("Sync Fails");
+    const suffix = problems.length > 0 ? ` (${problems.join(", ")})` : "";
+    setText(ui.backupButton, `Back Up & Restore${suffix}`);
+    setControlLabel(railButtons.backup, `Back up and restore${suffix}`);
+    for (const control of [ui.backupButton, railButtons.backup])
+      control.classList.toggle("swh-undo", problems.length > 0);
   }
   function updateOpenButton() {
     if (!ui.openButton) return;
@@ -4386,6 +4773,55 @@ ${text2}`;
     return profileDialog;
   }
 
+  // src/sync-controls.js
+  var syncStatus = null;
+  var syncButton = null;
+  function updateSync() {
+    syncButton.hidden = !settings.syncEnabled;
+    setText(syncStatus, settings.syncEnabled ? statusText() : "");
+  }
+  function statusText() {
+    if (!readServer()) return "Nothing is synced yet: enter the folder on your server above.";
+    const { syncedAt, error } = syncState();
+    const last = syncedAt ? `Last synced ${new Date(syncedAt).toLocaleString()}.` : "";
+    return error ? `The last sync failed: ${error}. ${last}` : last;
+  }
+  async function sync() {
+    syncButton.disabled = true;
+    setText(syncStatus, "Syncing...");
+    await syncNow();
+    syncButton.disabled = false;
+  }
+  function createSyncControls(saveServer2) {
+    const heading = document.createElement("strong");
+    heading.textContent = "Sync";
+    const label = document.createElement("label");
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.id = "hide-subscribed-sync";
+    checkbox.checked = settings.syncEnabled;
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked && !saveServer2()) checkbox.checked = false;
+      saveSetting("syncEnabled", checkbox.checked);
+      updateSync();
+      if (checkbox.checked) void sync();
+    });
+    label.append(checkbox, " Sync with my other browsers through this folder");
+    syncButton = makeDialogButton("sync-now", "Sync Now", () => saveServer2() && sync());
+    const row = document.createElement("div");
+    row.className = "swh-backup-row";
+    row.append(label, syncButton);
+    syncStatus = document.createElement("div");
+    syncStatus.id = "hide-subscribed-sync-status";
+    syncStatus.setAttribute("role", "status");
+    const hint = document.createElement("div");
+    hint.textContent = "Turn it on in every browser, with the same folder. Changes and deletions then reach the others when they open or return to a Workshop page; settings apply from the next page on. The panel, the backup choices and the subscribed list stay separate.";
+    const section = document.createElement("div");
+    section.id = "hide-subscribed-sync-section";
+    section.append(heading, row, syncStatus, hint);
+    return section;
+  }
+
   // src/backup-dialog.js
   var backupDialog = null;
   var backupStatus = null;
@@ -4417,6 +4853,7 @@ ${text2}`;
     showStatus("");
     fillServerFields();
     updateAutoBackup();
+    updateSync();
     backupDialog.showModal();
   }
   function createBackupDialog() {
@@ -4428,7 +4865,7 @@ ${text2}`;
     backupStatus = document.createElement("div");
     backupStatus.id = "hide-subscribed-backup-status";
     backupStatus.setAttribute("role", "status");
-    body.append(explanation, backupStatus, createAutoBackupControls(applyBackup));
+    body.append(explanation, backupStatus, createAutoBackupControls(applyBackup), createSyncControls(saveFields));
     const actions = document.createElement("div");
     actions.className = "swh-dialog-row";
     reloadButton = makeDialogButton("backup-reload", "Reload Page", () => location.reload());
@@ -5152,12 +5589,12 @@ ${text2}`;
   var NO_SESSION = "Steam session not found; reload the page.";
   function renderSubscriptions(status = "") {
     if (!subsDialog.open) return;
-    const statusText = document.createElement("div");
-    const report2 = (text2) => setText(statusText, text2);
+    const statusText2 = document.createElement("div");
+    const report2 = (text2) => setText(statusText2, text2);
     report2(status);
     subsBody.replaceChildren(
       ...loadSection(report2),
-      statusText,
+      statusText2,
       ...lastBulk?.items.length > 0 ? [undoSection(report2)] : [],
       ...updatesSection(report2),
       ...vanishedSection(report2),
@@ -5920,7 +6357,8 @@ ${text2}`;
 				height: fit-content;
 				max-height: calc(100vh - 32px);
 			}
-			#hide-subscribed-auto-backup {
+			#hide-subscribed-auto-backup,
+			#hide-subscribed-sync-section {
 				margin-top: 16px;
 				padding-top: 12px;
 				border-top: 1px solid #2a475e;
@@ -6953,6 +7391,7 @@ ${text2}`;
     applyFilter();
     updateBackupButton();
     runAutoBackups();
+    startSync();
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) return;
       syncReview();
@@ -6982,6 +7421,7 @@ ${text2}`;
     updateBackup: () => {
       updateBackupButton();
       updateAutoBackup();
+      updateSync();
     }
   });
   if (document.readyState === "loading") {

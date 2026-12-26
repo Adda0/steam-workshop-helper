@@ -1,4 +1,4 @@
-import { isRecord } from './checks.js';
+import { isRecord, isTextList } from './checks.js';
 import { hooks } from './hooks.js';
 
 const PROFILE_KEY = 'activeProfile';
@@ -34,10 +34,12 @@ export function matchActivePackages(database) {
 	return activePackageMatches;
 }
 
-const isTextList = (value) => Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+const isProfile = ({ at, packageIds, workshopIds, matchedIds = [] }) =>
+	Number.isFinite(at) && [packageIds, workshopIds, matchedIds].every(isTextList);
 
-function restoreActiveProfile({ at, packageIds, workshopIds, matchedIds = [] }) {
-	if (!Number.isFinite(at) || ![packageIds, workshopIds, matchedIds].every(isTextList)) return 0;
+function restoreActiveProfile(profile) {
+	if (!isProfile(profile)) return 0;
+	const { at, packageIds, workshopIds, matchedIds = [] } = profile;
 	setActiveProfile({ at, packageIds, workshopIds, matchedIds });
 	return 1;
 }
@@ -46,6 +48,14 @@ export const activeProfileBackup = {
 	accepts: isRecord,
 	read: () => GM_getValue(PROFILE_KEY, null),
 	restore: restoreActiveProfile,
+};
+
+export const activeProfileSync = {
+	keys: [PROFILE_KEY],
+	read: () => Object.entries({ list: GM_getValue(PROFILE_KEY, null) }).filter(([, profile]) => profile),
+	isValid: (key, value) => key === 'list' && isRecord(value) && isProfile(value),
+	merge: (mine, theirs) => (mine.at > theirs.at ? mine : theirs),
+	apply: (changes) => setActiveProfile(changes.get('list') ?? null),
 };
 
 const PACKAGE_ID = /^[a-z0-9][a-z0-9._-]*\.[a-z0-9._-]+$/i;

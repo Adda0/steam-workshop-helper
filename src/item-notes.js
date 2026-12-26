@@ -1,8 +1,9 @@
 import { bbLink } from './bbcode.js';
-import { isRecord } from './checks.js';
+import { isId, isRecord, isTextList } from './checks.js';
 import { downloadJson, makeDialog, makeDialogButton, pickJsonFile, setText } from './dom.js';
 import { hooks } from './hooks.js';
 import { ITEM_URL_PREFIX } from './steam.js';
+import { recordSync } from './sync-record.js';
 
 // Private notes and tags by item ID. They live in script storage, so the
 // manager can export and import them for backup.
@@ -22,10 +23,14 @@ function syncNotes() {
 	itemNotes = new Map(Object.entries(GM_getValue(NOTES_KEY, {})));
 }
 
-function saveNotes() {
-	GM_setValue(NOTES_KEY, Object.fromEntries(itemNotes));
+function notesChanged() {
 	hooks.applyFilter();
 	if (notesDialog?.open) renderNotes();
+}
+
+function saveNotes() {
+	GM_setValue(NOTES_KEY, Object.fromEntries(itemNotes));
+	notesChanged();
 }
 
 // `value` is { note, tags }, or null to delete the note.
@@ -48,6 +53,24 @@ export function importNotes(notes) {
 }
 
 export const notesBackup = { accepts: isRecord, read: () => GM_getValue(NOTES_KEY, {}), restore: importNotes };
+
+// Written in two browsers before they synced: both texts are kept.
+function mergeNotes(mine, theirs) {
+	const [longer, shorter] = [mine.note, theirs.note].sort((a, b) => b.length - a.length);
+	return {
+		note: longer.includes(shorter) ? longer : `${theirs.note}\n\n${mine.note}`,
+		tags: [...new Set([...(theirs.tags ?? []), ...(mine.tags ?? [])])],
+	};
+}
+
+export const notesSync = recordSync(NOTES_KEY, {
+	isValid: (id, value) => isId(id) && typeof value?.note === 'string' && isTextList(value.tags ?? []),
+	merge: mergeNotes,
+	onApply() {
+		syncNotes();
+		notesChanged();
+	},
+});
 
 export function openNoteEditor(item) {
 	syncNotes();

@@ -1,5 +1,6 @@
 import { isId, isRecord } from './checks.js';
 import { hooks } from './hooks.js';
+import { recordSync } from './sync-record.js';
 
 const TRACKED_COLLECTIONS_KEY = 'trackedCollections';
 // id -> { title, ids, savedAt }; ids include nested collections' items.
@@ -25,10 +26,14 @@ function syncTrackedCollections() {
 	trackedCollections = GM_getValue(TRACKED_COLLECTIONS_KEY, {});
 }
 
-function saveTrackedCollections() {
-	GM_setValue(TRACKED_COLLECTIONS_KEY, trackedCollections);
+function trackingChanged() {
 	trackedIndex = null;
 	hooks.applyFilter();
+}
+
+function saveTrackedCollections() {
+	GM_setValue(TRACKED_COLLECTIONS_KEY, trackedCollections);
+	trackingChanged();
 }
 
 export function trackCollection(id, title, ids) {
@@ -62,3 +67,12 @@ export const trackedCollectionsBackup = {
 	read: () => GM_getValue(TRACKED_COLLECTIONS_KEY, {}),
 	restore: restoreTrackedCollections,
 };
+
+export const trackedCollectionsSync = recordSync(TRACKED_COLLECTIONS_KEY, {
+	isValid: (id, collection) => isTracked([id, collection]),
+	merge: (mine, theirs) => (mine.savedAt > theirs.savedAt ? mine : theirs),
+	onApply() {
+		syncTrackedCollections();
+		trackingChanged();
+	},
+});

@@ -464,6 +464,48 @@ describe('what the page shows', { concurrency: true }, () => {
 		assert.equal(rows.filter((row) => / — unknown browser/.test(row)).length, 6);
 	});
 
+	test('two browsers sync their notes, deletions included, through one file', async (t) => {
+		let file = null;
+		const answer = (request, url) => {
+			if (url.host !== 'cloud.example') return null;
+			assert.equal(url.pathname, '/dav/steam-workshop-helper-sync.json');
+			const sent = Object.fromEntries(Object.entries(request.headers).map(([k, v]) => [k.toLowerCase(), v]));
+			const reply = (status, body = '') => ({ status, type: 'application/json', body, etag: file?.etag });
+			if (request.method === 'GET') {
+				if (!file) return reply(404);
+				return sent['if-none-match'] === file.etag ? reply(304) : reply(200, file.text);
+			}
+			if (file ? sent['if-match'] !== file.etag : sent['if-none-match'] !== '*') return reply(412);
+			file = { text: request.postData, etag: `"${Number(file?.etag.slice(1, -1) ?? 0) + 1}"` };
+			return reply(204);
+		};
+		const itemNotes = { 1000001: { note: 'from the laptop', tags: [] } };
+		const laptop = await open(t, BROWSE, { seed: { itemNotes, sortOrder: 'title' }, answer });
+		const desktop = await open(t, BROWSE, { answer });
+		const grid = (page) => page.evaluate(`document.getElementById('grid').textContent`);
+		for (const page of [laptop, desktop]) {
+			await page.step(click('backup'));
+			await page.step(click('sync'));
+			assert.equal(file === null, page === laptop, 'needs a server first');
+			await page.step(set('backup-address', 'https://cloud.example/dav/'));
+			await page.step(click('sync'));
+			assert.match(await textOf(page, 'sync-status'), /^Last synced/);
+		}
+		assert.match(await grid(desktop), /from the laptop/);
+		assert.equal(await desktop.evaluate('window.__gm.sortOrder'), 'title');
+
+		// No click on Sync Now: a change is sent by itself.
+		const before = file.etag;
+		await desktop.step(['delete the note', `GM_setValue('itemNotes', {})`]);
+		await desktop.step(['wait', 'new Promise((resolve) => setTimeout(resolve, 3300))']);
+		assert.notEqual(file.etag, before);
+		// An older sync is repeated when a page opens.
+		await laptop.evaluate(`GM_setValue('syncState', { syncedAt: ${NOW - 120000} })`);
+		await laptop.step(['reload', 'location.reload()']);
+		assert.doesNotMatch(await grid(laptop), /from the laptop/);
+		assert.deepEqual(await laptop.evaluate('window.__gm.itemNotes'), {});
+	});
+
 	test('another file restores nothing', async (t) => {
 		const page = await open(t, BROWSE, { file: '{"version":1,"notes":{}}' });
 		await page.step(click('backup'));

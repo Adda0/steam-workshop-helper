@@ -21,14 +21,14 @@ export function defaultBrowserName(userAgent) {
 	return [browser ?? 'Browser', system].filter(Boolean).join(' on ');
 }
 
+export const randomId = () =>
+	[...crypto.getRandomValues(new Uint8Array(4))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+
 // The ID is random: names need not differ, and may change.
 export function readBrowser() {
 	const saved = GM_getValue(BROWSER_KEY, null);
 	if (saved) return saved;
-	const id = [...crypto.getRandomValues(new Uint8Array(4))]
-		.map((byte) => byte.toString(16).padStart(2, '0'))
-		.join('');
-	const browser = { id, name: defaultBrowserName(navigator.userAgent) };
+	const browser = { id: randomId(), name: defaultBrowserName(navigator.userAgent) };
 	GM_setValue(BROWSER_KEY, browser);
 	return browser;
 }

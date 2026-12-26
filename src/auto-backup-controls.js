@@ -3,6 +3,7 @@ import { readBrowser, saveBrowserName } from './backup-browser.js';
 import { makeDialogButton, setText } from './dom.js';
 import { makeItemList } from './item-list.js';
 import { BACKUP_KEEP, BACKUP_PERIODS, saveSetting, settings } from './settings.js';
+import { resetSyncState } from './sync.js';
 import { downloadFile, readServer, saveServer } from './webdav.js';
 
 let fileStatus = null;
@@ -39,7 +40,7 @@ export function fillServerFields() {
 }
 
 // Returns whether there is a server to talk to now.
-function saveFields() {
+export function saveFields() {
 	const before = readServer();
 	const { address, user, password } = serverFields;
 	const problem = saveServer({
@@ -55,8 +56,10 @@ function saveFields() {
 	fillServerFields();
 	const server = readServer();
 	// What was uploaded elsewhere does not count here.
-	if (server?.folder !== before?.folder || server?.user !== before?.user)
+	if (server?.folder !== before?.folder || server?.user !== before?.user) {
 		saveBackupState('server', { savedAt: 0, error: '', cleanupError: '' });
+		resetSyncState();
+	}
 	if (!server) setText(serverStatus, 'No server is saved.');
 	return Boolean(server);
 }

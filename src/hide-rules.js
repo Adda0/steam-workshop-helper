@@ -46,14 +46,14 @@ export function removeHideRule(rule) {
 	if (hideRulesDialog?.open) renderHideRules();
 }
 
+// An empty keyword would hide every item.
+const isRule = (rule) =>
+	['keyword', 'description', 'author'].includes(rule?.type) &&
+	[rule.value, rule.label].every((text) => typeof text === 'string') &&
+	rule.value !== '';
+
 function restoreHideRules(saved) {
-	// An empty keyword would hide every item.
-	const valid = saved.filter(
-		(rule) =>
-			['keyword', 'description', 'author'].includes(rule?.type) &&
-			[rule.value, rule.label].every((text) => typeof text === 'string') &&
-			rule.value !== '',
-	);
+	const valid = saved.filter(isRule);
 	for (const { type, value, label } of valid) addHideRule({ type, value, label });
 	return valid.length;
 }
@@ -62,6 +62,25 @@ export const hideRulesBackup = {
 	accepts: Array.isArray,
 	read: () => GM_getValue(HIDE_RULES_KEY, []),
 	restore: restoreHideRules,
+};
+
+const ruleKey = ({ type, value }) => `${type}:${value}`;
+export const hideRulesSync = {
+	keys: [HIDE_RULES_KEY],
+	read: () => GM_getValue(HIDE_RULES_KEY, []).map((rule) => [ruleKey(rule), rule]),
+	isValid: (key, rule) => isRule(rule) && key === ruleKey(rule),
+	apply(changes) {
+		syncHideRules();
+		const rules = new Map(hideRules.map((rule) => [ruleKey(rule), rule]));
+		for (const [key, rule] of changes) {
+			if (rule) rules.set(key, rule);
+			else rules.delete(key);
+		}
+		hideRules = [...rules.values()];
+		GM_setValue(HIDE_RULES_KEY, hideRules);
+		hooks.applyFilter();
+		if (hideRulesDialog?.open) renderHideRules();
+	},
 };
 
 function renderHideRules() {

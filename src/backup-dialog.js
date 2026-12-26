@@ -1,7 +1,8 @@
-import { createAutoBackupControls, fillServerFields, updateAutoBackup } from './auto-backup-controls.js';
+import { createAutoBackupControls, fillServerFields, saveFields, updateAutoBackup } from './auto-backup-controls.js';
 import { downloadBackup } from './auto-backup.js';
 import { restoreBackup } from './backup.js';
 import { makeDialog, makeDialogButton, pickJsonFile, setText } from './dom.js';
+import { createSyncControls, updateSync } from './sync-controls.js';
 
 let backupDialog = null;
 let backupStatus = null;
@@ -43,6 +44,7 @@ export function openBackup() {
 	showStatus('');
 	fillServerFields();
 	updateAutoBackup();
+	updateSync();
 	backupDialog.showModal();
 }
 
@@ -55,7 +57,7 @@ export function createBackupDialog() {
 	backupStatus = document.createElement('div');
 	backupStatus.id = 'hide-subscribed-backup-status';
 	backupStatus.setAttribute('role', 'status');
-	body.append(explanation, backupStatus, createAutoBackupControls(applyBackup));
+	body.append(explanation, backupStatus, createAutoBackupControls(applyBackup), createSyncControls(saveFields));
 	const actions = document.createElement('div');
 	actions.className = 'swh-dialog-row';
 	reloadButton = makeDialogButton('backup-reload', 'Reload Page', () => location.reload());
