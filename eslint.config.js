@@ -30,6 +30,8 @@ const browserGlobals = {
 	URLSearchParams: 'readonly',
 	Blob: 'readonly',
 	fetch: 'readonly',
+	Response: 'readonly',
+	caches: 'readonly',
 	GM_getValue: 'readonly',
 	GM_setValue: 'readonly',
 	GM_xmlhttpRequest: 'readonly',

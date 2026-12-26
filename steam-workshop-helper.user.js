@@ -1174,25 +1174,59 @@ ${text2}`;
   }
 
   // src/public-data.js
-  function publicDataset(url, parse) {
+  var CACHE_NAME = "steam-workshop-helper-data-1";
+  var SAVED_AT = "x-saved-at";
+  var FRESH_MS = 24 * 60 * 60 * 1e3;
+  function download(url, timeout) {
+    return new Promise((resolve, reject) => {
+      const failed = () => reject(new Error("Public database request failed"));
+      GM_xmlhttpRequest({
+        method: "GET",
+        url,
+        anonymous: true,
+        timeout,
+        onload: ({ status, responseText }) => {
+          if (status >= 200 && status < 300) resolve(responseText);
+          else failed();
+        },
+        onerror: failed,
+        onabort: failed,
+        ontimeout: failed
+      });
+    });
+  }
+  async function readCache(url) {
+    try {
+      const response = await (await caches.open(CACHE_NAME)).match(url);
+      return response ? { savedAt: Number(response.headers.get(SAVED_AT)), text: await response.text() } : null;
+    } catch {
+      return null;
+    }
+  }
+  async function writeCache(url, text2) {
+    try {
+      const response = new Response(text2, { headers: { [SAVED_AT]: String(Date.now()) } });
+      await (await caches.open(CACHE_NAME)).put(url, response);
+    } catch (error) {
+      console.error("[HideSubscribed] caching a public database failed:", error);
+    }
+  }
+  async function loadCached(url, trim) {
+    const cached = await readCache(url);
+    if (cached && Date.now() - cached.savedAt < FRESH_MS) return cached.text;
+    try {
+      const text2 = trim(await download(url, 12e4));
+      await writeCache(url, text2);
+      return text2;
+    } catch (error) {
+      if (cached) return cached.text;
+      throw error;
+    }
+  }
+  function publicDataset(url, parse, trim = null) {
     let data;
     return () => {
-      data ??= new Promise((resolve, reject) => {
-        const failed = () => reject(new Error("Public database request failed"));
-        GM_xmlhttpRequest({
-          method: "GET",
-          url,
-          anonymous: true,
-          timeout: 15e3,
-          onload: ({ status, responseText }) => {
-            if (status >= 200 && status < 300) resolve(responseText);
-            else failed();
-          },
-          onerror: failed,
-          onabort: failed,
-          ontimeout: failed
-        });
-      }).then(parse).catch((error) => {
+      data ??= (trim ? loadCached(url, trim) : download(url, 15e3)).then(parse).catch((error) => {
         data = void 0;
         throw error;
       });
@@ -3709,9 +3743,16 @@ ${text2}`;
     if (!isRecord(data)) throw new Error(`Invalid RimSort ${key} database`);
     return data;
   }
+  var MOD_FIELDS = ["packageId", "packageid", "steamName", "name", "appid", "dependencies"];
+  function trimDatabase(json) {
+    const trimMod = (mod) => isRecord(mod) && Object.fromEntries(MOD_FIELDS.map((field) => [field, mod[field]]));
+    const mods = Object.entries(parseDatabase(json, "database")).map(([id, mod]) => [id, trimMod(mod)]);
+    return JSON.stringify({ database: Object.fromEntries(mods) });
+  }
   var loadSteamWorkshopDatabase = publicDataset(
     "https://raw.githubusercontent.com/RimSort/Steam-Workshop-Database/main/steamDB.json",
-    (json) => parseDatabase(json, "database")
+    (json) => parseDatabase(json, "database"),
+    trimDatabase
   );
   var loadCommunityRules = publicDataset(
     "https://raw.githubusercontent.com/RimSort/Community-Rules-Database/main/communityRules.json",

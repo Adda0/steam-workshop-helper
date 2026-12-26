@@ -119,6 +119,27 @@ describe('what the page shows', { concurrency: true }, () => {
 		]);
 	});
 
+	test('an imported mod list badges its items, and later pages load no database again', async (t) => {
+		const page = await open(t, BROWSE);
+		const importList = async (packageId) => {
+			await page.step(click('active-profile'));
+			const field = `document.getElementById('hide-subscribed-active-profile-text')`;
+			await page.evaluate(`${field}.value = '<li>${packageId}</li>'; window.__log.length = 0`);
+			await page.step(click('active-profile-import'));
+			const { log } = await page.snapshot();
+			return log.filter(([kind, url]) => kind === 'gmxhr' && url.endsWith('steamDB.json')).length;
+		};
+		const cardText = (index) => page.evaluate(`document.querySelectorAll('#grid > *')[${index}].textContent`);
+		assert.equal(await importList('mod.one'), 1);
+		assert.match(await cardText(0), /Package in active list/);
+
+		await page.step(['reload', 'location.reload()']);
+		assert.match(await cardText(0), /Package in active list/, 'the badge stays');
+		assert.equal(await importList('mod.two'), 0, 'the database comes from the cache');
+		assert.match(await cardText(1), /Package in active list/);
+		assert.doesNotMatch(await cardText(0), /Package in active list/);
+	});
+
 	test('a backup file moves notes, rules and settings to an empty browser', async (t) => {
 		const seed = {
 			itemNotes: { 1000001: { note: 'keep me', tags: ['good'] } },

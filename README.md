@@ -166,7 +166,9 @@ For RimWorld collections, **Check Collection** looks up requirements in the
 [RimSort Steam Workshop Database](https://github.com/RimSort/Steam-Workshop-Database)
 and known conflicts in [RimSort Community Rules](https://github.com/RimSort/Community-Rules-Database).
 It includes nested collections, distinguishes required DLC from Workshop dependencies, and says when metadata is missing.
-The databases are loaded on demand, matched locally, and never change subscriptions or the load order.
+The databases are loaded on demand, matched locally, and never change subscriptions or the load order. The Steam
+Workshop Database is large, so the browser keeps the part the script needs for a day; an older copy serves when the
+download fails.
 
 ## Mod manager handoff
 

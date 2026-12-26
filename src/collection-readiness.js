@@ -15,9 +15,19 @@ function parseDatabase(json, key) {
 	return data;
 }
 
+// All that is read from a mod here and in active-profile.js: a fifth of the file.
+const MOD_FIELDS = ['packageId', 'packageid', 'steamName', 'name', 'appid', 'dependencies'];
+
+function trimDatabase(json) {
+	const trimMod = (mod) => isRecord(mod) && Object.fromEntries(MOD_FIELDS.map((field) => [field, mod[field]]));
+	const mods = Object.entries(parseDatabase(json, 'database')).map(([id, mod]) => [id, trimMod(mod)]);
+	return JSON.stringify({ database: Object.fromEntries(mods) });
+}
+
 export const loadSteamWorkshopDatabase = publicDataset(
 	'https://raw.githubusercontent.com/RimSort/Steam-Workshop-Database/main/steamDB.json',
 	(json) => parseDatabase(json, 'database'),
+	trimDatabase,
 );
 export const loadCommunityRules = publicDataset(
 	'https://raw.githubusercontent.com/RimSort/Community-Rules-Database/main/communityRules.json',
