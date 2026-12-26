@@ -54,6 +54,12 @@ function leavePreviewed(postpone = false) {
 	leaveItem(review.position, postpone);
 }
 
+// The user may have moved on while Steam answered.
+function leaveDecided(id) {
+	syncReview();
+	if (!singlePreview && review?.items[review.position]?.id === id) leavePreviewed();
+}
+
 // The preview shows Web API details instead of loading item pages: one
 // request covers DETAILS_BATCH items, against ~100 requests per item page.
 export function openPreview() {
@@ -151,9 +157,7 @@ async function subscribeFromPreview(includeRequired = false) {
 		previewSubscribes.delete(id);
 		if (notInterested.has(id)) setNotInterested(item, false);
 		else hooks.applyFilter();
-		// The user may have moved on while Steam answered.
-		syncReview();
-		if (!singlePreview && review?.items[review.position].id === id) leavePreviewed();
+		if (!item.cleanup) leaveDecided(id);
 	} catch (error) {
 		console.error(`[HideSubscribed] subscribing to ${id} failed:`, error);
 		previewSubscribes.set(id, 'failed');
@@ -161,10 +165,11 @@ async function subscribeFromPreview(includeRequired = false) {
 	updatePreview();
 }
 
-// Stays on the item: this takes a decision back instead of making one.
+// Stays on the item, as this takes a decision back instead of making one. In a
+// cleanup it is the other way round.
 async function unsubscribeFromPreview() {
 	const queue = previewQueue();
-	const { id } = queue.items[queue.position];
+	const { id, cleanup } = queue.items[queue.position];
 	previewSubscribes.set(id, 'removing');
 	updatePreview();
 	previewParts.next.focus();
@@ -173,6 +178,7 @@ async function unsubscribeFromPreview() {
 		unsubscribed.add(id);
 		previewSubscribes.delete(id);
 		forgetSubscription({ id });
+		if (cleanup) leaveDecided(id);
 	} catch (error) {
 		console.error(`[HideSubscribed] unsubscribing from ${id} failed:`, error);
 		previewSubscribes.set(id, 'removeFailed');
@@ -254,6 +260,7 @@ export function updatePreview() {
 		previewParts.page.removeAttribute('href');
 		previewParts.next.disabled = true;
 		previewParts.later.disabled = true;
+		previewParts.keep.disabled = true;
 		previewParts.reject.disabled = true;
 		previewParts.subscribe.disabled = true;
 		return;
@@ -282,6 +289,7 @@ export function updatePreview() {
 		previous,
 		subscribe,
 		subscribeRequired,
+		keep,
 		reject,
 		later,
 		next,
@@ -349,7 +357,7 @@ export function updatePreview() {
 	const state = previewSubscribes.get(item.id);
 	const busy = state === 'busy' || state === 'removing';
 	setControlDisabled(subscribeRequired, missing.length === 0 || busy || !details);
-	const button = subscribeButton(subscribed, state, missing.length);
+	const button = subscribeButton(subscribed, state, missing.length, item.cleanup);
 	setText(subscribe, button.text);
 	setTitle(subscribe, button.title);
 	setControlDisabled(subscribe, busy || !details);
@@ -369,7 +377,12 @@ export function updatePreview() {
 				: 'Hide this item from every list until you restore it, and move on (X)',
 		);
 	}
-	setControlDisabled(reject, subscribed && !rejected);
+	// Hidden buttons are disabled too: the keyboard shortcuts click them.
+	const canKeep = Boolean(item.cleanup) && subscribed;
+	keep.hidden = !canKeep;
+	setControlDisabled(keep, !canKeep || busy);
+	reject.hidden = canKeep;
+	setControlDisabled(reject, canKeep || (subscribed && !rejected));
 	// A lone card preview has no queue to move through. Disabled buttons
 	// also swallow the keyboard shortcuts, which click them.
 	for (const control of [previous, later, next]) {
@@ -436,6 +449,7 @@ const PREVIEW_KEYS = {
 	arrowright: 'next',
 	s: 'subscribe',
 	a: 'subscribeRequired',
+	k: 'keep',
 	x: 'reject',
 	l: 'later',
 	o: 'page',
@@ -506,6 +520,7 @@ export function createPreview() {
 		subscribeRequired: makeDialogButton('preview-subscribe-required', 'Subscribe with Required', () =>
 			subscribeFromPreview(true),
 		),
+		keep: makeDialogButton('preview-keep', 'Keep', () => leavePreviewed()),
 		reject: makeDialogButton('preview-reject', '', () => {
 			if (singlePreview) {
 				const item = singlePreview.items[0];
@@ -541,6 +556,7 @@ export function createPreview() {
 		previous,
 		subscribe,
 		subscribeRequired,
+		keep,
 		reject,
 		later,
 		page,
@@ -550,6 +566,7 @@ export function createPreview() {
 	previous.replaceChildren(icon('previous'));
 	setControlLabel(previous, 'Previous item (←)');
 	subscribeRequired.title = 'Subscribe to this item and to everything it requires, however deep, and move on (A)';
+	keep.title = 'Stay subscribed to this item, and move on (K)';
 	shotsToggle.className = 'swh-shots-toggle';
 	shotsToggle.hidden = true;
 	shotsToggle.title = 'Show every screenshot of this item, and click one to enlarge it';
@@ -583,7 +600,7 @@ export function createPreview() {
 	navigation.className = 'swh-review-navigation';
 	next.replaceChildren(icon('next'));
 	navigation.append(previewParts.position, previous, next);
-	actions.append(subscribe, subscribeRequired, reject, later, page, previewParts.hideAuthor, navigation);
+	actions.append(subscribe, subscribeRequired, keep, reject, later, page, previewParts.hideAuthor, navigation);
 	previewParts.hideAuthor.title = 'Hide every item by this author, until you remove the rule';
 	preview.append(body, actions);
 	preview.addEventListener('close', () => {

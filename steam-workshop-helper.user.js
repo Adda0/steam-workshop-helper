@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.29.0
+// @version      2.30.0
 // @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, review one by one, copy or subscribe to listed items across pages; copy Web API details, show them on cards and sort/filter by them, game version included; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -411,6 +411,10 @@ ${text2}`;
   }
   function availableSubscriptions() {
     return mySubs.items.filter((item) => itemSummaries.get(item.id));
+  }
+  function cleanupItems(appid) {
+    const updated = ({ id }) => itemSummaries.get(id).time_updated;
+    return availableSubscriptions().filter(({ id }) => !appid || String(itemSummaries.get(id).consumer_app_id) === appid).sort((a, b) => updated(a) - updated(b)).map(({ id, title }) => ({ id, title, cleanup: true }));
   }
   function vanishedSubscriptions() {
     const missing = mySubs.items.filter((item) => !itemSummaries.get(item.id));
@@ -2132,16 +2136,17 @@ ${text2}`;
     if (conflict) hints.push(`Possible conflict: “${conflict}”`);
     return hints;
   }
-  function subscribeButton(subscribed, state, missingCount) {
+  function subscribeButton(subscribed, state, missingCount, cleanup = false) {
     if (subscribed)
       return {
         text: { removing: "Unsubscribing…", removeFailed: "Unsubscribe Failed, Retry" }[state] || "Unsubscribe",
-        title: "You are subscribed to this item: unsubscribe from it and stay on it; its required items stay subscribed (S)"
+        title: `You are subscribed to this item: unsubscribe from it and ${cleanup ? "move on" : "stay on it"}; its required items stay subscribed (S)`
       };
+    const then = cleanup ? "stay on it" : "move on";
     const kept = missingCount === 1 ? "required item stays" : `${missingCount} required items stay`;
     return {
       text: { busy: "Subscribing…", failed: "Subscribe Failed, Retry" }[state] || "Subscribe",
-      title: missingCount === 0 ? "Subscribe to this item, without its required items, and move on (S)" : `Subscribe to this item alone; its ${kept} unsubscribed, and move on (S)`
+      title: missingCount === 0 ? `Subscribe to this item, without its required items, and ${then} (S)` : `Subscribe to this item alone; its ${kept} unsubscribed, and ${then} (S)`
     };
   }
 
@@ -2167,7 +2172,7 @@ ${text2}`;
   }
   var reviewBackup = { accepts: isRecord, read: () => GM_getValue(REVIEW_KEY, null), restore: restoreReview };
   function toReviewItems(items) {
-    return items.map(({ id, title }) => ({ id, title }));
+    return items.map(({ id, title, cleanup }) => cleanup === true ? { id, title, cleanup } : { id, title });
   }
   function unqueuedItems(items) {
     const queued = new Set(review?.items.map((item) => item.id));
@@ -2514,13 +2519,14 @@ ${text2}`;
     syncReview();
     if (review) hooks.openPreview();
   }
+  var isCleanup = (items) => items.every((item) => item.cleanup);
   function leaveItem(index, postpone = false) {
     const { items, position } = queueAfter(index, postpone);
     if (position < items.length) {
       saveReview({ items, position });
       return;
     }
-    if (settings.endlessReview) {
+    if (settings.endlessReview && !isCleanup(items)) {
       saveReview({ items, position });
       void extendReviewEndless(items);
       return;
@@ -2553,11 +2559,15 @@ ${text2}`;
   }
   function showReviewSummary(items) {
     lastFinishedReview = items;
-    const rejected = items.filter((item) => notInterested.has(item.id));
-    const kept = items.filter((item) => !notInterested.has(item.id));
+    const unsubscribed2 = items.filter((item) => item.cleanup && !isKnownSubscribed(item.id));
+    const rejected = items.filter((item) => !item.cleanup && notInterested.has(item.id));
+    const kept = items.filter((item) => !unsubscribed2.includes(item) && !rejected.includes(item));
+    const counts = [`${kept.length} kept`];
+    if (items.some((item) => item.cleanup)) counts.push(`${unsubscribed2.length} unsubscribed`);
+    if (!isCleanup(items)) counts.push(`${rejected.length} marked not interested`);
     reviewSummaryBody.replaceChildren();
     const text2 = document.createElement("div");
-    text2.textContent = `Reviewed ${items.length} items: ${kept.length} kept, ${rejected.length} marked not interested.`;
+    text2.textContent = `Reviewed ${items.length} items: ${counts.join(", ")}.`;
     const copy = makeDialogButton("review-summary-copy", "Copy Kept List", async () => {
       try {
         await navigator.clipboard.writeText(kept.map((item) => `${item.id} ${item.title}`).join("\n"));
@@ -2583,7 +2593,7 @@ ${text2}`;
       void extendReviewEndless(lastFinishedReview);
       hooks.openPreview();
     });
-    reviewSummaryBody.append(text2, copy, managerExport, undo, keepGoing);
+    reviewSummaryBody.append(text2, copy, managerExport, undo, ...isCleanup(items) ? [] : [keepGoing]);
     reviewSummaryDialog.showModal();
   }
   function leavePage(postpone = false) {
@@ -2678,6 +2688,10 @@ ${text2}`;
     previewFailed = false;
     leaveItem(review.position, postpone);
   }
+  function leaveDecided(id) {
+    syncReview();
+    if (!singlePreview && review?.items[review.position]?.id === id) leavePreviewed();
+  }
   function openPreview() {
     singlePreview = null;
     previewFailed = false;
@@ -2755,8 +2769,7 @@ ${text2}`;
       previewSubscribes.delete(id);
       if (notInterested.has(id)) setNotInterested(item, false);
       else hooks.applyFilter();
-      syncReview();
-      if (!singlePreview && review?.items[review.position].id === id) leavePreviewed();
+      if (!item.cleanup) leaveDecided(id);
     } catch (error) {
       console.error(`[HideSubscribed] subscribing to ${id} failed:`, error);
       previewSubscribes.set(id, "failed");
@@ -2765,7 +2778,7 @@ ${text2}`;
   }
   async function unsubscribeFromPreview() {
     const queue = previewQueue();
-    const { id } = queue.items[queue.position];
+    const { id, cleanup } = queue.items[queue.position];
     previewSubscribes.set(id, "removing");
     updatePreview();
     previewParts.next.focus();
@@ -2774,6 +2787,7 @@ ${text2}`;
       unsubscribed.add(id);
       previewSubscribes.delete(id);
       forgetSubscription({ id });
+      if (cleanup) leaveDecided(id);
     } catch (error) {
       console.error(`[HideSubscribed] unsubscribing from ${id} failed:`, error);
       previewSubscribes.set(id, "removeFailed");
@@ -2846,6 +2860,7 @@ ${text2}`;
       previewParts.page.removeAttribute("href");
       previewParts.next.disabled = true;
       previewParts.later.disabled = true;
+      previewParts.keep.disabled = true;
       previewParts.reject.disabled = true;
       previewParts.subscribe.disabled = true;
       return;
@@ -2873,6 +2888,7 @@ ${text2}`;
       previous,
       subscribe,
       subscribeRequired,
+      keep,
       reject,
       later,
       next
@@ -2929,7 +2945,7 @@ ${text2}`;
     const state = previewSubscribes.get(item.id);
     const busy = state === "busy" || state === "removing";
     setControlDisabled(subscribeRequired, missing.length === 0 || busy || !details);
-    const button = subscribeButton(subscribed, state, missing.length);
+    const button = subscribeButton(subscribed, state, missing.length, item.cleanup);
     setText(subscribe, button.text);
     setTitle(subscribe, button.title);
     setControlDisabled(subscribe, busy || !details);
@@ -2947,7 +2963,11 @@ ${text2}`;
         rejected ? "You hid this item: show it in the lists again, and stay on it (X)" : "Hide this item from every list until you restore it, and move on (X)"
       );
     }
-    setControlDisabled(reject, subscribed && !rejected);
+    const canKeep = Boolean(item.cleanup) && subscribed;
+    keep.hidden = !canKeep;
+    setControlDisabled(keep, !canKeep || busy);
+    reject.hidden = canKeep;
+    setControlDisabled(reject, canKeep || subscribed && !rejected);
     for (const control of [previous, later, next]) {
       control.hidden = single;
       control.disabled = single;
@@ -3005,6 +3025,7 @@ ${text2}`;
     arrowright: "next",
     s: "subscribe",
     a: "subscribeRequired",
+    k: "keep",
     x: "reject",
     l: "later",
     o: "page"
@@ -3067,6 +3088,7 @@ ${text2}`;
         "Subscribe with Required",
         () => subscribeFromPreview(true)
       ),
+      keep: makeDialogButton("preview-keep", "Keep", () => leavePreviewed()),
       reject: makeDialogButton("preview-reject", "", () => {
         if (singlePreview) {
           const item = singlePreview.items[0];
@@ -3102,6 +3124,7 @@ ${text2}`;
       previous,
       subscribe,
       subscribeRequired,
+      keep,
       reject,
       later,
       page,
@@ -3111,6 +3134,7 @@ ${text2}`;
     previous.replaceChildren(icon("previous"));
     setControlLabel(previous, "Previous item (←)");
     subscribeRequired.title = "Subscribe to this item and to everything it requires, however deep, and move on (A)";
+    keep.title = "Stay subscribed to this item, and move on (K)";
     shotsToggle.className = "swh-shots-toggle";
     shotsToggle.hidden = true;
     shotsToggle.title = "Show every screenshot of this item, and click one to enlarge it";
@@ -3143,7 +3167,7 @@ ${text2}`;
     navigation.className = "swh-review-navigation";
     next.replaceChildren(icon("next"));
     navigation.append(previewParts.position, previous, next);
-    actions.append(subscribe, subscribeRequired, reject, later, page, previewParts.hideAuthor, navigation);
+    actions.append(subscribe, subscribeRequired, keep, reject, later, page, previewParts.hideAuthor, navigation);
     previewParts.hideAuthor.title = "Hide every item by this author, until you remove the rule";
     preview.append(body, actions);
     preview.addEventListener("close", () => {
@@ -4750,6 +4774,7 @@ ${text2}`;
       ...updatesSection(report2),
       ...vanishedSection(report2),
       ...replacementsSection(report2),
+      ...cleanupSection(report2),
       ...snapshotsSection(report2),
       ...mySubs ? listSection() : []
     );
@@ -4904,6 +4929,21 @@ ${text2}`;
       }
     });
     return [check, box];
+  }
+  function cleanupSection(report2) {
+    const failure = "Fetching the update times failed; try again.";
+    const [start, box] = checkSection("subs-cleanup", "Clean Up One by One", failure, report2, () => {
+      if (!subsDialog.open) return;
+      const items = cleanupItems(pageAppId());
+      if (items.length === 0) {
+        report2("None of your subscriptions belong to the game of this page.");
+        return;
+      }
+      subsDialog.close();
+      startReview(items);
+    });
+    start.title = "Review your subscriptions to the game of this page, least recently updated first: keep or unsubscribe from each";
+    return [start, box];
   }
   var confirmedReplacements = /* @__PURE__ */ new Set();
   async function replaceSubscription(item, replacement) {

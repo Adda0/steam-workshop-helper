@@ -4,7 +4,7 @@ import { syncNotInterested } from './not-interested.js';
 import { IS_DETAILS_PAGE } from './page.js';
 
 // Items to go through one at a time: { items: [{ id, title }], position }, or
-// null. Stored, so the preview, the full-page tab and later visits share it.
+// null. Those with `cleanup: true` are subscriptions to keep or drop. Stored, so the preview, the full-page tab and later visits share it.
 const REVIEW_KEY = 'reviewQueue';
 export let review = GM_getValue(REVIEW_KEY, null);
 
@@ -33,7 +33,7 @@ function restoreReview({ items, position }) {
 export const reviewBackup = { accepts: isRecord, read: () => GM_getValue(REVIEW_KEY, null), restore: restoreReview };
 
 export function toReviewItems(items) {
-	return items.map(({ id, title }) => ({ id, title }));
+	return items.map(({ id, title, cleanup }) => (cleanup === true ? { id, title, cleanup } : { id, title }));
 }
 
 // Items the review already went past count as queued: they are decided.

@@ -91,6 +91,16 @@ export function availableSubscriptions() {
 	return mySubs.items.filter((item) => itemSummaries.get(item.id));
 }
 
+// For a review of what to keep: least recently updated first, of one game if
+// `appid` is known.
+export function cleanupItems(appid) {
+	const updated = ({ id }) => itemSummaries.get(id).time_updated;
+	return availableSubscriptions()
+		.filter(({ id }) => !appid || String(itemSummaries.get(id).consumer_app_id) === appid)
+		.sort((a, b) => updated(a) - updated(b))
+		.map(({ id, title }) => ({ id, title, cleanup: true }));
+}
+
 // The others: gone from the Workshop, or left unanswered by Steam.
 export function vanishedSubscriptions() {
 	const missing = mySubs.items.filter((item) => !itemSummaries.get(item.id));

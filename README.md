@@ -205,6 +205,9 @@ Loading requires a Steam login; every button that changes subscriptions acts onl
 - **Find Replacements** lists your RimWorld subscriptions with known alternatives, with links to the original and its
   suggested replacements. Load your subscriptions first. **Replace** subscribes to the new mod and, only once Steam
   confirms that, unsubscribes from the old one. Required items of the new mod are not subscribed to automatically.
+- **Clean Up One by One** reviews your subscriptions to the game of the page, least recently updated first. **Keep**
+  (**K**) and **Unsubscribe** (**S**) both move on; **←** goes back, where **Subscribe** takes an unsubscription back.
+  Close it whenever you like: **Resume Review** goes on later. Save a snapshot first to be able to restore them all.
 - **Save Snapshot** remembers the list under a name. Snapshots can be compared with the current list (new and gone
   items), restored (**Restore Missing** subscribes what is missing), exported as JSON to the clipboard, and deleted.
 
@@ -218,7 +221,7 @@ Steam refuses on its own, such as a removed one, does not stop them.
   Items you are subscribed to are left out unless you untick that; load your subscriptions once so that all are known.
 - **Endless** (a toggle in the unfinished-review prompt, or **Keep Going** on the summary) loads the next pages into
   the review instead of stopping at the queue's end.
-- Finishing a review shows a summary: kept and rejected counts, **Copy Kept List**, and **Undo Last Step**, which
+- Finishing a review shows a summary: how many you kept, rejected or unsubscribed from, **Copy Kept List**, and **Undo Last Step**, which
   reopens the review at the last item.
 
 ## Supported pages

@@ -112,3 +112,14 @@ test('an unnamed snapshot never replaces another one', () => {
 	store.saveSnapshot(store.freeSnapshotName());
 	assert.deepEqual(Object.keys(store.readSnapshots()), ['Snapshot 2', 'Snapshot 3']);
 });
+
+test('a cleanup goes through one game, least recently updated first', () => {
+	const summary = (time_updated, consumer_app_id = 294100) => ({ title: 'T', consumer_app_id, time_updated });
+	itemSummaries.set('21', summary(30)).set('22', summary(10)).set('23', summary(5, 440)).set('24', null);
+	store.replaceSubscriptions(['21', '22', '23', '24'].map((id) => ({ id, title: `Mod ${id}`, appid: '' })));
+	assert.deepEqual(store.cleanupItems('294100'), [
+		{ id: '22', title: 'Mod 22', cleanup: true },
+		{ id: '21', title: 'Mod 21', cleanup: true },
+	]);
+	assert.deepEqual(ids(store.cleanupItems(null)), ['23', '22', '21'], 'every game on a page of none');
+});

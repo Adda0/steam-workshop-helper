@@ -124,6 +124,39 @@ describe('what the page shows', { concurrency: true }, () => {
 		assert.deepEqual([after.includes('1000001'), after.includes('1000005')], [false, true]);
 	});
 
+	test('a cleanup goes from the oldest on, and unsubscribing moves on', async (t) => {
+		const items = ['1000001', '1000002', '1000003'].map((id) => ({ id, title: `Mod ${id}`, appid: '294100' }));
+		const page = await open(t, BROWSE, {
+			// Endless mode must not add the page's items to it.
+			seed: { mySubscriptions: { fetchedAt: NOW, items }, reviewEndless: true },
+		});
+		const position = () => textOf(page, 'preview-position');
+		const shown = (name) => page.evaluate(`!document.getElementById('hide-subscribed-preview-${name}').hidden`);
+		const saved = () => page.evaluate('window.__gm.mySubscriptions.items.map(({ id }) => id)');
+		await page.step(click('subscriptions'));
+		await page.step(click('subs-cleanup'));
+		assert.match(await textOf(page, 'preview'), /API Mod 1000003/);
+		assert.deepEqual([await shown('keep'), await shown('reject')], [true, false]);
+		await page.step(key('x'));
+		assert.equal(await position(), '1/3', 'a hidden button has no key');
+
+		await page.step(key('s'));
+		assert.equal(await position(), '2/3');
+		assert.deepEqual(await saved(), ['1000001', '1000002']);
+		await page.step(key('ArrowLeft'));
+		assert.deepEqual([await shown('keep'), await shown('reject')], [false, true]);
+		await page.step(key('s'));
+		assert.equal(await position(), '1/3', 'subscribing again stays');
+		assert.deepEqual(await saved(), ['1000001', '1000002', '1000003']);
+
+		await page.step(key('k'));
+		await page.step(key('k'));
+		await page.step(key('s'));
+		assert.match(await textOf(page, 'review-summary'), /Reviewed 3 items: 2 kept, 1 unsubscribed\./);
+		assert.doesNotMatch(await textOf(page, 'review-summary'), /Keep Going/);
+		assert.deepEqual(await saved(), ['1000002', '1000003']);
+	});
+
 	test('a middle click opens an item, a right click does not', async (t) => {
 		const page = await open(t, BROWSE);
 		const auxclick = (id, button) =>

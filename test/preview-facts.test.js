@@ -64,4 +64,8 @@ test('the subscribe button offers what can be done next, also after a failure', 
 	assert.equal(text(true, 'removeFailed'), 'Unsubscribe Failed, Retry');
 	// Subscribing to the required items of an already subscribed item.
 	assert.equal(text(true, 'busy'), 'Unsubscribe');
+	const title = (subscribed, cleanup) => subscribeButton(subscribed, undefined, 0, cleanup).title;
+	assert.match(title(true, false), /stay on it/);
+	assert.match(title(true, true), /move on/);
+	assert.match(title(false, true), /stay on it/);
 });

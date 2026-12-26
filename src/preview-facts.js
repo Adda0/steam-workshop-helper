@@ -55,19 +55,21 @@ export function previewHints(id, details) {
 	return hints;
 }
 
-// `state` is that of the last request: see previewSubscribes.
-export function subscribeButton(subscribed, state, missingCount) {
+// `state` is that of the last request: see previewSubscribes. In a cleanup,
+// unsubscribing is the decision that moves on.
+export function subscribeButton(subscribed, state, missingCount, cleanup = false) {
 	if (subscribed)
 		return {
 			text: { removing: 'Unsubscribing…', removeFailed: 'Unsubscribe Failed, Retry' }[state] || 'Unsubscribe',
-			title: 'You are subscribed to this item: unsubscribe from it and stay on it; its required items stay subscribed (S)',
+			title: `You are subscribed to this item: unsubscribe from it and ${cleanup ? 'move on' : 'stay on it'}; its required items stay subscribed (S)`,
 		};
+	const then = cleanup ? 'stay on it' : 'move on';
 	const kept = missingCount === 1 ? 'required item stays' : `${missingCount} required items stay`;
 	return {
 		text: { busy: 'Subscribing…', failed: 'Subscribe Failed, Retry' }[state] || 'Subscribe',
 		title:
 			missingCount === 0
-				? 'Subscribe to this item, without its required items, and move on (S)'
-				: `Subscribe to this item alone; its ${kept} unsubscribed, and move on (S)`,
+				? `Subscribe to this item, without its required items, and ${then} (S)`
+				: `Subscribe to this item alone; its ${kept} unsubscribed, and ${then} (S)`,
 	};
 }

@@ -4,14 +4,17 @@ import { fetchSummaries, itemSummaries } from './details.js';
 import { makeDialog, makeDialogButton, setText } from './dom.js';
 import { itemLink, makeItemList } from './item-list.js';
 import { forgetSubscription, isKnownSubscribed, markItemSubscribed } from './listing.js';
+import { pageAppId } from './page.js';
 import { replacementLinks, replacementSourceLink } from './replacement-suggestions.js';
 import { loadReplacements, RIMWORLD_APP_ID } from './replacements.js';
+import { startReview } from './review.js';
 import { fetchChangelog, requestSubscribe, requestUnsubscribe, steamSessionId } from './steam-requests.js';
 import { loadMySubscriptions } from './subscription-loader.js';
 import {
 	addSubscriptions,
 	availableSubscriptions,
 	checkForUpdates,
+	cleanupItems,
 	compareWithSnapshot,
 	deleteSnapshot,
 	freeSnapshotName,
@@ -44,6 +47,7 @@ function renderSubscriptions(status = '') {
 		...updatesSection(report),
 		...vanishedSection(report),
 		...replacementsSection(report),
+		...cleanupSection(report),
 		...snapshotsSection(report),
 		...(mySubs ? listSection() : []),
 	);
@@ -209,6 +213,24 @@ function replacementsSection(report) {
 		}
 	});
 	return [check, box];
+}
+
+function cleanupSection(report) {
+	const failure = 'Fetching the update times failed; try again.';
+	const [start, box] = checkSection('subs-cleanup', 'Clean Up One by One', failure, report, () => {
+		// Closed while the details were loading.
+		if (!subsDialog.open) return;
+		const items = cleanupItems(pageAppId());
+		if (items.length === 0) {
+			report('None of your subscriptions belong to the game of this page.');
+			return;
+		}
+		subsDialog.close();
+		startReview(items);
+	});
+	start.title =
+		'Review your subscriptions to the game of this page, least recently updated first: keep or unsubscribe from each';
+	return [start, box];
 }
 
 // Replacements subscribed to on this page. Steam confirmed them, unlike the saved

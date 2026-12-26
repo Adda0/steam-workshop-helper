@@ -3,6 +3,7 @@ import { lastLoadedPage, loadPageItems, markPageLoaded } from './collect.js';
 import { makeDialog, makeDialogButton } from './dom.js';
 import { openManagerExport } from './manager-export.js';
 import { hooks } from './hooks.js';
+import { isKnownSubscribed } from './listing.js';
 import { notInterested, setNotInterested } from './not-interested.js';
 import { pageAppId } from './page.js';
 import {
@@ -64,6 +65,9 @@ export function resumeReview() {
 	if (review) hooks.openPreview();
 }
 
+// Such a review has nothing to do with the list on the page.
+const isCleanup = (items) => items.every((item) => item.cleanup);
+
 // Moves on from the item at index: done with it, or postponed to the end.
 export function leaveItem(index, postpone = false) {
 	const { items, position } = queueAfter(index, postpone);
@@ -71,7 +75,7 @@ export function leaveItem(index, postpone = false) {
 		saveReview({ items, position });
 		return;
 	}
-	if (settings.endlessReview) {
+	if (settings.endlessReview && !isCleanup(items)) {
 		// The queue is exhausted; the preview shows a loading note until
 		// extendReviewEndless appends the next page or gives up.
 		saveReview({ items, position });
@@ -110,11 +114,15 @@ async function extendReviewEndless(items) {
 
 function showReviewSummary(items) {
 	lastFinishedReview = items;
-	const rejected = items.filter((item) => notInterested.has(item.id));
-	const kept = items.filter((item) => !notInterested.has(item.id));
+	const unsubscribed = items.filter((item) => item.cleanup && !isKnownSubscribed(item.id));
+	const rejected = items.filter((item) => !item.cleanup && notInterested.has(item.id));
+	const kept = items.filter((item) => !unsubscribed.includes(item) && !rejected.includes(item));
+	const counts = [`${kept.length} kept`];
+	if (items.some((item) => item.cleanup)) counts.push(`${unsubscribed.length} unsubscribed`);
+	if (!isCleanup(items)) counts.push(`${rejected.length} marked not interested`);
 	reviewSummaryBody.replaceChildren();
 	const text = document.createElement('div');
-	text.textContent = `Reviewed ${items.length} items: ${kept.length} kept, ${rejected.length} marked not interested.`;
+	text.textContent = `Reviewed ${items.length} items: ${counts.join(', ')}.`;
 	const copy = makeDialogButton('review-summary-copy', 'Copy Kept List', async () => {
 		try {
 			await navigator.clipboard.writeText(kept.map((item) => `${item.id} ${item.title}`).join('\n'));
@@ -140,7 +148,7 @@ function showReviewSummary(items) {
 		void extendReviewEndless(lastFinishedReview);
 		hooks.openPreview();
 	});
-	reviewSummaryBody.append(text, copy, managerExport, undo, keepGoing);
+	reviewSummaryBody.append(text, copy, managerExport, undo, ...(isCleanup(items) ? [] : [keepGoing]));
 	reviewSummaryDialog.showModal();
 }
 
