@@ -1,5 +1,5 @@
 import { lastBulk, saveLastBulk } from './bulk-subscribe.js';
-import { fetchDetails, itemDetails } from './details.js';
+import { fetchSummaries, itemSummaries } from './details.js';
 import { makeDialog, makeDialogButton, setText } from './dom.js';
 import { itemLink, makeItemList } from './item-list.js';
 import { fetchChangelog, requestSubscribe, requestUnsubscribe, steamSessionId } from './steam-requests.js';
@@ -109,7 +109,7 @@ function checkSection(name, label, failure, report, listFindings) {
 		check.disabled = true;
 		box.replaceChildren();
 		try {
-			await fetchDetails(mySubs.items, report);
+			await fetchSummaries(mySubs.items, report);
 			listFindings(box);
 		} catch (error) {
 			console.error(`[HideSubscribed] ${label} failed:`, error);
@@ -145,7 +145,7 @@ function updatesSection(report) {
 }
 
 function updatedRow(item) {
-	const { title, time_updated: updated } = itemDetails.get(item.id);
+	const { title, time_updated: updated } = itemSummaries.get(item.id);
 	const logBox = document.createElement('div');
 	const logButton = makeDialogButton(null, 'Changelog', async () => {
 		logButton.disabled = true;

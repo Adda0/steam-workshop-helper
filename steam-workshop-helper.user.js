@@ -323,6 +323,7 @@ ${text}`;
     "url"
   ];
   var itemDetails = /* @__PURE__ */ new Map();
+  var itemSummaries = /* @__PURE__ */ new Map();
   function detailsRow(item) {
     const d = itemDetails.get(item.id);
     return {
@@ -337,8 +338,15 @@ ${text}`;
       url: ITEM_URL_PREFIX + item.id
     };
   }
-  async function fetchDetails(items, report) {
-    const missing = items.filter((item) => !itemDetails.has(item.id));
+  function fetchDetails(items, report) {
+    return fetchInto(itemDetails, (details) => details, items, report);
+  }
+  function fetchSummaries(items, report) {
+    const summary = ({ title, consumer_app_id, time_updated }) => ({ title, consumer_app_id, time_updated });
+    return fetchInto(itemSummaries, summary, items, report);
+  }
+  async function fetchInto(cache, keep, items, report) {
+    const missing = items.filter((item) => !cache.has(item.id));
     for (let start = 0; start < missing.length; start += DETAILS_BATCH) {
       const batch = missing.slice(start, start + DETAILS_BATCH);
       const body = new URLSearchParams({ itemcount: String(batch.length) });
@@ -350,9 +358,9 @@ ${text}`;
       });
       if (!response.ok) throw new Error(`Steam Web API answered HTTP ${response.status}`);
       const { response: data } = await response.json();
-      for (const item of batch) itemDetails.set(item.id, null);
+      for (const item of batch) cache.set(item.id, null);
       for (const d of data.publishedfiledetails) {
-        if (d.result === 1) itemDetails.set(d.publishedfileid, d);
+        if (d.result === 1) cache.set(d.publishedfileid, keep(d));
       }
       report(`Fetching Details ${Math.min(start + batch.length, missing.length)}/${missing.length}`);
     }
@@ -2064,20 +2072,20 @@ ${text}`;
     if (mySubs) saveSubscriptions({ ...mySubs, items: mySubs.items.filter((item) => item.id !== id) });
   }
   function availableSubscriptions() {
-    return mySubs.items.filter((item) => itemDetails.get(item.id));
+    return mySubs.items.filter((item) => itemSummaries.get(item.id));
   }
   function vanishedSubscriptions() {
-    return mySubs.items.filter((item) => !itemDetails.get(item.id));
+    return mySubs.items.filter((item) => !itemSummaries.get(item.id));
   }
   function markVersionsSeen(items) {
-    for (const { id } of items) updateTimes[id] = itemDetails.get(id).time_updated;
+    for (const { id } of items) updateTimes[id] = itemSummaries.get(id).time_updated;
     GM_setValue(UPDATES_KEY, updateTimes);
   }
   function checkForUpdates(items) {
     const fresh = items.filter(({ id }) => updateTimes[id] === void 0);
     if (fresh.length > 0) markVersionsSeen(fresh);
     if (fresh.length === items.length) return null;
-    return items.filter(({ id }) => itemDetails.get(id).time_updated > updateTimes[id]);
+    return items.filter(({ id }) => itemSummaries.get(id).time_updated > updateTimes[id]);
   }
   function saveSnapshot(name) {
     snapshots[name] = { at: Date.now(), items: mySubs.items };
@@ -3036,11 +3044,11 @@ ${text}`;
   async function addMissingApps(items, report) {
     const incomplete = items.filter((item) => !item.appid);
     try {
-      await fetchDetails(incomplete, report);
+      await fetchSummaries(incomplete, report);
     } catch (error) {
       console.error("[HideSubscribed] loading the apps of subscriptions failed:", error);
     }
-    for (const item of incomplete) item.appid = String(itemDetails.get(item.id)?.consumer_app_id ?? "");
+    for (const item of incomplete) item.appid = String(itemSummaries.get(item.id)?.consumer_app_id ?? "");
   }
   async function loadMySubscriptions(report) {
     const items = await collectPages2((page) => {
@@ -3129,7 +3137,7 @@ ${text}`;
       check.disabled = true;
       box.replaceChildren();
       try {
-        await fetchDetails(mySubs.items, report);
+        await fetchSummaries(mySubs.items, report);
         listFindings(box);
       } catch (error) {
         console.error(`[HideSubscribed] ${label} failed:`, error);
@@ -3163,7 +3171,7 @@ ${text}`;
     });
   }
   function updatedRow(item) {
-    const { title, time_updated: updated } = itemDetails.get(item.id);
+    const { title, time_updated: updated } = itemSummaries.get(item.id);
     const logBox = document.createElement("div");
     const logButton = makeDialogButton(null, "Changelog", async () => {
       logButton.disabled = true;

@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { stored } from './userscript-stub.js';
-import { itemDetails } from '../src/details.js';
+import { itemSummaries } from '../src/details.js';
 import * as store from '../src/subscription-store.js';
 
 const ids = (items) => items.map((item) => item.id);
 const [one, two, three] = ['1', '2', '3'].map((id) => ({ id, title: `Mod ${id}`, appid: '440' }));
 
-afterEach(() => itemDetails.clear());
+afterEach(() => itemSummaries.clear());
 
 test('a snapshot reports what was added and what went missing since', () => {
 	store.replaceSubscriptions([one, two]);
@@ -21,13 +21,13 @@ test('a snapshot reports what was added and what went missing since', () => {
 
 test('updates are reported against the versions seen before', () => {
 	store.replaceSubscriptions([one, two, three]);
-	itemDetails.set('1', { time_updated: 10 });
-	itemDetails.set('2', { time_updated: 10 });
-	itemDetails.set('3', null);
+	itemSummaries.set('1', { time_updated: 10 });
+	itemSummaries.set('2', { time_updated: 10 });
+	itemSummaries.set('3', null);
 	assert.deepEqual(ids(store.vanishedSubscriptions()), ['3']);
 	const available = store.availableSubscriptions();
 	assert.equal(store.checkForUpdates(available), null, 'no baseline yet');
-	itemDetails.set('2', { time_updated: 20 });
+	itemSummaries.set('2', { time_updated: 20 });
 	assert.deepEqual(ids(store.checkForUpdates(available)), ['2']);
 	store.markVersionsSeen(available);
 	assert.deepEqual(store.checkForUpdates(available), []);
@@ -35,12 +35,12 @@ test('updates are reported against the versions seen before', () => {
 
 test('a mod subscribed to after the baseline is followed from the next check on', () => {
 	const late = { id: 'late', title: 'Late', appid: '440' };
-	itemDetails.set('1', { time_updated: 10 });
+	itemSummaries.set('1', { time_updated: 10 });
 	store.markVersionsSeen([one]);
-	itemDetails.set('late', { time_updated: 50 });
+	itemSummaries.set('late', { time_updated: 50 });
 	assert.deepEqual(store.checkForUpdates([one, late]), [], 'its current version is not an update');
 	assert.equal(stored.get('subscriptionUpdateTimes').late, 50);
-	itemDetails.set('late', { time_updated: 60 });
+	itemSummaries.set('late', { time_updated: 60 });
 	assert.deepEqual(ids(store.checkForUpdates([one, late])), ['late']);
 	assert.deepEqual(ids(store.checkForUpdates([one, late])), ['late'], 'reported until marked as seen');
 });

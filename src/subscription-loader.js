@@ -1,4 +1,4 @@
-import { fetchDetails, itemDetails } from './details.js';
+import { fetchSummaries, itemSummaries } from './details.js';
 
 // Steam accepts only 30 here; anything else means 10 items per page.
 const LIST_URL = 'https://steamcommunity.com/my/myworkshopfiles/?browsefilter=mysubscriptions&numperpage=30';
@@ -62,11 +62,11 @@ async function readSubscriptionsPage(page) {
 async function addMissingApps(items, report) {
 	const incomplete = items.filter((item) => !item.appid);
 	try {
-		await fetchDetails(incomplete, report);
+		await fetchSummaries(incomplete, report);
 	} catch (error) {
 		console.error('[HideSubscribed] loading the apps of subscriptions failed:', error);
 	}
-	for (const item of incomplete) item.appid = String(itemDetails.get(item.id)?.consumer_app_id ?? '');
+	for (const item of incomplete) item.appid = String(itemSummaries.get(item.id)?.consumer_app_id ?? '');
 }
 
 // Crawls the account's subscribed-items pages. Requires a Steam login;

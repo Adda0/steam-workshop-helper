@@ -16,6 +16,9 @@ export const DETAILS_COLUMNS = [
 	'url',
 ];
 export const itemDetails = new Map();
+// The few fields the subscriptions need. Whole details, descriptions included,
+// take tens of megabytes for thousands of items.
+export const itemSummaries = new Map();
 
 export function detailsRow(item) {
 	const d = itemDetails.get(item.id);
@@ -32,8 +35,17 @@ export function detailsRow(item) {
 	};
 }
 
-export async function fetchDetails(items, report) {
-	const missing = items.filter((item) => !itemDetails.has(item.id));
+export function fetchDetails(items, report) {
+	return fetchInto(itemDetails, (details) => details, items, report);
+}
+
+export function fetchSummaries(items, report) {
+	const summary = ({ title, consumer_app_id, time_updated }) => ({ title, consumer_app_id, time_updated });
+	return fetchInto(itemSummaries, summary, items, report);
+}
+
+async function fetchInto(cache, keep, items, report) {
+	const missing = items.filter((item) => !cache.has(item.id));
 	for (let start = 0; start < missing.length; start += DETAILS_BATCH) {
 		const batch = missing.slice(start, start + DETAILS_BATCH);
 		const body = new URLSearchParams({ itemcount: String(batch.length) });
@@ -45,9 +57,9 @@ export async function fetchDetails(items, report) {
 		});
 		if (!response.ok) throw new Error(`Steam Web API answered HTTP ${response.status}`);
 		const { response: data } = await response.json();
-		for (const item of batch) itemDetails.set(item.id, null);
+		for (const item of batch) cache.set(item.id, null);
 		for (const d of data.publishedfiledetails) {
-			if (d.result === 1) itemDetails.set(d.publishedfileid, d);
+			if (d.result === 1) cache.set(d.publishedfileid, keep(d));
 		}
 		report(`Fetching Details ${Math.min(start + batch.length, missing.length)}/${missing.length}`);
 	}

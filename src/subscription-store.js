@@ -1,4 +1,4 @@
-import { itemDetails } from './details.js';
+import { itemSummaries } from './details.js';
 import { hooks } from './hooks.js';
 
 const SUBS_KEY = 'mySubscriptions';
@@ -31,15 +31,15 @@ export function removeSubscription(id) {
 
 // The items whose details are loaded; the others are gone from the Workshop.
 export function availableSubscriptions() {
-	return mySubs.items.filter((item) => itemDetails.get(item.id));
+	return mySubs.items.filter((item) => itemSummaries.get(item.id));
 }
 
 export function vanishedSubscriptions() {
-	return mySubs.items.filter((item) => !itemDetails.get(item.id));
+	return mySubs.items.filter((item) => !itemSummaries.get(item.id));
 }
 
 export function markVersionsSeen(items) {
-	for (const { id } of items) updateTimes[id] = itemDetails.get(id).time_updated;
+	for (const { id } of items) updateTimes[id] = itemSummaries.get(id).time_updated;
 	GM_setValue(UPDATES_KEY, updateTimes);
 }
 
@@ -50,7 +50,7 @@ export function checkForUpdates(items) {
 	const fresh = items.filter(({ id }) => updateTimes[id] === undefined);
 	if (fresh.length > 0) markVersionsSeen(fresh);
 	if (fresh.length === items.length) return null;
-	return items.filter(({ id }) => itemDetails.get(id).time_updated > updateTimes[id]);
+	return items.filter(({ id }) => itemSummaries.get(id).time_updated > updateTimes[id]);
 }
 
 export function saveSnapshot(name) {

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { DETAILS_BATCH, detailsRow, fetchDetails, itemDetails } from '../src/details.js';
+import { DETAILS_BATCH, detailsRow, fetchDetails, fetchSummaries, itemDetails, itemSummaries } from '../src/details.js';
 
 const originalFetch = globalThis.fetch;
 
 afterEach(() => {
 	globalThis.fetch = originalFetch;
 	itemDetails.clear();
+	itemSummaries.clear();
 });
 
 test('fetchDetails batches requests, caches unavailable IDs and reports progress', async () => {
@@ -77,6 +78,21 @@ test('fetchDetails stores API metadata used by detailsRow', async () => {
 		tags: 'Mod,Scenario',
 		url: 'https://steamcommunity.com/sharedfiles/filedetails/?id=42',
 	});
+});
+
+test('fetchSummaries keeps no descriptions, and leaves the full details to fetchDetails', async () => {
+	const summary = { title: 'Example', consumer_app_id: 108600, time_updated: 5 };
+	const details = { result: 1, publishedfileid: '42', description: 'long', tags: [], ...summary };
+	globalThis.fetch = async () => ({
+		ok: true,
+		json: async () => ({ response: { publishedfiledetails: [details] } }),
+	});
+	await fetchSummaries([{ id: '42' }, { id: 'gone' }], () => {});
+	assert.deepEqual(itemSummaries.get('42'), summary);
+	assert.equal(itemSummaries.get('gone'), null);
+	assert.equal(itemDetails.size, 0);
+	await fetchDetails([{ id: '42' }], () => {});
+	assert.equal(itemDetails.get('42').description, 'long');
 });
 
 test('fetchDetails surfaces HTTP failures', async () => {
