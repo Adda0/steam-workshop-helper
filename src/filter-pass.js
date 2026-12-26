@@ -69,7 +69,6 @@ export function applyFilter() {
 	followItemPage();
 	forgetOtherListing();
 	const cards = IS_PAGED_LIST ? findPagedCards() : findCards();
-	if (IS_PAGED_LIST) mountCollectedView(cards.at(-1));
 	const appid = pageAppId();
 	selectListingApp(appid);
 	const known = new Map();
@@ -109,6 +108,8 @@ export function applyFilter() {
 	} else if (collected.size) {
 		restoreCollectedOrder(collected.values());
 	}
+	// Keep the continuation after the native cards, even when sorting moves them.
+	if (IS_PAGED_LIST) mountCollectedView(cards.at(-1));
 	const subscribedCount = items.filter((item) => item.subscribed).length;
 	setListedItems(items.filter((item) => itemView(item) === 'show'));
 	updateOpenButton();

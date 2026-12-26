@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.37.0
+// @version      2.37.1
 // @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, review one by one, copy or subscribe to listed items across pages; copy Web API details, show them on cards and sort/filter by them, game version included; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -2543,9 +2543,15 @@ ${mine.note}`,
   }
   function mountCollectedView(lastCard) {
     if (!lastCard) return;
-    const anchor = lastCard.parentElement === document.body ? lastCard : lastCard.parentElement;
+    const grid = lastCard.parentElement;
+    const display = window.getComputedStyle(grid).display;
     view ??= createView();
-    if (anchor.nextElementSibling !== view.section) anchor.after(view.section);
+    if (display === "grid" || display === "inline-grid") {
+      if (grid.lastElementChild !== view.section) grid.append(view.section);
+    } else {
+      const anchor = grid === document.body ? lastCard : grid;
+      if (anchor.nextElementSibling !== view.section) anchor.after(view.section);
+    }
     setScrollTarget(view.footer);
   }
   function isInCollectedView(node) {
@@ -4758,7 +4764,6 @@ ${text2}`;
     followItemPage();
     forgetOtherListing();
     const cards2 = IS_PAGED_LIST ? findPagedCards() : findCards();
-    if (IS_PAGED_LIST) mountCollectedView(cards2.at(-1));
     const appid = pageAppId();
     selectListingApp(appid);
     const known = /* @__PURE__ */ new Map();
@@ -4793,6 +4798,7 @@ ${text2}`;
     } else if (collected.size) {
       restoreCollectedOrder(collected.values());
     }
+    if (IS_PAGED_LIST) mountCollectedView(cards2.at(-1));
     const subscribedCount = items.filter((item) => item.subscribed).length;
     setListedItems(items.filter((item) => itemView(item) === "show"));
     updateOpenButton();
@@ -7056,6 +7062,7 @@ ${text2}`;
 				font-size: 11px;
 			}
 			.swh-collected-pages {
+				grid-column: 1 / -1;
 				clear: both;
 				min-width: 0;
 				color: #c6d4df;

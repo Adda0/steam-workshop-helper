@@ -637,6 +637,7 @@ export const PANEL_CSS = `
 				font-size: 11px;
 			}
 			.swh-collected-pages {
+				grid-column: 1 / -1;
 				clear: both;
 				min-width: 0;
 				color: #c6d4df;

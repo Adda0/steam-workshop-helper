@@ -33,9 +33,16 @@ function createView() {
 
 export function mountCollectedView(lastCard) {
 	if (!lastCard) return;
-	const anchor = lastCard.parentElement === document.body ? lastCard : lastCard.parentElement;
+	const grid = lastCard.parentElement;
+	const display = window.getComputedStyle(grid).display;
 	view ??= createView();
-	if (anchor.nextElementSibling !== view.section) anchor.after(view.section);
+	// A sibling of Steam's results grid would become another sidebar.
+	if (display === 'grid' || display === 'inline-grid') {
+		if (grid.lastElementChild !== view.section) grid.append(view.section);
+	} else {
+		const anchor = grid === document.body ? lastCard : grid;
+		if (anchor.nextElementSibling !== view.section) anchor.after(view.section);
+	}
 	setScrollTarget(view.footer);
 }
 

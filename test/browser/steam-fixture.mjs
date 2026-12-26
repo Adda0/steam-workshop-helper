@@ -65,13 +65,19 @@ const details = (id) => {
 export const json = (data) => ({ type: 'application/json', body: JSON.stringify(data) });
 const html = (body) => ({ type: 'text/html; charset=utf-8', body });
 
-export function pagedBrowse(items, { tall = false } = {}) {
+export function pagedBrowse(items, { tall = false, sidebar = false } = {}) {
 	const cards = items.map(([id, subscribed]) =>
 		browseCard(id, subscribed ? badge('#333333') : '', 'src="/fixture-thumbnail.svg"'),
 	);
+	const results = sidebar
+		? `<div style="display:flex;gap:12px">
+			<aside style="flex:0 0 220px">Workshop filters</aside>
+			<div id="grid" style="flex:1;display:grid;grid-template-columns:repeat(4,1fr)">${cards.join('')}</div>
+		</div>`
+		: `<div id="grid">${cards.join('')}</div>`;
 	return html(
 		page(
-			`${tall ? '<div style="height:1600px"></div>' : ''}<div id="grid">${cards.join('')}</div>` +
+			`${tall ? '<div style="height:1600px"></div>' : ''}${results}` +
 				'<nav id="fixture-pager"><a href="?appid=294100&p=2">2</a></nav>',
 		),
 	);

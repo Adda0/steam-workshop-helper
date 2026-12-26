@@ -61,7 +61,7 @@ describe('inline pagination', () => {
 				if (url.pathname !== '/workshop/browse/') return null;
 				const n = Number(url.searchParams.get('p'));
 				requests.push(n);
-				if (n === 1) return pagedBrowse([[1000001], [1000002, true]], { tall: true });
+				if (n === 1) return pagedBrowse([[1000002, true], [1000001]], { tall: true, sidebar: true });
 				if (n === 2) return pagedBrowse([[1000001], [1000011], [1000012, true]]);
 				return pagedBrowse([[1000013]]);
 			},
@@ -77,16 +77,31 @@ describe('inline pagination', () => {
 		assert.equal(await page.evaluate('window.scrollY'), y);
 		assert.equal(await textOf(page, 'page-status'), 'Pages 1–3 loaded · 3 matching items');
 		assert.equal(await textOf(page, 'open-all'), 'Open Listed Items (3)');
-		assert.equal(
-			await page.evaluate(`document.getElementById('grid').nextElementSibling.nextElementSibling.id`),
-			'fixture-pager',
-		);
+		const assertStacked = async () => {
+			const layout = await page.evaluate(`(() => {
+				const grid = document.getElementById('grid');
+				const native = [...grid.querySelectorAll('.c1')].map(card => card.getBoundingClientRect());
+				const more = document.querySelector('.swh-collected-pages').getBoundingClientRect();
+				const pager = document.getElementById('fixture-pager').getBoundingClientRect();
+				const bounds = grid.getBoundingClientRect();
+				return {
+					belowCards: more.height > 0 && more.top >= Math.max(...native.map(card => card.bottom)),
+					sameWidth: more.width > 0 && more.left === bounds.left && more.right === bounds.right,
+					beforePager: more.bottom <= pager.top,
+				};
+			})()`);
+			assert.deepEqual(layout, { belowCards: true, sameWidth: true, beforePager: true });
+		};
+		await assertStacked();
 		assert.equal(
 			await page.evaluate(`document.querySelector('[data-item-id="1000013"] img').getAttribute('src')`),
 			'https://steamcommunity.com/fixture-thumbnail.svg',
 		);
 		await page.step(click('toggle'));
 		assert.deepEqual(await inlineCards(page), ['1000011', '1000012', '1000013']);
+		await page.step(set('sort', 'title'));
+		assert.equal(await page.evaluate(`document.querySelector('#grid .c1 a').href`), itemUrl(1000001));
+		await assertStacked();
 		assert.deepEqual(requests, [1, 2, 3]);
 		await page.step([
 			'preview an appended Workshop item',
