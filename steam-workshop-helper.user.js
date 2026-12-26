@@ -431,6 +431,12 @@ ${text2}`;
     if (fresh.length === items.length) return null;
     return items.filter(({ id }) => itemSummaries.get(id).time_updated > updateTimes[id]);
   }
+  function freeSnapshotName() {
+    const snapshots = readSnapshots();
+    let number = Object.keys(snapshots).length + 1;
+    while (Object.hasOwn(snapshots, `Snapshot ${number}`)) number++;
+    return `Snapshot ${number}`;
+  }
   function saveSnapshot(name) {
     GM_setValue(SNAPSHOTS_KEY, { ...readSnapshots(), [name]: { at: Date.now(), items: mySubs.items } });
   }
@@ -4892,7 +4898,7 @@ ${text2}`;
         report2(NOT_LOADED);
         return;
       }
-      const name = nameInput.value.trim() || `Snapshot ${Object.keys(readSnapshots()).length + 1}`;
+      const name = nameInput.value.trim() || freeSnapshotName();
       saveSnapshot(name);
       renderSubscriptions(`Saved “${name}” with ${mySubs.items.length} items.`);
     });

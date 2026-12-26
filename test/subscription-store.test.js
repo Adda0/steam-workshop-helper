@@ -102,3 +102,13 @@ test('loading drops what is gone, but keeps what was subscribed to meanwhile', (
 	store.replaceSubscriptions([two], before);
 	assert.deepEqual(ids(stored.get('mySubscriptions').items), ['2', '3']);
 });
+
+test('an unnamed snapshot never replaces another one', () => {
+	stored.delete('subscriptionSnapshots');
+	store.replaceSubscriptions([one]);
+	store.saveSnapshot(store.freeSnapshotName());
+	store.saveSnapshot(store.freeSnapshotName());
+	store.deleteSnapshot('Snapshot 1');
+	store.saveSnapshot(store.freeSnapshotName());
+	assert.deepEqual(Object.keys(store.readSnapshots()), ['Snapshot 2', 'Snapshot 3']);
+});

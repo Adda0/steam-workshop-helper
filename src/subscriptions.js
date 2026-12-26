@@ -14,6 +14,7 @@ import {
 	checkForUpdates,
 	compareWithSnapshot,
 	deleteSnapshot,
+	freeSnapshotName,
 	markVersionsSeen,
 	mySubs,
 	readSnapshots,
@@ -231,7 +232,7 @@ function snapshotsSection(report) {
 			report(NOT_LOADED);
 			return;
 		}
-		const name = nameInput.value.trim() || `Snapshot ${Object.keys(readSnapshots()).length + 1}`;
+		const name = nameInput.value.trim() || freeSnapshotName();
 		saveSnapshot(name);
 		renderSubscriptions(`Saved “${name}” with ${mySubs.items.length} items.`);
 	});

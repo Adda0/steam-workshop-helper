@@ -117,6 +117,14 @@ export function checkForUpdates(items) {
 	return items.filter(({ id }) => itemSummaries.get(id).time_updated > updateTimes[id]);
 }
 
+// Counting alone would name an existing snapshot again after deleting another.
+export function freeSnapshotName() {
+	const snapshots = readSnapshots();
+	let number = Object.keys(snapshots).length + 1;
+	while (Object.hasOwn(snapshots, `Snapshot ${number}`)) number++;
+	return `Snapshot ${number}`;
+}
+
 export function saveSnapshot(name) {
 	GM_setValue(SNAPSHOTS_KEY, { ...readSnapshots(), [name]: { at: Date.now(), items: mySubs.items } });
 }
