@@ -81,8 +81,8 @@ The panel offers these actions:
   subscribed to are never hidden as not interesting.
 - **Subscribe to Listed (N)** subscribes to the `N` unsubscribed items among them, including items from collected
   pages, and skips those already subscribed. It requests one item at a time and reports progress and failures; retry
-  after a failure to process the remaining items. Required items are not subscribed automatically. Successfully
-  subscribed items update the filter immediately.
+  after a failure, or after it stopped early, to process the remaining items. Required items are not subscribed
+  automatically. Successfully subscribed items update the filter immediately.
 - **Copy Listed … (N)** copies the same `N` items to the clipboard instead of opening them. The drop-down next to it
   picks the format, remembered across pages:
   - **IDs** / **URLs**: one workshop ID or item URL per line. Tick **Titles** to add each item's title after a tab, so
@@ -204,6 +204,10 @@ Loading requires a Steam login; every button that changes subscriptions acts onl
   suggested replacements. Load your subscriptions first.
 - **Save Snapshot** remembers the list under a name. Snapshots can be compared with the current list (new and gone
   items), restored (**Restore Missing** subscribes what is missing), exported as JSON to the clipboard, and deleted.
+
+Bulk subscribing, undoing and restoring stop early when Steam says you are logged out or limits your requests, and after
+five requests in a row that got no proper answer. They tell how many items are left; run them again to continue. An item
+Steam refuses on its own, such as a removed one, does not stop them.
 
 ## Review extras
 

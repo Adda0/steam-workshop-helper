@@ -65,37 +65,43 @@ export function steamSessionId() {
 	return null;
 }
 
-// `includeDependencies` is Steam's own recursion: it subscribes to the item
-// and to everything it requires, however deep.
-export async function requestSubscribe(item, sessionid, includeDependencies = false) {
-	if (!item.appid) throw new Error('item has no app ID');
-	if (!sessionid) throw new Error('Steam session not found');
-	const response = await fetch('https://steamcommunity.com/sharedfiles/subscribe', {
-		method: 'POST',
-		credentials: 'same-origin',
-		headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-		body: new URLSearchParams({
-			id: item.id,
-			appid: item.appid,
-			include_dependencies: String(includeDependencies),
-			sessionid,
-		}),
-	});
-	if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
-	const data = await response.json();
-	if (Number(data.success) !== 1) throw new Error(`Steam answered success ${data.success}`);
+// Steam refuses every further request, not only the one for this item.
+export class SteamBlockedError extends Error {}
+// Steam works, but refuses this item.
+export class ItemRefusedError extends Error {}
+
+// HTTP statuses, and Steam's EResult codes NotLoggedOn and RateLimitExceeded.
+const LOGGED_OUT = [401, 21];
+const RATE_LIMITED = [429, 84];
+
+function checkBlocked(code) {
+	if (LOGGED_OUT.includes(code)) throw new SteamBlockedError('log into Steam again, then retry');
+	if (RATE_LIMITED.includes(code)) throw new SteamBlockedError('Steam limits your requests, retry later');
 }
 
-export async function requestUnsubscribe(item, sessionid) {
-	if (!item.appid) throw new Error('item has no app ID');
-	if (!sessionid) throw new Error('Steam session not found');
-	const response = await fetch('https://steamcommunity.com/sharedfiles/unsubscribe', {
+async function changeSubscription(action, item, sessionid, fields = {}) {
+	if (!item.appid) throw new ItemRefusedError('item has no app ID');
+	if (!sessionid) throw new SteamBlockedError('Steam session not found');
+	const response = await fetch(`https://steamcommunity.com/sharedfiles/${action}`, {
 		method: 'POST',
 		credentials: 'same-origin',
 		headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-		body: new URLSearchParams({ id: item.id, appid: item.appid, sessionid }),
+		body: new URLSearchParams({ id: item.id, appid: item.appid, ...fields, sessionid }),
 	});
+	checkBlocked(response.status);
 	if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
-	const data = await response.json();
-	if (Number(data.success) !== 1) throw new Error(`Steam answered success ${data.success}`);
+	const { success } = await response.json();
+	checkBlocked(Number(success));
+	if (Number(success) !== 1) throw new ItemRefusedError(`Steam answered success ${success}`);
+}
+
+// `includeDependencies` is Steam's own recursion: it subscribes to the item
+// and to everything it requires, however deep.
+export function requestSubscribe(item, sessionid, includeDependencies = false) {
+	const fields = { include_dependencies: String(includeDependencies) };
+	return changeSubscription('subscribe', item, sessionid, fields);
+}
+
+export function requestUnsubscribe(item, sessionid) {
+	return changeSubscription('unsubscribe', item, sessionid);
 }

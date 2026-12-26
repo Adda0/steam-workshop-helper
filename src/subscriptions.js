@@ -1,3 +1,4 @@
+import { bulkSummary, changeInBulk } from './bulk-run.js';
 import { lastBulk, saveUndoRest } from './bulk-subscribe.js';
 import { fetchSummaries, itemSummaries } from './details.js';
 import { makeDialog, makeDialogButton, setText } from './dom.js';
@@ -79,26 +80,15 @@ function undoSection(report) {
 			return;
 		}
 		undo.disabled = true;
-		const remaining = [];
 		const bulk = lastBulk;
 		const { items } = bulk;
-		// No items.entries() here or below: Prototype.js on old pages replaces it.
-		let position = 0;
-		for (const item of items) {
-			report(`Unsubscribing ${++position}/${items.length}…`);
-			try {
-				await requestUnsubscribe(item, sessionid);
-				forgetSubscription(item);
-			} catch (error) {
-				console.error(`[HideSubscribed] undoing the subscription to ${item.id} failed:`, error);
-				remaining.push(item);
-			}
-		}
-		saveUndoRest(bulk, remaining);
-		renderSubscriptions(
-			`Undone ${items.length - remaining.length}` +
-				(remaining.length > 0 ? `, ${remaining.length} failed; undo again to retry.` : '.'),
-		);
+		const result = await changeInBulk(items, (item) => requestUnsubscribe(item, sessionid), {
+			onProgress: (position) => report(`Unsubscribing ${position}/${items.length}…`),
+			onChanged: forgetSubscription,
+		});
+		const rest = [...result.failed, ...result.left];
+		saveUndoRest(bulk, rest);
+		renderSubscriptions(bulkSummary('Undone', result) + (rest.length > 0 ? ' Undo again to retry.' : ''));
 	});
 	section.append(label, undo);
 	return section;
@@ -298,20 +288,12 @@ async function restoreSnapshot(snapshot, button, report) {
 		return;
 	}
 	button.disabled = true;
-	const restored = [];
-	let position = 0;
-	for (const item of missing) {
-		report(`Restoring ${++position}/${missing.length}…`);
-		try {
-			await requestSubscribe(item, sessionid);
-			restored.push(item);
-		} catch (error) {
-			console.error(`[HideSubscribed] restoring ${item.id} failed:`, error);
-		}
-	}
-	addSubscriptions(restored);
-	const failed = missing.length - restored.length;
-	renderSubscriptions(`Restored ${restored.length}` + (failed > 0 ? `, ${failed} failed.` : '.'));
+	const result = await changeInBulk(missing, (item) => requestSubscribe(item, sessionid), {
+		onProgress: (position) => report(`Restoring ${position}/${missing.length}…`),
+		onChanged: () => {},
+	});
+	addSubscriptions(result.changed);
+	renderSubscriptions(bulkSummary('Restored', result));
 }
 
 function listSection() {

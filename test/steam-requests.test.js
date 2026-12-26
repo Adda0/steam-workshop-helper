@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { fetchCollectionIds, requestSubscribe, saysLoggedOut, steamSessionId } from '../src/steam-requests.js';
+import {
+	fetchCollectionIds,
+	ItemRefusedError,
+	requestSubscribe,
+	requestUnsubscribe,
+	saysLoggedOut,
+	SteamBlockedError,
+	steamSessionId,
+} from '../src/steam-requests.js';
 
 const originalFetch = globalThis.fetch;
 
@@ -70,6 +78,22 @@ test('requestSubscribe sends the session and rejects unless Steam reports succes
 	await assert.rejects(requestSubscribe({ id: '1', appid: '440' }, 'session'), /success 2/);
 	await assert.rejects(requestSubscribe({ id: '1' }, 'session'), /no app ID/);
 	await assert.rejects(requestSubscribe({ id: '1', appid: '440' }, null), /session not found/);
+});
+
+test('a refused item is told apart from Steam blocking every request', async () => {
+	const fails = (response, error) => {
+		globalThis.fetch = async () => response;
+		return Promise.all([
+			assert.rejects(requestSubscribe({ id: '1', appid: '440' }, 'session'), error),
+			assert.rejects(requestUnsubscribe({ id: '1', appid: '440' }, 'session'), error),
+		]);
+	};
+	const blocked = (error) => error instanceof SteamBlockedError;
+	const refused = (error) => error instanceof ItemRefusedError;
+	for (const status of [401, 429]) await fails({ ok: false, status }, blocked);
+	for (const success of [21, 84]) await fails(answer({ success }), blocked);
+	for (const success of [2, 9, 15]) await fails(answer({ success }), refused);
+	await fails({ ok: false, status: 500 }, (error) => !blocked(error) && !refused(error));
 });
 
 test('workshop browse pages supply the current session through the cookie alone', (t) => {

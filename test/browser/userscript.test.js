@@ -76,6 +76,49 @@ describe('what the page shows', { concurrency: true }, () => {
 		assert.match(removed[0], /Saved 1000006/);
 	});
 
+	test('bulk subscribing stops at a rate limit, and goes on with the rest when run again', async (t) => {
+		let limitedFrom = 2;
+		const requested = [];
+		const page = await open(t, BROWSE, {
+			answer: (request, url) => {
+				if (url.pathname !== '/sharedfiles/subscribe') return null;
+				requested.push(new URLSearchParams(request.postData).get('id'));
+				return requested.length > limitedFrom
+					? { status: 429, type: 'text/html', body: '' }
+					: json({ success: 1 });
+			},
+		});
+		await page.step(click('subscribe-all'));
+		assert.deepEqual(requested, ['1000001', '1000003', '1000004'], 'nothing after the refused one');
+		assert.match(await textOf(page, 'subscribe-all'), /Subscribed 2, 1 Failed, Stopped with 2 Left: Steam limits/);
+		assert.match(await textOf(page, 'status'), /3\/6 subscribed/);
+
+		limitedFrom = Infinity;
+		requested.length = 0;
+		await page.step(click('subscribe-all'));
+		assert.deepEqual(requested, ['1000004', '1000005', '1000006']);
+		assert.match(await textOf(page, 'status'), /6\/6 subscribed/);
+	});
+
+	test('an undo stopped by a logout keeps the rest for another try', async (t) => {
+		const items = ['1000001', '1000002', '1000003'].map((id) => ({ id, title: `Mod ${id}`, appid: '294100' }));
+		let requests = 0;
+		const page = await open(t, BROWSE, {
+			seed: { mySubscriptions: { fetchedAt: NOW, items }, lastBulkSubscribe: { at: NOW, items } },
+			answer: (_request, url) =>
+				url.pathname === '/sharedfiles/unsubscribe' ? json({ success: ++requests === 1 ? 1 : 21 }) : null,
+		});
+		await page.step(click('subscriptions'));
+		await page.step(click('subs-undo-bulk'));
+		assert.equal(requests, 2);
+		const status = await textOf(page, 'subscriptions-list');
+		assert.match(status, /Undone 1, 1 failed\. Stopped with 1 left: log into Steam again, then retry\. Undo again/);
+		assert.deepEqual(await page.evaluate('window.__gm.lastBulkSubscribe.items.map(({ id }) => id)'), [
+			'1000002',
+			'1000003',
+		]);
+	});
+
 	test('a backup file moves notes, rules and settings to an empty browser', async (t) => {
 		const seed = {
 			itemNotes: { 1000001: { note: 'keep me', tags: ['good'] } },

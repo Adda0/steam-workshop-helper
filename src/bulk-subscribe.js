@@ -1,3 +1,4 @@
+import { changeInBulk } from './bulk-run.js';
 import { hooks } from './hooks.js';
 import { listedItems, markItemSubscribed } from './listing.js';
 import { requestSubscribe, steamSessionId } from './steam-requests.js';
@@ -30,7 +31,7 @@ export function abandonBulkSubscribe() {
 	subscribeNotice = '';
 }
 
-function showSubscribeNotice(text) {
+function showSubscribeNotice(text, duration = 4000) {
 	subscribeNotice = text;
 	hooks.updateSubscribeAllButton();
 	const run = subscribeRun;
@@ -38,7 +39,7 @@ function showSubscribeNotice(text) {
 		if (run !== subscribeRun) return;
 		subscribeNotice = '';
 		hooks.updateSubscribeAllButton();
-	}, 4000);
+	}, duration);
 }
 
 export async function subscribeToListedItems() {
@@ -55,36 +56,29 @@ export async function subscribeToListedItems() {
 	subscribing = true;
 	subscribeNotice = '';
 	const run = ++subscribeRun;
-	let subscribed = 0;
-	let failed = 0;
-	const doneItems = [];
-	try {
-		for (let index = 0; index < items.length; index++) {
-			const item = items[index];
-			subscribeProgress = `Subscribing ${index + 1}/${items.length}`;
+	const { changed, failed, left, error } = await changeInBulk(items, (item) => requestSubscribe(item, sessionid), {
+		onProgress(position) {
+			subscribeProgress = `Subscribing ${position}/${items.length}`;
 			hooks.updateSubscribeAllButton();
-			try {
-				await requestSubscribe(item, sessionid);
-				doneItems.push(item);
-				if (run !== subscribeRun) return;
-				markItemSubscribed(item);
-				subscribed++;
-			} catch (error) {
-				if (run !== subscribeRun) return;
-				failed++;
-				console.error(`[HideSubscribed] subscribing to ${item.id} failed:`, error);
-			}
+		},
+		onChanged(item) {
+			markItemSubscribed(item);
 			hooks.applyFilter();
-		}
-	} finally {
-		// Also when the run was abandoned.
-		addSubscriptions(doneItems);
-	}
+		},
+		isAbandoned: () => run !== subscribeRun,
+	});
+	// Also when the run was abandoned.
+	addSubscriptions(changed);
 	if (run !== subscribeRun) return;
 	subscribing = false;
-	if (doneItems.length > 0) {
-		saveLastBulk({ at: Date.now(), items: doneItems.map(({ id, title, appid }) => ({ id, title, appid })) });
+	if (changed.length > 0) {
+		saveLastBulk({ at: Date.now(), items: changed.map(({ id, title, appid }) => ({ id, title, appid })) });
 	}
 	hooks.applyFilter();
-	showSubscribeNotice(`Subscribed ${subscribed}` + (failed ? `, ${failed} Failed` : ''));
+	showSubscribeNotice(
+		`Subscribed ${changed.length}` +
+			(failed.length > 0 ? `, ${failed.length} Failed` : '') +
+			(error ? `, Stopped with ${left.length} Left: ${error.message}` : ''),
+		error ? 15000 : 4000,
+	);
 }

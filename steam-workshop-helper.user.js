@@ -26,6 +26,120 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 (() => {
+  // src/steam-requests.js
+  var COLLECTION_API_URL = "https://api.steampowered.com/ISteamRemoteStorage/GetCollectionDetails/v1/";
+  function fetchCollectionIds(id, { strict = false } = {}) {
+    return fetchCollectionChildren(id, strict, 0);
+  }
+  async function fetchCollectionChildren(id, strict, depth) {
+    const body = new URLSearchParams({ collectioncount: "1", "publishedfileids[0]": id });
+    const response = await fetch(COLLECTION_API_URL, { method: "POST", body });
+    if (!response.ok) throw new Error(`GetCollectionDetails answered HTTP ${response.status}`);
+    const data = await response.json();
+    const collection = data.response?.collectiondetails?.[0];
+    if (strict && (collection?.result !== 1 || !Array.isArray(collection.children)))
+      throw new Error("Steam did not return this collection");
+    const ids = [];
+    for (const child of collection?.children ?? []) {
+      if (strict && (typeof child?.publishedfileid !== "string" || !/^[1-9]\d*$/.test(child.publishedfileid) || !Number.isInteger(child.filetype)))
+        throw new Error("Steam returned an incomplete collection item");
+      if (child.filetype === 2 && depth < 3)
+        ids.push(...await fetchCollectionChildren(child.publishedfileid, strict, depth + 1));
+      else if (strict && child.filetype === 2) throw new Error("Steam collection nesting limit reached");
+      else ids.push(child.publishedfileid);
+    }
+    return [...new Set(ids)];
+  }
+  async function fetchChangelog(id) {
+    const response = await fetch(`https://steamcommunity.com/sharedfiles/filedetails/changelog/${id}`);
+    if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
+    const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+    return [...doc.querySelectorAll(".changeLogCtn")].slice(0, 3).map((entry2) => {
+      const date2 = entry2.querySelector(".headline")?.textContent.trim() || "";
+      const text2 = entry2.querySelector("p")?.textContent.trim() || entry2.textContent.trim();
+      return `${date2}
+${text2}`;
+    });
+  }
+  function saysLoggedOut(script) {
+    return /\bg_steamID\s*=\s*false\b/.test(script);
+  }
+  var loggedOut;
+  function isLoggedOut() {
+    loggedOut ??= [...document.scripts].some((script) => saysLoggedOut(script.textContent));
+    return loggedOut || document.querySelector('header a[href^="/login/"]') !== null;
+  }
+  function steamSessionId() {
+    const cookie = /(?:^|;\s*)sessionid=([a-z0-9]+)(?:;|$)/.exec(document.cookie);
+    if (cookie) return cookie[1];
+    for (const script of document.scripts) {
+      const match = /\bg_sessionID\s*=\s*"([0-9a-f]+)"/.exec(script.textContent);
+      if (match) return match[1];
+    }
+    return null;
+  }
+  var SteamBlockedError = class extends Error {
+  };
+  var ItemRefusedError = class extends Error {
+  };
+  var LOGGED_OUT = [401, 21];
+  var RATE_LIMITED = [429, 84];
+  function checkBlocked(code) {
+    if (LOGGED_OUT.includes(code)) throw new SteamBlockedError("log into Steam again, then retry");
+    if (RATE_LIMITED.includes(code)) throw new SteamBlockedError("Steam limits your requests, retry later");
+  }
+  async function changeSubscription(action, item, sessionid, fields = {}) {
+    if (!item.appid) throw new ItemRefusedError("item has no app ID");
+    if (!sessionid) throw new SteamBlockedError("Steam session not found");
+    const response = await fetch(`https://steamcommunity.com/sharedfiles/${action}`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ id: item.id, appid: item.appid, ...fields, sessionid })
+    });
+    checkBlocked(response.status);
+    if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
+    const { success } = await response.json();
+    checkBlocked(Number(success));
+    if (Number(success) !== 1) throw new ItemRefusedError(`Steam answered success ${success}`);
+  }
+  function requestSubscribe(item, sessionid, includeDependencies = false) {
+    const fields = { include_dependencies: String(includeDependencies) };
+    return changeSubscription("subscribe", item, sessionid, fields);
+  }
+  function requestUnsubscribe(item, sessionid) {
+    return changeSubscription("unsubscribe", item, sessionid);
+  }
+
+  // src/bulk-run.js
+  var FAILURES_IN_ROW = 5;
+  async function changeInBulk(items, change, { onProgress, onChanged, isAbandoned = () => false }) {
+    const changed = [];
+    const failed = [];
+    let failuresInRow = 0;
+    let position = 0;
+    let stoppedBy = null;
+    for (const item of items) {
+      onProgress(++position);
+      try {
+        await change(item);
+        failuresInRow = 0;
+        changed.push(item);
+        if (!isAbandoned()) onChanged(item);
+      } catch (error) {
+        console.error(`[HideSubscribed] changing the subscription to ${item.id} failed:`, error);
+        failed.push(item);
+        failuresInRow = error instanceof ItemRefusedError ? 0 : failuresInRow + 1;
+        if (error instanceof SteamBlockedError || failuresInRow === FAILURES_IN_ROW) stoppedBy = error;
+      }
+      if (stoppedBy || isAbandoned()) break;
+    }
+    return { changed, failed, left: items.slice(position), error: stoppedBy };
+  }
+  function bulkSummary(verb, { changed, failed, left, error }) {
+    return `${verb} ${changed.length}${failed.length > 0 ? `, ${failed.length} failed` : ""}.` + (error && left.length > 0 ? ` Stopped with ${left.length} left: ${error.message}.` : "");
+  }
+
   // src/hooks.js
   var nothing = () => {
   };
@@ -400,90 +514,6 @@
     hooks.applyFilter();
   }
 
-  // src/steam-requests.js
-  var COLLECTION_API_URL = "https://api.steampowered.com/ISteamRemoteStorage/GetCollectionDetails/v1/";
-  function fetchCollectionIds(id, { strict = false } = {}) {
-    return fetchCollectionChildren(id, strict, 0);
-  }
-  async function fetchCollectionChildren(id, strict, depth) {
-    const body = new URLSearchParams({ collectioncount: "1", "publishedfileids[0]": id });
-    const response = await fetch(COLLECTION_API_URL, { method: "POST", body });
-    if (!response.ok) throw new Error(`GetCollectionDetails answered HTTP ${response.status}`);
-    const data = await response.json();
-    const collection = data.response?.collectiondetails?.[0];
-    if (strict && (collection?.result !== 1 || !Array.isArray(collection.children)))
-      throw new Error("Steam did not return this collection");
-    const ids = [];
-    for (const child of collection?.children ?? []) {
-      if (strict && (typeof child?.publishedfileid !== "string" || !/^[1-9]\d*$/.test(child.publishedfileid) || !Number.isInteger(child.filetype)))
-        throw new Error("Steam returned an incomplete collection item");
-      if (child.filetype === 2 && depth < 3)
-        ids.push(...await fetchCollectionChildren(child.publishedfileid, strict, depth + 1));
-      else if (strict && child.filetype === 2) throw new Error("Steam collection nesting limit reached");
-      else ids.push(child.publishedfileid);
-    }
-    return [...new Set(ids)];
-  }
-  async function fetchChangelog(id) {
-    const response = await fetch(`https://steamcommunity.com/sharedfiles/filedetails/changelog/${id}`);
-    if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
-    const doc = new DOMParser().parseFromString(await response.text(), "text/html");
-    return [...doc.querySelectorAll(".changeLogCtn")].slice(0, 3).map((entry2) => {
-      const date2 = entry2.querySelector(".headline")?.textContent.trim() || "";
-      const text2 = entry2.querySelector("p")?.textContent.trim() || entry2.textContent.trim();
-      return `${date2}
-${text2}`;
-    });
-  }
-  function saysLoggedOut(script) {
-    return /\bg_steamID\s*=\s*false\b/.test(script);
-  }
-  var loggedOut;
-  function isLoggedOut() {
-    loggedOut ??= [...document.scripts].some((script) => saysLoggedOut(script.textContent));
-    return loggedOut || document.querySelector('header a[href^="/login/"]') !== null;
-  }
-  function steamSessionId() {
-    const cookie = /(?:^|;\s*)sessionid=([a-z0-9]+)(?:;|$)/.exec(document.cookie);
-    if (cookie) return cookie[1];
-    for (const script of document.scripts) {
-      const match = /\bg_sessionID\s*=\s*"([0-9a-f]+)"/.exec(script.textContent);
-      if (match) return match[1];
-    }
-    return null;
-  }
-  async function requestSubscribe(item, sessionid, includeDependencies = false) {
-    if (!item.appid) throw new Error("item has no app ID");
-    if (!sessionid) throw new Error("Steam session not found");
-    const response = await fetch("https://steamcommunity.com/sharedfiles/subscribe", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        id: item.id,
-        appid: item.appid,
-        include_dependencies: String(includeDependencies),
-        sessionid
-      })
-    });
-    if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
-    const data = await response.json();
-    if (Number(data.success) !== 1) throw new Error(`Steam answered success ${data.success}`);
-  }
-  async function requestUnsubscribe(item, sessionid) {
-    if (!item.appid) throw new Error("item has no app ID");
-    if (!sessionid) throw new Error("Steam session not found");
-    const response = await fetch("https://steamcommunity.com/sharedfiles/unsubscribe", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ id: item.id, appid: item.appid, sessionid })
-    });
-    if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
-    const data = await response.json();
-    if (Number(data.success) !== 1) throw new Error(`Steam answered success ${data.success}`);
-  }
-
   // src/bulk-subscribe.js
   var BULK_UNDO_KEY = "lastBulkSubscribe";
   var lastBulk = GM_getValue(BULK_UNDO_KEY, null);
@@ -505,7 +535,7 @@ ${text2}`;
     subscribing = false;
     subscribeNotice = "";
   }
-  function showSubscribeNotice(text2) {
+  function showSubscribeNotice(text2, duration = 4e3) {
     subscribeNotice = text2;
     hooks.updateSubscribeAllButton();
     const run = subscribeRun;
@@ -513,7 +543,7 @@ ${text2}`;
       if (run !== subscribeRun) return;
       subscribeNotice = "";
       hooks.updateSubscribeAllButton();
-    }, 4e3);
+    }, duration);
   }
   async function subscribeToListedItems() {
     if (subscribing) return;
@@ -527,37 +557,28 @@ ${text2}`;
     subscribing = true;
     subscribeNotice = "";
     const run = ++subscribeRun;
-    let subscribed = 0;
-    let failed = 0;
-    const doneItems = [];
-    try {
-      for (let index = 0; index < items.length; index++) {
-        const item = items[index];
-        subscribeProgress = `Subscribing ${index + 1}/${items.length}`;
+    const { changed, failed, left, error } = await changeInBulk(items, (item) => requestSubscribe(item, sessionid), {
+      onProgress(position) {
+        subscribeProgress = `Subscribing ${position}/${items.length}`;
         hooks.updateSubscribeAllButton();
-        try {
-          await requestSubscribe(item, sessionid);
-          doneItems.push(item);
-          if (run !== subscribeRun) return;
-          markItemSubscribed(item);
-          subscribed++;
-        } catch (error) {
-          if (run !== subscribeRun) return;
-          failed++;
-          console.error(`[HideSubscribed] subscribing to ${item.id} failed:`, error);
-        }
+      },
+      onChanged(item) {
+        markItemSubscribed(item);
         hooks.applyFilter();
-      }
-    } finally {
-      addSubscriptions(doneItems);
-    }
+      },
+      isAbandoned: () => run !== subscribeRun
+    });
+    addSubscriptions(changed);
     if (run !== subscribeRun) return;
     subscribing = false;
-    if (doneItems.length > 0) {
-      saveLastBulk({ at: Date.now(), items: doneItems.map(({ id, title, appid }) => ({ id, title, appid })) });
+    if (changed.length > 0) {
+      saveLastBulk({ at: Date.now(), items: changed.map(({ id, title, appid }) => ({ id, title, appid })) });
     }
     hooks.applyFilter();
-    showSubscribeNotice(`Subscribed ${subscribed}` + (failed ? `, ${failed} Failed` : ""));
+    showSubscribeNotice(
+      `Subscribed ${changed.length}` + (failed.length > 0 ? `, ${failed.length} Failed` : "") + (error ? `, Stopped with ${left.length} Left: ${error.message}` : ""),
+      error ? 15e3 : 4e3
+    );
   }
 
   // src/number-formats.js
@@ -4689,24 +4710,15 @@ ${text2}`;
         return;
       }
       undo.disabled = true;
-      const remaining = [];
       const bulk = lastBulk;
       const { items } = bulk;
-      let position = 0;
-      for (const item of items) {
-        report2(`Unsubscribing ${++position}/${items.length}…`);
-        try {
-          await requestUnsubscribe(item, sessionid);
-          forgetSubscription(item);
-        } catch (error) {
-          console.error(`[HideSubscribed] undoing the subscription to ${item.id} failed:`, error);
-          remaining.push(item);
-        }
-      }
-      saveUndoRest(bulk, remaining);
-      renderSubscriptions(
-        `Undone ${items.length - remaining.length}` + (remaining.length > 0 ? `, ${remaining.length} failed; undo again to retry.` : ".")
-      );
+      const result = await changeInBulk(items, (item) => requestUnsubscribe(item, sessionid), {
+        onProgress: (position) => report2(`Unsubscribing ${position}/${items.length}…`),
+        onChanged: forgetSubscription
+      });
+      const rest = [...result.failed, ...result.left];
+      saveUndoRest(bulk, rest);
+      renderSubscriptions(bulkSummary("Undone", result) + (rest.length > 0 ? " Undo again to retry." : ""));
     });
     section.append(label, undo);
     return section;
@@ -4893,20 +4905,13 @@ ${text2}`;
       return;
     }
     button.disabled = true;
-    const restored = [];
-    let position = 0;
-    for (const item of missing) {
-      report2(`Restoring ${++position}/${missing.length}…`);
-      try {
-        await requestSubscribe(item, sessionid);
-        restored.push(item);
-      } catch (error) {
-        console.error(`[HideSubscribed] restoring ${item.id} failed:`, error);
+    const result = await changeInBulk(missing, (item) => requestSubscribe(item, sessionid), {
+      onProgress: (position) => report2(`Restoring ${position}/${missing.length}…`),
+      onChanged: () => {
       }
-    }
-    addSubscriptions(restored);
-    const failed = missing.length - restored.length;
-    renderSubscriptions(`Restored ${restored.length}` + (failed > 0 ? `, ${failed} failed.` : "."));
+    });
+    addSubscriptions(result.changed);
+    renderSubscriptions(bulkSummary("Restored", result));
   }
   function listSection() {
     const filter = document.createElement("input");
