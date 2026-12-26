@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict';
+import { after, before, describe, test } from 'node:test';
+import { openPage, runScenario, startBrowser } from './browser.mjs';
+import { BROWSE, card, click, key, scenarios, text } from './scenarios.mjs';
+import { itemUrl, json, NOW } from './steam-fixture.mjs';
+
+let browser;
+before(async () => (browser = await startBrowser()));
+after(() => browser.close());
+
+async function open(t, url, options) {
+	const page = await openPage(browser, url, options);
+	t.after(page.close);
+	return page;
+}
+const textOf = (page, id) => page.evaluate(`document.getElementById('hide-subscribed-${id}').textContent`);
+const visibleCards = (page) =>
+	page.evaluate(
+		`[...document.querySelectorAll('#grid > *')].filter((c) => c.style.display !== 'none').map((c) => /id=(\\d+)/.exec(c.innerHTML)[1])`,
+	);
+const rowTexts = (page, box) =>
+	page.evaluate(`[...document.querySelectorAll('${box} .swh-list-row')].map((row) => row.textContent)`);
+
+describe('every step of a scenario runs without unhandled errors', { concurrency: true }, () => {
+	for (const scenario of scenarios) {
+		test(scenario[0], async () => {
+			const { problems } = await runScenario(browser, scenario);
+			assert.deepEqual(problems, []);
+		});
+	}
+});
+
+describe('what the page shows', { concurrency: true }, () => {
+	test('the filter hides subscribed items, not accepted ones, and shows them again', async (t) => {
+		const page = await open(t, BROWSE);
+		const all = ['1000001', '1000002', '1000003', '1000004', '1000005', '1000006'];
+		assert.deepEqual(await visibleCards(page), all);
+		assert.match(await textOf(page, 'status'), /1\/6 subscribed/);
+		await page.step(click('toggle'));
+		assert.deepEqual(
+			await visibleCards(page),
+			all.filter((id) => id !== '1000002'),
+		);
+		await page.step(click('toggle'));
+		assert.deepEqual(await visibleCards(page), all);
+	});
+
+	test('not interested in a preview hides the item from the list', async (t) => {
+		const page = await open(t, BROWSE);
+		await page.step(card(0, 'preview'));
+		assert.match(await textOf(page, 'preview'), /API Mod 1000001/);
+		assert.match(await textOf(page, 'preview'), /Needed Mod/, 'a required item that is not subscribed');
+		await page.step(key('x'));
+		await page.step(click('preview-close'));
+		assert.equal((await visibleCards(page)).includes('1000001'), false);
+	});
+
+	test('vanished mods are listed only when Steam says they are gone', async (t) => {
+		const items = ['1000001', '1000006'].map((id) => ({ id, title: `Saved ${id}`, appid: '294100' }));
+		let broken = true;
+		const page = await open(t, BROWSE, {
+			seed: { mySubscriptions: { fetchedAt: NOW, items } },
+			answer: (_request, url) =>
+				broken && url.pathname.includes('GetPublishedFileDetails') ? json({ response: {} }) : null,
+		});
+		await page.step(click('subscriptions'));
+		await page.step(click('subs-find-vanished'));
+		assert.match(await textOf(page, 'subscriptions-list'), /Checking for vanished mods failed; try again\./);
+		broken = false;
+		await page.step(click('subs-find-vanished'));
+		assert.match(await textOf(page, 'subscriptions-list'), /1 subscribed items are gone from the Workshop\./);
+		const removed = (await rowTexts(page, '#hide-subscribed-subscriptions-list')).filter((row) =>
+			row.includes('removed or hidden'),
+		);
+		assert.equal(removed.length, 1);
+		assert.match(removed[0], /Saved 1000006/);
+	});
+
+	test('a backup file moves notes, rules and settings to an empty browser', async (t) => {
+		const seed = {
+			itemNotes: { 1000001: { note: 'keep me', tags: ['good'] } },
+			hideRules: [{ type: 'keyword', value: '1000004', label: 'Title keyword: 1000004' }],
+			filterMode: 'dim',
+		};
+		const source = await open(t, BROWSE, { seed });
+		await source.step(click('backup'));
+		await source.step(click('backup-save'));
+		const file = await source.evaluate('window.__downloaded');
+
+		const target = await open(t, BROWSE, { file });
+		await target.step(click('backup'));
+		await target.step(click('backup-restore'));
+		assert.match(await textOf(target, 'backup-status'), /Restored settings: \d+, notes: 1, hide rules: 1\./);
+		assert.equal((await visibleCards(target)).includes('1000004'), false, 'the rule works without a reload');
+		await target.step(click('backup-reload'));
+		assert.equal(
+			await target.evaluate(`document.getElementById('hide-subscribed-filter-mode').value`),
+			'dim',
+			'the settings after a reload',
+		);
+		assert.match(await target.evaluate(`document.getElementById('grid').textContent`), /keep me/);
+	});
+
+	test('another file restores nothing', async (t) => {
+		const page = await open(t, BROWSE, { file: '{"version":1,"notes":{}}' });
+		await page.step(click('backup'));
+		await page.step(click('backup-restore'));
+		assert.match(await textOf(page, 'backup-status'), /not a Steam Workshop Helper backup; nothing was changed/);
+		assert.equal(await page.evaluate('window.__gm.itemNotes'), undefined);
+	});
+
+	test('the icon panel opens the same dialogs', async (t) => {
+		const page = await open(t, BROWSE, { seed: { panelMode: 'rail' } });
+		await page.step(click('rail-backup'));
+		assert.equal(await page.evaluate(`document.getElementById('hide-subscribed-backup-dialog').open`), true);
+	});
+
+	test('an item page rejects the item and undoes it', async (t) => {
+		const page = await open(t, itemUrl(1000001));
+		const stored = () => page.evaluate('window.__gm.notInterested');
+		await page.step(click('item-reject'));
+		assert.deepEqual(
+			(await stored()).map(([id]) => id),
+			['1000001'],
+		);
+		await page.step(text('container', 'Undo Not Interested'));
+		assert.deepEqual(await stored(), []);
+	});
+});

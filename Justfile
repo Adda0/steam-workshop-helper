@@ -11,7 +11,10 @@ lint:
     eslint .
     markdownlint-cli2 README.md AGENTS.md
 
-check: build test lint
+test-browser: build
+    npm run test:browser
+
+check: build test lint test-browser
     nix flake check
 
 commit message: build

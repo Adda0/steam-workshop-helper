@@ -7,7 +7,8 @@ Edit sources under `src/`; never hand-edit `steam-workshop-helper.user.js`. Afte
 bisectable. `just commit "message"` builds before running `jj commit`. If the source changes are already committed and
 rebuilding changes the bundle, make a separate bundle commit before pushing.
 
-Before pushing, run `just check`, which builds, runs the unit tests and linters, and finishes with `nix flake check`.
+Before pushing, run `just check`, which builds, runs the unit tests, linters and browser tests, and finishes with
+`nix flake check`.
 `just push` runs the same checks, refuses to push if the bundle has uncommitted changes, then runs `jj git push`.
 Do not push if any check fails. The flake's `bundle` check rebuilds the userscript from the committed sources and
 verifies that it exactly matches the committed bundle.
@@ -24,3 +25,5 @@ verifies that it exactly matches the committed bundle.
   `src/panel-updates.js` redraws them from the state.
 - Keep decisions apart from the code that renders them, so that tests need no DOM. Tests of modules that read stored
   values or the page address import `test/userscript-stub.js` first.
+- `test/browser/scenarios.mjs` clicks through every feature in Chromium: add the steps of a new one there, and check
+  what the page shows in `test/browser/userscript.test.js`.

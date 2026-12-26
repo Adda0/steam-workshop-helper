@@ -55,12 +55,25 @@ export default [
 		rules,
 	},
 	{
-		files: ['build.mjs', 'test/**/*.js'],
+		files: ['build.mjs', 'test/**/*.js', 'test/**/*.mjs'],
 		languageOptions: {
 			ecmaVersion: 'latest',
 			sourceType: 'module',
 			globals: { URL: 'readonly', structuredClone: 'readonly' },
 		},
 		rules,
+	},
+	{
+		files: ['test/browser/**'],
+		languageOptions: {
+			globals: {
+				Buffer: 'readonly',
+				console: 'readonly',
+				process: 'readonly',
+				setTimeout: 'readonly',
+				URLSearchParams: 'readonly',
+				WebSocket: 'readonly',
+			},
+		},
 	},
 ];

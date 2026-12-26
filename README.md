@@ -248,12 +248,18 @@ building.
 - `just build`: regenerate the userscript with esbuild
 - `just test`: run the Node unit tests
 - `just lint`: run Prettier, ESLint and markdownlint
-- `just check`: build, test, lint and run `nix flake check`
+- `just test-browser`: build, then run the browser tests (about half a minute)
+- `just check`: build, test, lint, run the browser tests and `nix flake check`
 - `just commit "message"`: build, then commit the source and generated bundle together
 - `just push`: run all checks, reject uncommitted bundle changes, then run `jj git push`
 
-For headless live-page tests, the shell also provides `chromium` (`--headless=new --remote-debugging-port=9922` for
-CDP). `nix fmt` formats the Nix sources. The flake's `bundle` check verifies that the committed userscript is exactly
+The browser tests in `test/browser/` run the committed bundle on imitated Steam pages in headless Chromium: every
+scenario clicks through a feature and must not raise an error, and separate tests check what the page then shows.
+Nothing reaches Steam. For a refactor that must not change behaviour, record both bundles and compare them:
+`node test/browser/compare.mjs old.js new.js [scenario...]`. A timer and a request that finish together may swap places
+in its log.
+
+`nix fmt` formats the Nix sources. The flake's `bundle` check verifies that the committed userscript is exactly
 what the current sources build, and CI runs the full `just check` recipe for pull requests and pushes to `main`.
 
 With direnv installed, `direnv allow` enters that shell automatically when you `cd` here (`.envrc` runs `use flake`).
