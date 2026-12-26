@@ -1,3 +1,4 @@
+import { fileNamePart, readBrowser } from './backup-browser.js';
 import { createBackup } from './backup.js';
 import { downloadJson } from './dom.js';
 import { hooks } from './hooks.js';
@@ -34,28 +35,40 @@ export function downloadBackup() {
 	downloadJson(`steam-workshop-helper-${backup.savedAt.slice(0, 10)}.json`, backup);
 }
 
-const uploadName = (savedAt) => `steam-workshop-helper-${savedAt.slice(0, 19).replaceAll(':', '-')}.json`;
+function uploadName(savedAt, { id, name }) {
+	return `steam-workshop-helper-${savedAt.slice(0, 19).replaceAll(':', '-')}-${fileNamePart(name)}-${id}.json`;
+}
 
-// When the upload of that name was made, or null for any other file.
-export function uploadTime(name) {
-	const match = /^steam-workshop-helper-(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)\.json$/.exec(name);
-	return match && Date.parse(`${match[1]}T${match[2]}:${match[3]}:${match[4]}Z`);
+// When and by which browser an upload was made, or null for any other file. The
+// first uploads did not name their browser.
+export function parseUploadName(name) {
+	const match =
+		/^steam-workshop-helper-(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)(?:-([a-z0-9-]+)-([0-9a-f]{8}))?\.json$/.exec(
+			name,
+		);
+	if (!match) return null;
+	const [, day, hours, minutes, seconds, browser = '', browserId = ''] = match;
+	return { at: Date.parse(`${day}T${hours}:${minutes}:${seconds}Z`), browser, browserId };
 }
 
 // The backups on the server, newest first.
 export async function listUploads() {
 	const files = await listFiles(readServer());
 	return files
-		.map((file) => ({ ...file, at: uploadTime(file.name) }))
+		.map((file) => ({ ...file, ...parseUploadName(file.name) }))
 		.filter(({ at }) => at)
 		.sort((a, b) => b.at - a.at);
 }
 
-// What to delete of `uploads`, newest first. Nothing unless the server lists the
-// new one among them.
+// What to delete of `uploads`, newest first: only what the browser that made the
+// new one uploaded itself. Nothing unless the server lists the new one.
 export function outdatedUploads(uploads, keep, uploaded) {
-	if (!uploads.some(({ name }) => name === uploaded)) return [];
-	return uploads.slice(BACKUP_KEEP[keep].count).filter(({ name }) => name !== uploaded);
+	const latest = uploads.find(({ name }) => name === uploaded);
+	if (!latest) return [];
+	return uploads
+		.filter(({ browserId }) => browserId === latest.browserId)
+		.slice(BACKUP_KEEP[keep].count)
+		.filter((upload) => upload !== latest);
 }
 
 async function deleteOldUploads(uploaded) {
@@ -72,12 +85,12 @@ async function deleteOldUploads(uploaded) {
 	saveBackupState('server', { cleanupError });
 }
 
-// Every upload is a new file, so that a browser that lost its data, or a second
-// one, never replaces a good backup.
+// Every upload is a new file, so that a browser that lost its data never replaces
+// a good backup.
 export async function uploadBackup() {
 	saveBackupState('server', { triedAt: Date.now() });
 	const backup = createBackup();
-	const name = uploadName(backup.savedAt);
+	const name = uploadName(backup.savedAt, readBrowser());
 	try {
 		await uploadFile(readServer(), name, JSON.stringify(backup, null, 2));
 		saveBackupState('server', { savedAt: Date.now(), error: '' });

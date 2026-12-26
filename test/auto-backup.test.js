@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { beforeEach, test } from 'node:test';
 import { stored } from './userscript-stub.js';
-import { isBackupDue, isBackupFailing, outdatedUploads, uploadTime } from '../src/auto-backup.js';
+import { isBackupDue, isBackupFailing, outdatedUploads, parseUploadName } from '../src/auto-backup.js';
+import { defaultBrowserName, fileNamePart, readBrowser, saveBrowserName } from '../src/backup-browser.js';
 import { createBackup } from '../src/backup.js';
 import { folderAddress, readServer, saveServer, uploadFile } from '../src/webdav.js';
 
@@ -51,17 +52,20 @@ test('a saved password stays with its server and account', () => {
 });
 
 test('only files named like an upload are taken for one', () => {
-	assert.equal(uploadTime('steam-workshop-helper-2026-01-02T08-30-05.json'), Date.UTC(2026, 0, 2, 8, 30, 5));
-	for (const name of [
-		'steam-workshop-helper-2026-01-02.json',
-		'x-steam-workshop-helper-2026-01-02T08-30-05.json',
-		'',
-	])
-		assert.equal(uploadTime(name), null, name);
+	const at = Date.UTC(2026, 0, 2, 8, 30, 5);
+	const prefix = 'steam-workshop-helper-2026-01-02T08-30-05';
+	assert.deepEqual(parseUploadName(`${prefix}-my-laptop-0a1b2c3d.json`), {
+		at,
+		browser: 'my-laptop',
+		browserId: '0a1b2c3d',
+	});
+	assert.deepEqual(parseUploadName(`${prefix}.json`), { at, browser: '', browserId: '' }, 'an early one');
+	for (const name of ['steam-workshop-helper-2026-01-02.json', `x-${prefix}.json`, `${prefix}-copy.json`, ''])
+		assert.equal(parseUploadName(name), null, name);
 });
 
 test('old uploads are deleted only beyond those kept, and only once the new one is listed', () => {
-	const uploads = ['g', 'f', 'e', 'd', 'c', 'b', 'a'].map((name) => ({ name }));
+	const uploads = ['g', 'f', 'e', 'd', 'c', 'b', 'a'].map((name) => ({ name, browserId: '1' }));
 	const outdated = (...args) => outdatedUploads(uploads, ...args).map(({ name }) => name);
 	assert.deepEqual(outdated('last5', 'g'), ['b', 'a']);
 	assert.deepEqual(outdated('last10', 'g'), []);
@@ -70,10 +74,34 @@ test('old uploads are deleted only beyond those kept, and only once the new one 
 	assert.deepEqual(outdated('last5', 'a'), ['b'], 'the new one stays, even with a wrong clock');
 });
 
-test('a backup never holds the server or its password', () => {
+test('a browser neither deletes nor counts the uploads of others', () => {
+	const uploads = Array.from({ length: 21 }, (_, index) => ({
+		name: `${index}`,
+		browserId: ['1', '2', ''][index % 3],
+	}));
+	const names = outdatedUploads(uploads, 'last5', '0').map(({ name }) => name);
+	assert.deepEqual(names, ['15', '18']);
+});
+
+test('a browser keeps its ID when renamed, and gets a name that fits a file name', () => {
+	const { id } = readBrowser();
+	assert.match(id, /^[0-9a-f]{8}$/);
+	saveBrowserName('Notebook');
+	assert.deepEqual(readBrowser(), { id, name: 'Notebook' });
+	assert.equal(fileNamePart('Můj notebook / Firefox!'), 'muj-notebook-firefox');
+	assert.equal(fileNamePart('电脑'), 'browser');
+	const firefox = 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0';
+	assert.equal(defaultBrowserName(firefox), 'Firefox on Linux');
+	const edge =
+		'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 Edg/140.0';
+	assert.equal(defaultBrowserName(edge), 'Edge on Windows');
+});
+
+test('a backup never holds the server, its password or the ID of the browser', () => {
 	saveServer(account);
 	const text = JSON.stringify(createBackup());
 	assert.doesNotMatch(text, /secret|cloud\.example/);
+	assert.equal(text.includes(readBrowser().id), false);
 });
 
 test('an upload counts only when the server says it stored the file', async (t) => {

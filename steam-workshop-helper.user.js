@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.34.0
+// @version      2.35.0
 // @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, review one by one, copy or subscribe to listed items across pages; copy Web API details, show them on cards and sort/filter by them, game version included; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -27,6 +27,42 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 (() => {
+  // src/backup-browser.js
+  var BROWSER_KEY = "backupBrowser";
+  function defaultBrowserName(userAgent) {
+    const find = (names) => names.find(([token]) => userAgent.includes(token))?.[1];
+    const browser = find([
+      ["Firefox/", "Firefox"],
+      ["Edg/", "Edge"],
+      ["OPR/", "Opera"],
+      ["Chrome/", "Chrome"],
+      ["Safari/", "Safari"]
+    ]);
+    const system = find([
+      ["Android", "Android"],
+      ["Windows", "Windows"],
+      ["Mac OS", "Mac"],
+      ["Linux", "Linux"]
+    ]);
+    return [browser ?? "Browser", system].filter(Boolean).join(" on ");
+  }
+  function readBrowser() {
+    const saved = GM_getValue(BROWSER_KEY, null);
+    if (saved) return saved;
+    const id = [...crypto.getRandomValues(new Uint8Array(4))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    const browser = { id, name: defaultBrowserName(navigator.userAgent) };
+    GM_setValue(BROWSER_KEY, browser);
+    return browser;
+  }
+  function saveBrowserName(name) {
+    const { id } = readBrowser();
+    GM_setValue(BROWSER_KEY, { id, name: name || defaultBrowserName(navigator.userAgent) });
+  }
+  function fileNamePart(name) {
+    const plain = name.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+    return plain.replace(/[^a-z0-9]+/g, "-").slice(0, 40).replace(/^-|-$/g, "") || "browser";
+  }
+
   // src/checks.js
   var isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
   var isId = (id) => typeof id === "string" && /^[1-9]\d*$/.test(id);
@@ -1462,18 +1498,25 @@
     const backup = createBackup();
     downloadJson(`steam-workshop-helper-${backup.savedAt.slice(0, 10)}.json`, backup);
   }
-  var uploadName = (savedAt) => `steam-workshop-helper-${savedAt.slice(0, 19).replaceAll(":", "-")}.json`;
-  function uploadTime(name) {
-    const match = /^steam-workshop-helper-(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)\.json$/.exec(name);
-    return match && Date.parse(`${match[1]}T${match[2]}:${match[3]}:${match[4]}Z`);
+  function uploadName(savedAt, { id, name }) {
+    return `steam-workshop-helper-${savedAt.slice(0, 19).replaceAll(":", "-")}-${fileNamePart(name)}-${id}.json`;
+  }
+  function parseUploadName(name) {
+    const match = /^steam-workshop-helper-(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)(?:-([a-z0-9-]+)-([0-9a-f]{8}))?\.json$/.exec(
+      name
+    );
+    if (!match) return null;
+    const [, day, hours, minutes, seconds, browser = "", browserId = ""] = match;
+    return { at: Date.parse(`${day}T${hours}:${minutes}:${seconds}Z`), browser, browserId };
   }
   async function listUploads() {
     const files = await listFiles(readServer());
-    return files.map((file) => ({ ...file, at: uploadTime(file.name) })).filter(({ at }) => at).sort((a, b) => b.at - a.at);
+    return files.map((file) => ({ ...file, ...parseUploadName(file.name) })).filter(({ at }) => at).sort((a, b) => b.at - a.at);
   }
   function outdatedUploads(uploads, keep, uploaded) {
-    if (!uploads.some(({ name }) => name === uploaded)) return [];
-    return uploads.slice(BACKUP_KEEP[keep].count).filter(({ name }) => name !== uploaded);
+    const latest = uploads.find(({ name }) => name === uploaded);
+    if (!latest) return [];
+    return uploads.filter(({ browserId }) => browserId === latest.browserId).slice(BACKUP_KEEP[keep].count).filter((upload) => upload !== latest);
   }
   async function deleteOldUploads(uploaded) {
     let cleanupError = "";
@@ -1491,7 +1534,7 @@
   async function uploadBackup() {
     saveBackupState("server", { triedAt: Date.now() });
     const backup = createBackup();
-    const name = uploadName(backup.savedAt);
+    const name = uploadName(backup.savedAt, readBrowser());
     try {
       await uploadFile(readServer(), name, JSON.stringify(backup, null, 2));
       saveBackupState("server", { savedAt: Date.now(), error: "" });
@@ -1571,7 +1614,8 @@
   function fillServerFields() {
     uploadsBox.replaceChildren();
     const server = readServer();
-    const { address, user, password } = serverFields;
+    const { address, user, password, browser } = serverFields;
+    browser.value = readBrowser().name;
     address.value = server?.folder ?? "";
     user.value = server?.user ?? "";
     password.value = "";
@@ -1589,6 +1633,7 @@
       setText(serverStatus, problem);
       return false;
     }
+    saveBrowserName(serverFields.browser.value.trim());
     fillServerFields();
     const server = readServer();
     if (server?.folder !== before?.folder || server?.user !== before?.user)
@@ -1622,9 +1667,11 @@
       button.disabled = false;
     }
   }
-  function uploadRow({ name, at, size }, applyBackup2) {
+  function uploadRow({ name, at, size, browser, browserId }, applyBackup2) {
     const label = document.createElement("span");
-    label.textContent = `${new Date(at).toLocaleString()}${size > 0 ? ` (${Math.ceil(size / 1e3)} kB)` : ""}`;
+    const source2 = browserId === readBrowser().id ? `${browser} (this browser)` : browser || "unknown browser";
+    const kilobytes = size > 0 ? `, ${Math.ceil(size / 1e3)} kB` : "";
+    label.textContent = `${new Date(at).toLocaleString()} — ${source2}${kilobytes}`;
     const restore = makeDialogButton(null, "Restore", async () => {
       restore.disabled = true;
       try {
@@ -1685,8 +1732,10 @@
       address: makeField("address", "url", "https://cloud.example/remote.php/dav/files/USER/backup/", "off"),
       user: makeField("user", "text", "User name", "off"),
       // Keeps the browser from filling in the Steam password.
-      password: makeField("password", "password", "App password", "new-password")
+      password: makeField("password", "password", "App password", "new-password"),
+      browser: makeField("browser", "text", "Name of this browser", "off")
     };
+    serverFields.browser.title = "Tells the uploads of this browser from those of others in the same folder";
     serverFields.address.setAttribute("aria-label", "Address of the WebDAV folder");
     const upload = makeDialogButton("backup-upload", "Save & Upload Now", () => saveAndUpload(upload));
     const restore = makeDialogButton(
@@ -1698,14 +1747,17 @@
     uploadsBox.id = "hide-subscribed-backup-uploads";
     const serverRow = document.createElement("div");
     serverRow.className = "swh-backup-row";
-    serverRow.append(...Object.values(serverFields), upload, restore);
+    serverRow.append(serverFields.address, serverFields.user, serverFields.password, upload, restore);
+    const browserLabel = document.createElement("label");
+    browserLabel.append("This browser: ", serverFields.browser);
     const serverHint = document.createElement("div");
-    serverHint.textContent = "The folder has to exist. Every upload is a new file. Older ones than you keep are deleted after the next upload. Use an app password, not your main one: the userscript manager stores it unencrypted. To forget the server, save an empty address.";
+    serverHint.textContent = "The folder has to exist. Every upload is a new file. Older ones than you keep are deleted after the next upload. Several browsers and computers can share the folder: each names its uploads and deletes only its own. Use an app password, not your main one: the userscript manager stores it unencrypted. To forget the server, save an empty address.";
     const periodRow = document.createElement("div");
     periodRow.className = "swh-backup-row";
     periodRow.append(
       settingSelect("autoBackupServer", "Upload to a WebDAV server, such as Nextcloud: ", BACKUP_PERIODS),
-      settingSelect("autoBackupKeep", "Keep: ", BACKUP_KEEP)
+      settingSelect("autoBackupKeep", "Keep: ", BACKUP_KEEP),
+      browserLabel
     );
     serverStatus = document.createElement("div");
     serverStatus.id = "hide-subscribed-backup-server-status";

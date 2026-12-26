@@ -161,10 +161,11 @@ It can also upload backups to a WebDAV server on such a schedule. For Nextcloud,
 (**Personal settings → Security → Devices & sessions**), and enter the folder as
 `https://<server>/remote.php/dav/files/<user>/<folder>/`. **Save & Upload Now** tries it right away.
 
-- Every upload is a new file with its date and time. **Keep** picks how many stay: all of them, or the newest 5, 10 or 30.
-  Older ones are deleted after the next successful upload. Files not named like an upload are never touched. Browsers
-  that share a folder share that number too, so give each a folder of its own.
-- **Restore From Server** lists the uploads, newest first, and restores the one you pick. In a new browser, enter the
+- Several browsers and computers can share one folder. Every upload is a new file named with its date, time and browser;
+  change the name in **This browser** to tell them apart. Backups are not merged: each holds what its own browser remembers.
+- **Keep** picks how many uploads of this browser stay: all of them, or the newest 5, 10 or 30. Older ones are deleted
+  after its next successful upload. Uploads of other browsers and any other files are never touched.
+- **Restore From Server** lists the uploads of every browser, newest first, and restores the one you pick. In a new browser, enter the
   server and use it before anything else: it uploads nothing.
 - A failed upload is tried again after ten minutes. Once a backup is a day late, the button says **Uploads Fail** and the
   dialog tells why.

@@ -339,7 +339,10 @@ describe('what the page shows', { concurrency: true }, () => {
 		await page.step(click('backup-upload'));
 		assert.match(await serverStatus(), /^Last uploaded/);
 		assert.equal(uploads.length, 1);
-		assert.match(uploads[0].path, /^\/dav\/backup\/steam-workshop-helper-[\dT-]+\.json$/);
+		assert.match(
+			uploads[0].path,
+			/^\/dav\/backup\/steam-workshop-helper-[\dT-]+-chrome-on-linux-[0-9a-f]{8}\.json$/,
+		);
 		assert.equal(uploads[0].body.notes['1000001'].note, 'keep me');
 		assert.equal(await page.evaluate(`document.getElementById('hide-subscribed-backup-password').value`), '');
 
@@ -355,7 +358,7 @@ describe('what the page shows', { concurrency: true }, () => {
 	});
 
 	test('a new browser restores a backup from the server without uploading first', async (t) => {
-		const name = (day) => `steam-workshop-helper-2026-01-${day}T08-30-00.json`;
+		const name = (day) => `steam-workshop-helper-2026-01-${day}T08-30-00-laptop-0a1b2c3d.json`;
 		const files = [name('02'), name('11'), 'steam-workshop-helper-2026-01-12.json', 'holiday.json'];
 		const entry = (file, size) =>
 			`<d:response><d:href>/dav/${file}</d:href><d:propstat><d:prop><d:getcontentlength>${size}</d:getcontentlength></d:prop></d:propstat></d:response>`;
@@ -384,7 +387,7 @@ describe('what the page shows', { concurrency: true }, () => {
 		await page.step(click('backup-from-server'));
 		const rows = await rowTexts(page, '#hide-subscribed-backup-uploads');
 		assert.equal(rows.length, 2, 'only uploads of the script');
-		assert.match(rows[0], /11.*13 kB/, 'newest first');
+		assert.match(rows[0], /11.* — laptop, 13 kB/, 'newest first');
 
 		await page.step(text('backup-uploads', 'Restore', 1));
 		assert.match(await textOf(page, 'backup-status'), /not a Steam Workshop Helper backup; nothing was changed/);
@@ -399,11 +402,20 @@ describe('what the page shows', { concurrency: true }, () => {
 		]);
 	});
 
-	test('an upload deletes the oldest ones beyond those kept, and no other files', async (t) => {
-		const name = (day) => `steam-workshop-helper-2025-12-0${day}T08-30-00.json`;
-		const files = new Set([1, 2, 3, 4, 5, 6].map(name).concat('steam-workshop-helper-2020-01-01.json', 'a.json'));
+	test('browsers share a folder: each deletes only its own old uploads', async (t) => {
+		const name = (day, browser) => `steam-workshop-helper-2025-12-0${day}T08-30-00${browser}.json`;
+		const days = [1, 2, 3, 4, 5, 6];
+		const own = days.map((day) => name(day, '-old-name-0a1b2c3d'));
+		const others = [
+			...days.map((day) => name(day, '-laptop-ffffffff')),
+			...days.map((day) => name(day, '')),
+			'steam-workshop-helper-2020-01-01.json',
+			'a.json',
+		];
+		const files = new Set([...own, ...others]);
 		let refuse = true;
 		const page = await open(t, BROWSE, {
+			seed: { backupBrowser: { id: '0a1b2c3d', name: 'Old Name' } },
 			answer: (request, url) => {
 				if (url.host !== 'cloud.example') return null;
 				const file = url.pathname.split('/').at(-1);
@@ -417,10 +429,13 @@ describe('what the page shows', { concurrency: true }, () => {
 				};
 			},
 		});
+		const ownFiles = () => [...files].filter((file) => file.endsWith('-0a1b2c3d.json')).sort();
 		await page.step(click('backup'));
 		await page.step(set('backup-address', 'https://cloud.example/dav/'));
+		await page.step(set('backup-browser', 'Desktop'));
 		await page.step(click('backup-upload'));
-		assert.ok(files.has(name(1)), 'everything is kept by default');
+		assert.equal(ownFiles().length, 7, 'everything is kept by default');
+		assert.match(ownFiles().at(-1), /-desktop-0a1b2c3d\.json$/);
 
 		await page.step(set('autoBackupKeep', 'last5'));
 		await page.step(click('backup-upload'));
@@ -428,15 +443,25 @@ describe('what the page shows', { concurrency: true }, () => {
 			await textOf(page, 'backup-server-status'),
 			/^Last uploaded.*Deleting old uploads failed: the server refused/,
 		);
-		assert.ok(files.has(name(1)));
+		assert.ok(files.has(own[0]));
 		refuse = false;
-		const before = [...files].sort();
+		const before = ownFiles();
 		await page.step(click('backup-upload'));
-		const after = [...files].sort();
-		assert.deepEqual(after.slice(0, 2), ['a.json', 'steam-workshop-helper-2020-01-01.json'], 'not uploads');
-		const uploads = [...new Set([...before, ...after])].sort().slice(2);
-		assert.deepEqual(after.slice(2), uploads.slice(-5), 'the newest five');
+		const uploads = [...new Set([...before, ...ownFiles()])].sort();
+		assert.deepEqual(ownFiles(), uploads.slice(-5), 'the newest five, whatever the browser was called');
+		assert.deepEqual(
+			others.filter((file) => !files.has(file)),
+			[],
+			'nothing of others',
+		);
 		assert.doesNotMatch(await textOf(page, 'backup-server-status'), /failed/);
+
+		await page.step(click('backup-from-server'));
+		const rows = await rowTexts(page, '#hide-subscribed-backup-uploads');
+		assert.equal(rows.length, 17);
+		assert.match(rows[0], / — desktop \(this browser\)/);
+		assert.equal(rows.filter((row) => / — laptop/.test(row)).length, 6);
+		assert.equal(rows.filter((row) => / — unknown browser/.test(row)).length, 6);
 	});
 
 	test('another file restores nothing', async (t) => {

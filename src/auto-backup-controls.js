@@ -1,4 +1,5 @@
 import { backupState, listUploads, runAutoBackups, saveBackupState, uploadBackup } from './auto-backup.js';
+import { readBrowser, saveBrowserName } from './backup-browser.js';
 import { makeDialogButton, setText } from './dom.js';
 import { makeItemList } from './item-list.js';
 import { BACKUP_KEEP, BACKUP_PERIODS, saveSetting, settings } from './settings.js';
@@ -29,7 +30,8 @@ function serverText() {
 export function fillServerFields() {
 	uploadsBox.replaceChildren();
 	const server = readServer();
-	const { address, user, password } = serverFields;
+	const { address, user, password, browser } = serverFields;
+	browser.value = readBrowser().name;
 	address.value = server?.folder ?? '';
 	user.value = server?.user ?? '';
 	password.value = '';
@@ -49,6 +51,7 @@ function saveFields() {
 		setText(serverStatus, problem);
 		return false;
 	}
+	saveBrowserName(serverFields.browser.value.trim());
 	fillServerFields();
 	const server = readServer();
 	// What was uploaded elsewhere does not count here.
@@ -86,9 +89,11 @@ async function showUploads(button, applyBackup) {
 	}
 }
 
-function uploadRow({ name, at, size }, applyBackup) {
+function uploadRow({ name, at, size, browser, browserId }, applyBackup) {
 	const label = document.createElement('span');
-	label.textContent = `${new Date(at).toLocaleString()}${size > 0 ? ` (${Math.ceil(size / 1000)} kB)` : ''}`;
+	const source = browserId === readBrowser().id ? `${browser} (this browser)` : browser || 'unknown browser';
+	const kilobytes = size > 0 ? `, ${Math.ceil(size / 1000)} kB` : '';
+	label.textContent = `${new Date(at).toLocaleString()} — ${source}${kilobytes}`;
 	const restore = makeDialogButton(null, 'Restore', async () => {
 		restore.disabled = true;
 		try {
@@ -156,7 +161,9 @@ export function createAutoBackupControls(applyBackup) {
 		user: makeField('user', 'text', 'User name', 'off'),
 		// Keeps the browser from filling in the Steam password.
 		password: makeField('password', 'password', 'App password', 'new-password'),
+		browser: makeField('browser', 'text', 'Name of this browser', 'off'),
 	};
+	serverFields.browser.title = 'Tells the uploads of this browser from those of others in the same folder';
 	serverFields.address.setAttribute('aria-label', 'Address of the WebDAV folder');
 	const upload = makeDialogButton('backup-upload', 'Save & Upload Now', () => saveAndUpload(upload));
 	const restore = makeDialogButton('backup-from-server', 'Restore From Server', () =>
@@ -166,10 +173,13 @@ export function createAutoBackupControls(applyBackup) {
 	uploadsBox.id = 'hide-subscribed-backup-uploads';
 	const serverRow = document.createElement('div');
 	serverRow.className = 'swh-backup-row';
-	serverRow.append(...Object.values(serverFields), upload, restore);
+	serverRow.append(serverFields.address, serverFields.user, serverFields.password, upload, restore);
+	const browserLabel = document.createElement('label');
+	browserLabel.append('This browser: ', serverFields.browser);
 	const serverHint = document.createElement('div');
 	serverHint.textContent =
 		'The folder has to exist. Every upload is a new file. Older ones than you keep are deleted after the next upload. ' +
+		'Several browsers and computers can share the folder: each names its uploads and deletes only its own. ' +
 		'Use an app password, not your main one: the userscript manager stores it unencrypted. ' +
 		'To forget the server, save an empty address.';
 	const periodRow = document.createElement('div');
@@ -177,6 +187,7 @@ export function createAutoBackupControls(applyBackup) {
 	periodRow.append(
 		settingSelect('autoBackupServer', 'Upload to a WebDAV server, such as Nextcloud: ', BACKUP_PERIODS),
 		settingSelect('autoBackupKeep', 'Keep: ', BACKUP_KEEP),
+		browserLabel,
 	);
 	serverStatus = document.createElement('div');
 	serverStatus.id = 'hide-subscribed-backup-server-status';

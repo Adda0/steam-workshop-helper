@@ -31,6 +31,7 @@ const browserGlobals = {
 	Blob: 'readonly',
 	TextEncoder: 'readonly',
 	btoa: 'readonly',
+	crypto: 'readonly',
 	fetch: 'readonly',
 	Response: 'readonly',
 	caches: 'readonly',
