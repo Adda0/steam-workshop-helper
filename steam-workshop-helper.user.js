@@ -609,7 +609,8 @@ ${text2}`;
     note: '<path d="M4 20l4-1L19 8l-3-3L5 16z"/><path d="m13 6 3 3"/>',
     hide: '<path d="m3 3 18 18M10.5 10.5a3 3 0 0 0 4 4M6.2 6.2C3.6 8 2 12 2 12s3.5 7 10 7c1.9 0 3.6-.6 5-1.4M12 5c6.5 0 10 7 10 7s-.8 1.7-2.3 3.3"/>',
     resume: '<path d="m7 4 12 8-12 8z"/>',
-    next: '<path d="m5 5 9 7-9 7zM19 5v14"/>',
+    previous: '<path d="m15 5-7 7 7 7"/>',
+    next: '<path d="m9 5 7 7-7 7"/>',
     finish: '<path d="m5 12 5 5 9-10"/>',
     stop: '<path d="m6 6 12 12M18 6 6 18"/>',
     reject: '<circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/>',
@@ -2099,8 +2100,8 @@ ${text2}`;
         description.replaceChildren();
       }
       body.scrollTop = 0;
-      const upcoming = itemDetails.get(items[position + 1]?.id)?.preview_url;
-      if (upcoming) previewPreload.src = upcoming + PREVIEW_IMAGE_QUERY;
+      const upcoming2 = itemDetails.get(items[position + 1]?.id)?.preview_url;
+      if (upcoming2) previewPreload.src = upcoming2 + PREVIEW_IMAGE_QUERY;
     }
     const subscribed = isKnownSubscribed(item.id);
     const state = previewSubscribes.get(item.id);
@@ -2120,7 +2121,12 @@ ${text2}`;
     }
     later.disabled ||= position + 1 === items.length;
     previous.disabled ||= position === 0;
-    next.textContent = `${position + 1 < items.length ? "Next Item" : "Finish Review"} (${position + 1}/${items.length})`;
+    const upcoming = items[position + 1];
+    setControlLabel(
+      next,
+      upcoming ? `Next item (${position + 1}/${items.length}): ${upcoming.title || upcoming.id} (→)` : `Finish review (${position + 1}/${items.length}) (→)`
+    );
+    next.replaceChildren(icon("next"), document.createTextNode(` ${position + 1}/${items.length}`));
     previewParts.hideAuthor.hidden = !details?.creator;
   }
   function toggleShots() {
@@ -2250,7 +2256,8 @@ ${text2}`;
       next
     } = previewParts;
     body.className = "swh-dialog-body";
-    previous.title = "Go back to the item before (←)";
+    previous.replaceChildren(icon("previous"));
+    setControlLabel(previous, "Previous item (←)");
     subscribeRequired.title = "Subscribe to this item and to everything it requires, however deep, and move on (A)";
     shotsToggle.className = "swh-shots-toggle";
     shotsToggle.hidden = true;
@@ -2275,8 +2282,10 @@ ${text2}`;
       description
     );
     const actions = document.createElement("div");
-    actions.className = "swh-dialog-row";
-    actions.append(previous, subscribe, subscribeRequired, reject, later, page, next, previewParts.hideAuthor);
+    const navigation = document.createElement("div");
+    navigation.className = "swh-review-navigation";
+    navigation.append(previous, next);
+    actions.append(subscribe, subscribeRequired, reject, later, page, navigation, previewParts.hideAuthor);
     previewParts.hideAuthor.title = "Hide every item by this author, until you remove the rule";
     preview.append(body, actions);
     preview.addEventListener("close", () => {
@@ -4524,7 +4533,9 @@ ${text2}`;
 				font-size: 18px;
 				overflow-wrap: anywhere;
 			}
-			#hide-subscribed-preview-next {
+			#hide-subscribed-container .swh-dialog-row > .swh-review-navigation {
+				display: flex;
+				gap: 6px;
 				margin-left: auto;
 			}
 			#hide-subscribed-container .swh-dialog-body {

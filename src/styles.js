@@ -165,7 +165,9 @@ export const PANEL_CSS = `
 				font-size: 18px;
 				overflow-wrap: anywhere;
 			}
-			#hide-subscribed-preview-next {
+			#hide-subscribed-container .swh-dialog-row > .swh-review-navigation {
+				display: flex;
+				gap: 6px;
 				margin-left: auto;
 			}
 			#hide-subscribed-container .swh-dialog-body {

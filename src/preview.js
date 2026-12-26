@@ -1,8 +1,9 @@
 import { bbLink, renderBBCode } from './bbcode.js';
 import { createPreviewCompatibility } from './compatibility-reports.js';
 import { DETAILS_BATCH, fetchDetails, itemDetails } from './details.js';
-import { makeDialog, makeDialogButton, setControlDisabled, setText, setTitle } from './dom.js';
+import { makeDialog, makeDialogButton, setControlDisabled, setControlLabel, setText, setTitle } from './dom.js';
 import { addHideRule } from './hide-rules.js';
+import { icon } from './icons.js';
 import { hooks } from './hooks.js';
 import { parseItemPage } from './item-page.js';
 import { isKnownSubscribed, markItemSubscribed } from './listing.js';
@@ -285,7 +286,14 @@ export function updatePreview() {
 	}
 	later.disabled ||= position + 1 === items.length;
 	previous.disabled ||= position === 0;
-	next.textContent = `${position + 1 < items.length ? 'Next Item' : 'Finish Review'} (${position + 1}/${items.length})`;
+	const upcoming = items[position + 1];
+	setControlLabel(
+		next,
+		upcoming
+			? `Next item (${position + 1}/${items.length}): ${upcoming.title || upcoming.id} (→)`
+			: `Finish review (${position + 1}/${items.length}) (→)`,
+	);
+	next.replaceChildren(icon('next'), document.createTextNode(` ${position + 1}/${items.length}`));
 	previewParts.hideAuthor.hidden = !details?.creator;
 }
 // The strip is built on the first click, so an item's screenshots cost
@@ -423,7 +431,8 @@ export function createPreview() {
 		next,
 	} = previewParts;
 	body.className = 'swh-dialog-body';
-	previous.title = 'Go back to the item before (←)';
+	previous.replaceChildren(icon('previous'));
+	setControlLabel(previous, 'Previous item (←)');
 	subscribeRequired.title = 'Subscribe to this item and to everything it requires, however deep, and move on (A)';
 	shotsToggle.className = 'swh-shots-toggle';
 	shotsToggle.hidden = true;
@@ -449,8 +458,10 @@ export function createPreview() {
 		description,
 	);
 	const actions = document.createElement('div');
-	actions.className = 'swh-dialog-row';
-	actions.append(previous, subscribe, subscribeRequired, reject, later, page, next, previewParts.hideAuthor);
+	const navigation = document.createElement('div');
+	navigation.className = 'swh-review-navigation';
+	navigation.append(previous, next);
+	actions.append(subscribe, subscribeRequired, reject, later, page, navigation, previewParts.hideAuthor);
 	previewParts.hideAuthor.title = 'Hide every item by this author, until you remove the rule';
 	preview.append(body, actions);
 	preview.addEventListener('close', () => {
