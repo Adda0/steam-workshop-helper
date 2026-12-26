@@ -10,14 +10,24 @@ const SEEN_CAP = 5000;
 export let seenIds = new Set(GM_getValue(SEEN_KEY, []));
 let seenObserver = null;
 const seenTimers = new Map();
+// Marked here since the last save.
+const unsavedSeen = new Set();
 let seenSaveTimer = null;
 
-function markSeen(id) {
+// Adds to the stored list instead of replacing it: another tab may have added
+// its own items, or cleared the list.
+function saveSeen() {
+	seenIds = new Set([...new Set([...GM_getValue(SEEN_KEY, []), ...unsavedSeen])].slice(-SEEN_CAP));
+	unsavedSeen.clear();
+	GM_setValue(SEEN_KEY, [...seenIds]);
+}
+
+export function markSeen(id) {
 	if (!id || seenIds.has(id)) return;
 	seenIds.add(id);
-	if (seenIds.size > SEEN_CAP) seenIds = new Set([...seenIds].slice(-SEEN_CAP));
+	unsavedSeen.add(id);
 	clearTimeout(seenSaveTimer);
-	seenSaveTimer = setTimeout(() => GM_setValue(SEEN_KEY, [...seenIds]), 2000);
+	seenSaveTimer = setTimeout(saveSeen, 2000);
 	scheduleApplyFilter();
 }
 
@@ -34,6 +44,8 @@ export function changeSeenMode(value) {
 }
 
 export function clearSeen() {
+	clearTimeout(seenSaveTimer);
+	unsavedSeen.clear();
 	seenIds = new Set();
 	GM_setValue(SEEN_KEY, []);
 	hooks.applyFilter();

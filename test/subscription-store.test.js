@@ -14,7 +14,7 @@ test('a snapshot reports what was added and what went missing since', () => {
 	store.saveSnapshot('before');
 	store.removeSubscription('1');
 	store.addSubscriptions([three]);
-	const { added, missing } = store.compareWithSnapshot(store.snapshots.before);
+	const { added, missing } = store.compareWithSnapshot(store.readSnapshots().before);
 	assert.deepEqual([ids(added), ids(missing)], [['3'], ['1']]);
 	assert.deepEqual(ids(stored.get('mySubscriptions').items), ['2', '3']);
 });
@@ -72,6 +72,21 @@ test('changes keep what another tab saved, and add nothing twice', () => {
 	stored.set('mySubscriptions', { fetchedAt: 1, items: [one, two] });
 	store.removeSubscription('1');
 	assert.deepEqual(ids(stored.get('mySubscriptions').items), ['2']);
+});
+
+test('snapshots and seen versions keep what another tab saved', () => {
+	store.replaceSubscriptions([one, two]);
+	const theirs = { at: 1, items: [three] };
+	stored.set('subscriptionSnapshots', { theirs, old: theirs });
+	store.saveSnapshot('ours');
+	store.deleteSnapshot('old');
+	assert.deepEqual(Object.keys(store.readSnapshots()), ['theirs', 'ours']);
+
+	stored.set('subscriptionUpdateTimes', { 1: 5, 9: 5 });
+	itemSummaries.set('1', { time_updated: 5 });
+	itemSummaries.set('2', { time_updated: 7 });
+	assert.deepEqual(store.checkForUpdates([one, two]), [], 'against the baseline of the other tab');
+	assert.deepEqual(stored.get('subscriptionUpdateTimes'), { 1: 5, 2: 7, 9: 5 });
 });
 
 test('loading drops what is gone, but keeps what was subscribed to meanwhile', () => {

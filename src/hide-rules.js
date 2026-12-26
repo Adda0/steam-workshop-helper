@@ -22,30 +22,39 @@ export function matchesHideRule(item) {
 	});
 }
 
+// Before every change: another tab may have changed the rules too.
+function syncHideRules() {
+	hideRules = GM_getValue(HIDE_RULES_KEY, []);
+}
+
+const sameRule = (a, b) => a.type === b.type && a.value === b.value;
+
 export function addHideRule(rule) {
-	if (hideRules.some((other) => other.type === rule.type && other.value === rule.value)) return;
+	syncHideRules();
+	if (hideRules.some((other) => sameRule(other, rule))) return;
 	hideRules = [...hideRules, rule];
 	GM_setValue(HIDE_RULES_KEY, hideRules);
 	hooks.applyFilter();
 	if (hideRulesDialog?.open) renderHideRules();
 }
 
-function removeHideRule(index) {
-	hideRules = hideRules.filter((_, other) => other !== index);
+export function removeHideRule(rule) {
+	syncHideRules();
+	hideRules = hideRules.filter((other) => !sameRule(other, rule));
 	GM_setValue(HIDE_RULES_KEY, hideRules);
 	hooks.applyFilter();
-	renderHideRules();
+	if (hideRulesDialog?.open) renderHideRules();
 }
 
 function renderHideRules() {
-	const rows = hideRules.map((rule, index) => {
+	const rows = hideRules.map((rule) => {
 		const row = document.createElement('div');
 		row.className = 'swh-list-row';
 		const text = document.createElement('span');
 		text.textContent = rule.label;
 		row.append(
 			text,
-			makeDialogButton('', 'Remove', () => removeHideRule(index)),
+			makeDialogButton('', 'Remove', () => removeHideRule(rule)),
 		);
 		return row;
 	});
@@ -54,6 +63,7 @@ function renderHideRules() {
 }
 
 export function openHideRules() {
+	syncHideRules();
 	renderHideRules();
 	hideRulesDialog.showModal();
 }

@@ -228,9 +228,9 @@
   var mySubs = GM_getValue(SUBS_KEY, null);
   var savedIds = new Set(mySubs?.items.map(({ id }) => id));
   var UPDATES_KEY = "subscriptionUpdateTimes";
-  var updateTimes = GM_getValue(UPDATES_KEY, {});
+  var readUpdateTimes = () => GM_getValue(UPDATES_KEY, {});
   var SNAPSHOTS_KEY = "subscriptionSnapshots";
-  var snapshots = GM_getValue(SNAPSHOTS_KEY, {});
+  var readSnapshots = () => GM_getValue(SNAPSHOTS_KEY, {});
   var noticedIds = /* @__PURE__ */ new Set();
   function useSubscriptions(subs) {
     mySubs = subs;
@@ -289,20 +289,22 @@
     return mySubs.items.filter((item) => !itemSummaries.get(item.id));
   }
   function markVersionsSeen(items) {
+    const updateTimes = readUpdateTimes();
     for (const { id } of items) updateTimes[id] = itemSummaries.get(id).time_updated;
     GM_setValue(UPDATES_KEY, updateTimes);
   }
   function checkForUpdates(items) {
+    const updateTimes = readUpdateTimes();
     const fresh = items.filter(({ id }) => updateTimes[id] === void 0);
     if (fresh.length > 0) markVersionsSeen(fresh);
     if (fresh.length === items.length) return null;
     return items.filter(({ id }) => itemSummaries.get(id).time_updated > updateTimes[id]);
   }
   function saveSnapshot(name) {
-    snapshots[name] = { at: Date.now(), items: mySubs.items };
-    GM_setValue(SNAPSHOTS_KEY, snapshots);
+    GM_setValue(SNAPSHOTS_KEY, { ...readSnapshots(), [name]: { at: Date.now(), items: mySubs.items } });
   }
   function deleteSnapshot(name) {
+    const snapshots = readSnapshots();
     delete snapshots[name];
     GM_setValue(SNAPSHOTS_KEY, snapshots);
   }
@@ -459,6 +461,11 @@ ${text2}`;
   function saveLastBulk(value) {
     lastBulk = value;
     GM_setValue(BULK_UNDO_KEY, lastBulk);
+  }
+  function saveUndoRest(bulk, items) {
+    const stored = GM_getValue(BULK_UNDO_KEY, null);
+    if (stored?.at !== bulk.at) lastBulk = stored;
+    else saveLastBulk(items.length > 0 ? { ...bulk, items } : null);
   }
   function abandonBulkSubscribe() {
     subscribeRun++;
@@ -872,12 +879,33 @@ ${text2}`;
   var noteTags = null;
   var noteDeleteButton = null;
   var noteEditingId = null;
+  function syncNotes() {
+    itemNotes = new Map(Object.entries(GM_getValue(NOTES_KEY, {})));
+  }
   function saveNotes() {
     GM_setValue(NOTES_KEY, Object.fromEntries(itemNotes));
     hooks.applyFilter();
     if (notesDialog?.open) renderNotes();
   }
+  function setNote(id, value) {
+    syncNotes();
+    if (value) itemNotes.set(id, value);
+    else itemNotes.delete(id);
+    saveNotes();
+  }
+  function importNotes(notes) {
+    syncNotes();
+    for (const [id, value] of Object.entries(notes)) {
+      if (!value || typeof value.note !== "string") continue;
+      itemNotes.set(id, {
+        note: value.note,
+        tags: Array.isArray(value.tags) ? value.tags.filter((tag) => typeof tag === "string") : []
+      });
+    }
+    saveNotes();
+  }
   function openNoteEditor(item) {
+    syncNotes();
     noteEditingId = item.id;
     const existing = itemNotes.get(item.id);
     setText(noteEditorTitle, `Note: ${item.title || item.id}`);
@@ -895,9 +923,7 @@ ${text2}`;
         noteTags.value.split(",").map((tag) => tag.trim()).filter(Boolean)
       )
     ];
-    if (note || tags.length > 0) itemNotes.set(noteEditingId, { note, tags });
-    else itemNotes.delete(noteEditingId);
-    saveNotes();
+    setNote(noteEditingId, note || tags.length > 0 ? { note, tags } : null);
     noteEditor.close();
   }
   function renderNotes() {
@@ -916,6 +942,7 @@ ${text2}`;
     if (rows.length === 0) notesList.textContent = "No notes yet. Use the pencil on any card.";
   }
   function openNotes() {
+    syncNotes();
     renderNotes();
     notesDialog.showModal();
   }
@@ -926,22 +953,13 @@ ${text2}`;
     const notesActions = document.createElement("div");
     notesActions.className = "swh-dialog-row";
     notesActions.append(
-      makeDialogButton(
-        "notes-export",
-        "Export JSON",
-        () => downloadJson("workshop-notes.json", { version: 1, notes: Object.fromEntries(itemNotes) })
-      ),
+      makeDialogButton("notes-export", "Export JSON", () => {
+        syncNotes();
+        downloadJson("workshop-notes.json", { version: 1, notes: Object.fromEntries(itemNotes) });
+      }),
       makeDialogButton("notes-import", "Import JSON", async () => {
         const data = await pickJsonFile();
-        if (!data || typeof data.notes !== "object" || !data.notes) return;
-        for (const [id, value] of Object.entries(data.notes)) {
-          if (!value || typeof value.note !== "string") continue;
-          itemNotes.set(id, {
-            note: value.note,
-            tags: Array.isArray(value.tags) ? value.tags.filter((tag) => typeof tag === "string") : []
-          });
-        }
-        saveNotes();
+        if (data?.notes && typeof data.notes === "object") importNotes(data.notes);
       })
     );
     notesDialog.append(notesList, notesActions);
@@ -961,8 +979,7 @@ ${text2}`;
     noteTags.className = "swh-note-input";
     noteTags.placeholder = "tags, comma separated";
     noteDeleteButton = makeDialogButton("note-delete", "Delete Note", () => {
-      itemNotes.delete(noteEditingId);
-      saveNotes();
+      setNote(noteEditingId, null);
       noteEditor.close();
     });
     const editorBody = document.createElement("div");
@@ -1335,28 +1352,34 @@ ${text2}`;
       return false;
     });
   }
+  function syncHideRules() {
+    hideRules = GM_getValue(HIDE_RULES_KEY, []);
+  }
+  var sameRule = (a, b) => a.type === b.type && a.value === b.value;
   function addHideRule(rule) {
-    if (hideRules.some((other) => other.type === rule.type && other.value === rule.value)) return;
+    syncHideRules();
+    if (hideRules.some((other) => sameRule(other, rule))) return;
     hideRules = [...hideRules, rule];
     GM_setValue(HIDE_RULES_KEY, hideRules);
     hooks.applyFilter();
     if (hideRulesDialog?.open) renderHideRules();
   }
-  function removeHideRule(index) {
-    hideRules = hideRules.filter((_, other) => other !== index);
+  function removeHideRule(rule) {
+    syncHideRules();
+    hideRules = hideRules.filter((other) => !sameRule(other, rule));
     GM_setValue(HIDE_RULES_KEY, hideRules);
     hooks.applyFilter();
-    renderHideRules();
+    if (hideRulesDialog?.open) renderHideRules();
   }
   function renderHideRules() {
-    const rows = hideRules.map((rule, index) => {
+    const rows = hideRules.map((rule) => {
       const row = document.createElement("div");
       row.className = "swh-list-row";
       const text2 = document.createElement("span");
       text2.textContent = rule.label;
       row.append(
         text2,
-        makeDialogButton("", "Remove", () => removeHideRule(index))
+        makeDialogButton("", "Remove", () => removeHideRule(rule))
       );
       return row;
     });
@@ -1364,6 +1387,7 @@ ${text2}`;
     if (rows.length === 0) hideRulesList.textContent = "No rules. Add one above, or use Hide Author in a preview.";
   }
   function openHideRules() {
+    syncHideRules();
     renderHideRules();
     hideRulesDialog.showModal();
   }
@@ -1729,16 +1753,21 @@ ${text2}`;
     }
     return trackedIndex.get(itemId3) ?? [];
   }
+  function syncTrackedCollections() {
+    trackedCollections = GM_getValue(TRACKED_COLLECTIONS_KEY, {});
+  }
   function saveTrackedCollections() {
     GM_setValue(TRACKED_COLLECTIONS_KEY, trackedCollections);
     trackedIndex = null;
     hooks.applyFilter();
   }
   function trackCollection(id, title, ids) {
+    syncTrackedCollections();
     trackedCollections[id] = { title, ids, savedAt: Date.now() };
     saveTrackedCollections();
   }
   function untrackCollection(id) {
+    syncTrackedCollections();
     delete trackedCollections[id];
     saveTrackedCollections();
   }
@@ -2997,13 +3026,19 @@ ${text2}`;
   var seenIds = new Set(GM_getValue(SEEN_KEY, []));
   var seenObserver = null;
   var seenTimers = /* @__PURE__ */ new Map();
+  var unsavedSeen = /* @__PURE__ */ new Set();
   var seenSaveTimer = null;
+  function saveSeen() {
+    seenIds = new Set([.../* @__PURE__ */ new Set([...GM_getValue(SEEN_KEY, []), ...unsavedSeen])].slice(-SEEN_CAP));
+    unsavedSeen.clear();
+    GM_setValue(SEEN_KEY, [...seenIds]);
+  }
   function markSeen(id) {
     if (!id || seenIds.has(id)) return;
     seenIds.add(id);
-    if (seenIds.size > SEEN_CAP) seenIds = new Set([...seenIds].slice(-SEEN_CAP));
+    unsavedSeen.add(id);
     clearTimeout(seenSaveTimer);
-    seenSaveTimer = setTimeout(() => GM_setValue(SEEN_KEY, [...seenIds]), 2e3);
+    seenSaveTimer = setTimeout(saveSeen, 2e3);
     scheduleApplyFilter();
   }
   function watchSeen(card, item) {
@@ -3017,6 +3052,8 @@ ${text2}`;
     hooks.applyFilter();
   }
   function clearSeen() {
+    clearTimeout(seenSaveTimer);
+    unsavedSeen.clear();
     seenIds = /* @__PURE__ */ new Set();
     GM_setValue(SEEN_KEY, []);
     hooks.applyFilter();
@@ -4452,7 +4489,8 @@ ${text2}`;
       }
       undo.disabled = true;
       const remaining = [];
-      const { items } = lastBulk;
+      const bulk = lastBulk;
+      const { items } = bulk;
       let position = 0;
       for (const item of items) {
         report2(`Unsubscribing ${++position}/${items.length}…`);
@@ -4464,7 +4502,7 @@ ${text2}`;
           remaining.push(item);
         }
       }
-      saveLastBulk(remaining.length > 0 ? { ...lastBulk, items: remaining } : null);
+      saveUndoRest(bulk, remaining);
       renderSubscriptions(
         `Undone ${items.length - remaining.length}` + (remaining.length > 0 ? `, ${remaining.length} failed; undo again to retry.` : ".")
       );
@@ -4599,11 +4637,11 @@ ${text2}`;
         report2(NOT_LOADED);
         return;
       }
-      const name = nameInput.value.trim() || `Snapshot ${Object.keys(snapshots).length + 1}`;
+      const name = nameInput.value.trim() || `Snapshot ${Object.keys(readSnapshots()).length + 1}`;
       saveSnapshot(name);
       renderSubscriptions(`Saved “${name}” with ${mySubs.items.length} items.`);
     });
-    box.append(...Object.entries(snapshots).map(([name, snapshot]) => snapshotRow(name, snapshot, report2)));
+    box.append(...Object.entries(readSnapshots()).map(([name, snapshot]) => snapshotRow(name, snapshot, report2)));
     return [nameInput, save, box];
   }
   function snapshotRow(name, snapshot, report2) {

@@ -1,4 +1,4 @@
-import { lastBulk, saveLastBulk } from './bulk-subscribe.js';
+import { lastBulk, saveUndoRest } from './bulk-subscribe.js';
 import { fetchSummaries, itemSummaries } from './details.js';
 import { makeDialog, makeDialogButton, setText } from './dom.js';
 import { itemLink, makeItemList } from './item-list.js';
@@ -15,10 +15,10 @@ import {
 	deleteSnapshot,
 	markVersionsSeen,
 	mySubs,
+	readSnapshots,
 	replaceSubscriptions,
 	savedIds,
 	saveSnapshot,
-	snapshots,
 	vanishedSubscriptions,
 } from './subscription-store.js';
 
@@ -80,7 +80,8 @@ function undoSection(report) {
 		}
 		undo.disabled = true;
 		const remaining = [];
-		const { items } = lastBulk;
+		const bulk = lastBulk;
+		const { items } = bulk;
 		// No items.entries() here or below: Prototype.js on old pages replaces it.
 		let position = 0;
 		for (const item of items) {
@@ -93,7 +94,7 @@ function undoSection(report) {
 				remaining.push(item);
 			}
 		}
-		saveLastBulk(remaining.length > 0 ? { ...lastBulk, items: remaining } : null);
+		saveUndoRest(bulk, remaining);
 		renderSubscriptions(
 			`Undone ${items.length - remaining.length}` +
 				(remaining.length > 0 ? `, ${remaining.length} failed; undo again to retry.` : '.'),
@@ -239,11 +240,11 @@ function snapshotsSection(report) {
 			report(NOT_LOADED);
 			return;
 		}
-		const name = nameInput.value.trim() || `Snapshot ${Object.keys(snapshots).length + 1}`;
+		const name = nameInput.value.trim() || `Snapshot ${Object.keys(readSnapshots()).length + 1}`;
 		saveSnapshot(name);
 		renderSubscriptions(`Saved “${name}” with ${mySubs.items.length} items.`);
 	});
-	box.append(...Object.entries(snapshots).map(([name, snapshot]) => snapshotRow(name, snapshot, report)));
+	box.append(...Object.entries(readSnapshots()).map(([name, snapshot]) => snapshotRow(name, snapshot, report)));
 	return [nameInput, save, box];
 }
 

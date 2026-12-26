@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { stored } from './userscript-stub.js';
 import { itemDetails } from '../src/details.js';
-import { addHideRule, hideRules, matchesHideRule } from '../src/hide-rules.js';
+import { addHideRule, hideRules, matchesHideRule, removeHideRule } from '../src/hide-rules.js';
 
 afterEach(() => itemDetails.clear());
 
@@ -27,4 +27,14 @@ test('a rule is stored once', () => {
 	addHideRule({ type: 'keyword', value: 'cheat', label: 'again' });
 	assert.equal(hideRules.length, count);
 	assert.deepEqual(stored.get('hideRules'), hideRules);
+});
+
+test('changing a rule keeps what another tab saved', () => {
+	const [ours, theirs, new_] = ['ours', 'theirs', 'new'].map((value) => ({ type: 'keyword', value, label: '' }));
+	stored.set('hideRules', [theirs]);
+	addHideRule(ours);
+	assert.deepEqual(stored.get('hideRules'), [theirs, ours]);
+	stored.set('hideRules', [new_, theirs, ours]);
+	removeHideRule(theirs);
+	assert.deepEqual(stored.get('hideRules'), [new_, ours]);
 });

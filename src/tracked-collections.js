@@ -2,7 +2,7 @@ import { hooks } from './hooks.js';
 
 const TRACKED_COLLECTIONS_KEY = 'trackedCollections';
 // id -> { title, ids, savedAt }; ids include nested collections' items.
-export const trackedCollections = GM_getValue(TRACKED_COLLECTIONS_KEY, {});
+export let trackedCollections = GM_getValue(TRACKED_COLLECTIONS_KEY, {});
 // Reverse index item id -> collection titles, rebuilt when tracking changes.
 let trackedIndex = null;
 
@@ -19,6 +19,11 @@ export function trackedTitles(itemId) {
 	return trackedIndex.get(itemId) ?? [];
 }
 
+// Before every change: another tab may have changed them too.
+function syncTrackedCollections() {
+	trackedCollections = GM_getValue(TRACKED_COLLECTIONS_KEY, {});
+}
+
 function saveTrackedCollections() {
 	GM_setValue(TRACKED_COLLECTIONS_KEY, trackedCollections);
 	trackedIndex = null;
@@ -26,11 +31,13 @@ function saveTrackedCollections() {
 }
 
 export function trackCollection(id, title, ids) {
+	syncTrackedCollections();
 	trackedCollections[id] = { title, ids, savedAt: Date.now() };
 	saveTrackedCollections();
 }
 
 export function untrackCollection(id) {
+	syncTrackedCollections();
 	delete trackedCollections[id];
 	saveTrackedCollections();
 }

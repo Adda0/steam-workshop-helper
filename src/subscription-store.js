@@ -7,12 +7,14 @@ const SUBS_KEY = 'mySubscriptions';
 // holds only the latter.
 export let mySubs = GM_getValue(SUBS_KEY, null);
 export let savedIds = new Set(mySubs?.items.map(({ id }) => id));
+// The next two are read from storage each time: another tab may have changed
+// them.
 const UPDATES_KEY = 'subscriptionUpdateTimes';
 // Last seen time_updated per subscribed item, for the What Changed check.
-const updateTimes = GM_getValue(UPDATES_KEY, {});
+const readUpdateTimes = () => GM_getValue(UPDATES_KEY, {});
 const SNAPSHOTS_KEY = 'subscriptionSnapshots';
 // name -> { at, items } snapshots of the subscribed list.
-export const snapshots = GM_getValue(SNAPSHOTS_KEY, {});
+export const readSnapshots = () => GM_getValue(SNAPSHOTS_KEY, {});
 
 // Items whose mark was noticed on this page.
 const noticedIds = new Set();
@@ -93,6 +95,7 @@ export function vanishedSubscriptions() {
 }
 
 export function markVersionsSeen(items) {
+	const updateTimes = readUpdateTimes();
 	for (const { id } of items) updateTimes[id] = itemSummaries.get(id).time_updated;
 	GM_setValue(UPDATES_KEY, updateTimes);
 }
@@ -101,6 +104,7 @@ export function markVersionsSeen(items) {
 // such as new subscriptions, start from their current version; null when that
 // is all of them, as there was nothing to compare with.
 export function checkForUpdates(items) {
+	const updateTimes = readUpdateTimes();
 	const fresh = items.filter(({ id }) => updateTimes[id] === undefined);
 	if (fresh.length > 0) markVersionsSeen(fresh);
 	if (fresh.length === items.length) return null;
@@ -108,11 +112,11 @@ export function checkForUpdates(items) {
 }
 
 export function saveSnapshot(name) {
-	snapshots[name] = { at: Date.now(), items: mySubs.items };
-	GM_setValue(SNAPSHOTS_KEY, snapshots);
+	GM_setValue(SNAPSHOTS_KEY, { ...readSnapshots(), [name]: { at: Date.now(), items: mySubs.items } });
 }
 
 export function deleteSnapshot(name) {
+	const snapshots = readSnapshots();
 	delete snapshots[name];
 	GM_setValue(SNAPSHOTS_KEY, snapshots);
 }

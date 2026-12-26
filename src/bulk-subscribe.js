@@ -11,9 +11,16 @@ export let subscribeProgress = '';
 export let subscribeNotice = '';
 let subscribeRun = 0;
 
-export function saveLastBulk(value) {
+function saveLastBulk(value) {
 	lastBulk = value;
 	GM_setValue(BULK_UNDO_KEY, lastBulk);
+}
+
+// After undoing `bulk` except for `items`. A newer run of another tab stays.
+export function saveUndoRest(bulk, items) {
+	const stored = GM_getValue(BULK_UNDO_KEY, null);
+	if (stored?.at !== bulk.at) lastBulk = stored;
+	else saveLastBulk(items.length > 0 ? { ...bulk, items } : null);
 }
 
 // Leaves a running batch: its remaining items belong to another listing.

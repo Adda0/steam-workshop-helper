@@ -16,13 +16,39 @@ let noteTags = null;
 let noteDeleteButton = null;
 let noteEditingId = null;
 
+// Before every use of the whole list: another tab may have changed it.
+function syncNotes() {
+	itemNotes = new Map(Object.entries(GM_getValue(NOTES_KEY, {})));
+}
+
 function saveNotes() {
 	GM_setValue(NOTES_KEY, Object.fromEntries(itemNotes));
 	hooks.applyFilter();
 	if (notesDialog?.open) renderNotes();
 }
 
+// `value` is { note, tags }, or null to delete the note.
+export function setNote(id, value) {
+	syncNotes();
+	if (value) itemNotes.set(id, value);
+	else itemNotes.delete(id);
+	saveNotes();
+}
+
+export function importNotes(notes) {
+	syncNotes();
+	for (const [id, value] of Object.entries(notes)) {
+		if (!value || typeof value.note !== 'string') continue;
+		itemNotes.set(id, {
+			note: value.note,
+			tags: Array.isArray(value.tags) ? value.tags.filter((tag) => typeof tag === 'string') : [],
+		});
+	}
+	saveNotes();
+}
+
 export function openNoteEditor(item) {
+	syncNotes();
 	noteEditingId = item.id;
 	const existing = itemNotes.get(item.id);
 	setText(noteEditorTitle, `Note: ${item.title || item.id}`);
@@ -44,9 +70,7 @@ function saveNote() {
 				.filter(Boolean),
 		),
 	];
-	if (note || tags.length > 0) itemNotes.set(noteEditingId, { note, tags });
-	else itemNotes.delete(noteEditingId);
-	saveNotes();
+	setNote(noteEditingId, note || tags.length > 0 ? { note, tags } : null);
 	noteEditor.close();
 }
 
@@ -67,6 +91,7 @@ function renderNotes() {
 }
 
 export function openNotes() {
+	syncNotes();
 	renderNotes();
 	notesDialog.showModal();
 }
@@ -78,20 +103,13 @@ export function createNotesDialog() {
 	const notesActions = document.createElement('div');
 	notesActions.className = 'swh-dialog-row';
 	notesActions.append(
-		makeDialogButton('notes-export', 'Export JSON', () =>
-			downloadJson('workshop-notes.json', { version: 1, notes: Object.fromEntries(itemNotes) }),
-		),
+		makeDialogButton('notes-export', 'Export JSON', () => {
+			syncNotes();
+			downloadJson('workshop-notes.json', { version: 1, notes: Object.fromEntries(itemNotes) });
+		}),
 		makeDialogButton('notes-import', 'Import JSON', async () => {
 			const data = await pickJsonFile();
-			if (!data || typeof data.notes !== 'object' || !data.notes) return;
-			for (const [id, value] of Object.entries(data.notes)) {
-				if (!value || typeof value.note !== 'string') continue;
-				itemNotes.set(id, {
-					note: value.note,
-					tags: Array.isArray(value.tags) ? value.tags.filter((tag) => typeof tag === 'string') : [],
-				});
-			}
-			saveNotes();
+			if (data?.notes && typeof data.notes === 'object') importNotes(data.notes);
 		}),
 	);
 	notesDialog.append(notesList, notesActions);
@@ -112,8 +130,7 @@ export function createNoteEditor() {
 	noteTags.className = 'swh-note-input';
 	noteTags.placeholder = 'tags, comma separated';
 	noteDeleteButton = makeDialogButton('note-delete', 'Delete Note', () => {
-		itemNotes.delete(noteEditingId);
-		saveNotes();
+		setNote(noteEditingId, null);
 		noteEditor.close();
 	});
 	const editorBody = document.createElement('div');
