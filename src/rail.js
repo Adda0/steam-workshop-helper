@@ -7,13 +7,13 @@ import { setControlLabel } from './dom.js';
 import { applyFilter } from './filter-pass.js';
 import { openHideRules } from './hide-rules.js';
 import { icon } from './icons.js';
-import { openNotes } from './item-notes.js';
+import { openNoteEditor, openNotes } from './item-notes.js';
 import { changeCollectCount, copyListedItems, openListedItems } from './list-actions.js';
 import { openNotInterested } from './not-interested-dialog.js';
 import { railButtons, ui } from './panel-parts.js';
 import { updateButton, updateCopyButton, updateRailButtons, updateVersionSelects } from './panel-updates.js';
 import { openPasteList } from './paste-list.js';
-import { resumeReview, startReview } from './review.js';
+import { rejectPage, resumeReview, startReview } from './review.js';
 import { changeSeenMode } from './seen.js';
 import { AGE_FILTERS, FILTER_MODES, saveSetting, SEEN_MODES, settings, VERSION_MODES } from './settings.js';
 import { SORTS } from './sorts.js';
@@ -37,6 +37,10 @@ function makeRailButton(name, iconName, onClick) {
 
 export function isInConfig(node) {
 	return Boolean(configPopover?.contains(node));
+}
+
+function openItemNote() {
+	if (ui.itemNoteButton.item) openNoteEditor(ui.itemNoteButton.item);
 }
 
 export function closeConfig() {
@@ -217,6 +221,8 @@ export function createRailPanel() {
 		makeRailButton('notInterested', 'reject', openNotInterested),
 		makeRailButton('compare', 'compare', openCompare),
 		makeRailButton('itemCompare', 'compare', addDetailsItemToCompare),
+		makeRailButton('itemReject', 'reject', rejectPage),
+		makeRailButton('itemNote', 'note', openItemNote),
 		makeRailButton('notes', 'note', openNotes),
 		makeRailButton('hideRules', 'hide', openHideRules),
 		makeRailButton('collection', 'pages', openCollection),

@@ -8,7 +8,7 @@ import { setControlLabel } from './dom.js';
 import { applyFilter } from './filter-pass.js';
 import { createHideRulesDialog, openHideRules } from './hide-rules.js';
 import { icon } from './icons.js';
-import { createNoteEditor, createNotesDialog, openNotes } from './item-notes.js';
+import { createNoteEditor, createNotesDialog, openNoteEditor, openNotes } from './item-notes.js';
 import { changeCollectCount, copyListedItems, openListedItems } from './list-actions.js';
 import { createNotInterestedDialog, openNotInterested } from './not-interested-dialog.js';
 import { IS_PAGED_LIST, ITEM_SUBSCRIBE_SELECTOR } from './page.js';
@@ -384,17 +384,25 @@ function createItemCompareButton() {
 	return ui.itemCompareButton;
 }
 
+function createItemActions() {
+	const item = () => ui.itemRejectButton.item;
+	ui.itemRejectButton = makeListButton('item-reject', '', rejectPage);
+	ui.itemNoteButton = makeListButton('item-note', '', () => openNoteEditor(item()));
+	ui.itemActions = makeRow(ROW_STYLE, ui.itemRejectButton, ui.itemNoteButton);
+	ui.itemActions.id = 'hide-subscribed-item-actions';
+	return ui.itemActions;
+}
+
 // Outside the collapsible content for the same reason.
 function createReviewRow() {
 	ui.reviewNextButton = makeButton('review-next', () => leavePage());
 	const stopButton = makeButton('review-stop', () => saveReview(null));
 	stopButton.append(icon('stop'));
 	setControlLabel(stopButton, 'Stop the review and forget its remaining items');
-	ui.reviewRejectButton = makeButton('review-reject', rejectPage);
 	ui.reviewLaterButton = makeButton('review-later', () => leavePage(true));
 	setControlLabel(ui.reviewLaterButton, 'Later: move this item to the end of the review');
 	ui.reviewRow = makeControl('div', 'review');
-	ui.reviewRow.append(ui.reviewNextButton, stopButton, ui.reviewRejectButton, ui.reviewLaterButton);
+	ui.reviewRow.append(ui.reviewNextButton, stopButton, ui.reviewLaterButton);
 	return ui.reviewRow;
 }
 
@@ -425,6 +433,7 @@ export function createFloatingPanel() {
 		createHeader(moveButton),
 		createItemSubscribeButton(),
 		createItemCompareButton(),
+		createItemActions(),
 		...createItemReplacements(),
 		...createItemCompatibility(),
 		createReviewRow(),

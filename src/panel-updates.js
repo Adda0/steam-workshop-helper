@@ -62,7 +62,8 @@ export function updatePanelLayout() {
 	setControlLabel(ui.layoutButton, settings.panelMode === 'rail' ? 'Use wide panel' : 'Use icon side panel');
 	ui.itemSubscribeButton.classList.toggle('swh-rail-button', settings.panelMode === 'rail');
 	ui.itemCompareButton.classList.toggle('swh-rail-button', settings.panelMode === 'rail');
-	updateContent();
+	for (const control of ui.itemActions.children)
+		control.classList.toggle('swh-rail-button', settings.panelMode === 'rail');
 	updateItemSubscribeButton();
 	updateReviewRow();
 	updateRailButtons();
@@ -93,6 +94,10 @@ export function updateRailButtons() {
 	setControlDisabled(railButtons.notInterested, notInterested.size === 0);
 	setControlLabel(railButtons.compare, ui.compareButton.textContent);
 	railButtons.itemCompare.style.display = IS_DETAILS_PAGE ? '' : 'none';
+	for (const name of ['itemReject', 'itemNote']) railButtons[name].style.display = ui.itemActions.style.display;
+	setControlLabel(railButtons.itemReject, ui.itemRejectButton.title);
+	setControlLabel(railButtons.itemNote, ui.itemNoteButton.title);
+	setControlDisabled(railButtons.itemReject, ui.itemRejectButton.disabled);
 	setControlLabel(railButtons.itemCompare, 'Add this item to the comparison');
 	setControlLabel(railButtons.notes, ui.notesButton.textContent);
 	setControlLabel(railButtons.hideRules, ui.hideRulesButton.textContent);
@@ -148,12 +153,9 @@ function updateReviewRow() {
 	const display = index < 0 ? 'none' : '';
 	if (ui.reviewRow.style.display !== display) ui.reviewRow.style.display = display;
 	if (index < 0) return false;
-	const item = review.items[index];
 	const next = review.items[index + 1];
-	const rejected = notInterested.has(item.id);
-	const subscribed = Boolean(document.querySelector(ITEM_SUBSCRIBE_SELECTOR)?.classList.contains('toggled'));
 	const progress = `${index + 1}/${review.items.length}`;
-	const state = [settings.panelMode, progress, next?.id, rejected, subscribed].join(':');
+	const state = [settings.panelMode, progress, next?.id].join(':');
 	if (ui.reviewRow.dataset.state !== state) {
 		ui.reviewRow.dataset.state = state;
 		const isRail = settings.panelMode === 'rail';
@@ -171,13 +173,6 @@ function updateReviewRow() {
 			ui.reviewNextButton,
 			next ? `Done here (${progress}); next: ${next.title || next.id}` : `Finish the review (${progress})`,
 		);
-		const rejectText = rejected ? 'Undo Not Interested' : 'Not Interested';
-		ui.reviewRejectButton.replaceChildren(isRail ? icon('reject') : rejectText);
-		setControlLabel(
-			ui.reviewRejectButton,
-			rejected ? rejectText : 'Not interested: hide this item from every list, and move on',
-		);
-		setControlDisabled(ui.reviewRejectButton, subscribed && !rejected);
 		ui.reviewLaterButton.replaceChildren(isRail ? icon('later') : 'Later');
 		setControlDisabled(ui.reviewLaterButton, !next);
 	}
@@ -246,7 +241,8 @@ function updateContent() {
 	if (ui.content.style.display !== display) ui.content.style.display = display;
 }
 
-// Mirrors Steam's subscribe button; returns whether the page has one.
+// The actions of the item itself stay outside the collapsible content, in
+// wide, collapsed and rail layouts alike.
 function updateItemSubscribeButton() {
 	const steamButton = document.querySelector(ITEM_SUBSCRIBE_SELECTOR);
 	const display = steamButton ? '' : 'none';
@@ -277,6 +273,35 @@ function updateItemSubscribeButton() {
 		railButtons.itemCompare,
 		!item ? 'No item to add' : picked ? 'Already in the comparison' : 'Add this item to the comparison',
 	);
+	ui.itemActions.style.display = item ? '' : 'none';
+	ui.itemRejectButton.item = item;
+	ui.itemNoteButton.item = item;
+	if (item) {
+		const rejected = notInterested.has(item.id);
+		const subscribed = steamButton.classList.contains('toggled');
+		const state = [settings.panelMode, item.id, rejected, subscribed, itemNotes.has(item.id)].join(':');
+		if (ui.itemActions.dataset.state !== state) {
+			ui.itemActions.dataset.state = state;
+			const isRail = settings.panelMode === 'rail';
+			for (const control of ui.itemActions.children) {
+				control.classList.toggle('swh-rail-button', isRail);
+				control.classList.toggle('swh-review-button', !isRail);
+			}
+			const rejectText = rejected ? 'Undo Not Interested' : 'Not Interested';
+			ui.itemRejectButton.replaceChildren(isRail ? icon('reject') : rejectText);
+			setControlLabel(
+				ui.itemRejectButton,
+				rejected ? rejectText : 'Not interested: hide this item from every list',
+			);
+			setControlDisabled(ui.itemRejectButton, subscribed && !rejected);
+			const noted = itemNotes.has(item.id);
+			ui.itemNoteButton.replaceChildren(isRail ? icon('note') : noted ? 'Edit Note & Tags' : 'Note & Tags');
+			setControlLabel(
+				ui.itemNoteButton,
+				noted ? 'Edit this item’s private note and tags' : 'Add a private note or tags to this item',
+			);
+		}
+	}
 	const subscribed = steamButton.classList.contains('toggled');
 	const text = subscribed ? 'Click to unsubscribe' : 'Click to subscribe';
 	const state = `${settings.panelMode}:${subscribed}`;

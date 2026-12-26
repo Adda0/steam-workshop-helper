@@ -1,3 +1,4 @@
+import { detailsPageItem } from './compare.js';
 import { lastLoadedPage, loadPageItems, markPageLoaded } from './collect.js';
 import { makeDialog, makeDialogButton } from './dom.js';
 import { hooks } from './hooks.js';
@@ -143,7 +144,6 @@ export function leavePage(postpone = false) {
 	leaveItem(index, postpone);
 	if (review) location.assign(ITEM_URL_PREFIX + review.items[review.position].id);
 }
-
 // Returns whether the item is rejected now, i.e. whether to move on.
 export function toggleNotInterested(index) {
 	const item = review.items[index];
@@ -155,7 +155,12 @@ export function toggleNotInterested(index) {
 export function rejectPage() {
 	syncReview();
 	const index = reviewIndex();
-	if (index >= 0 && toggleNotInterested(index)) leavePage();
+	if (index >= 0) {
+		if (toggleNotInterested(index)) leavePage();
+		return;
+	}
+	const item = detailsPageItem();
+	if (item) setNotInterested(item, !notInterested.has(item.id));
 }
 
 export function createReviewSummary() {

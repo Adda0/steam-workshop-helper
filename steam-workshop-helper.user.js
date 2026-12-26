@@ -1848,7 +1848,12 @@ ${text2}`;
   function rejectPage() {
     syncReview();
     const index = reviewIndex();
-    if (index >= 0 && toggleNotInterested(index)) leavePage();
+    if (index >= 0) {
+      if (toggleNotInterested(index)) leavePage();
+      return;
+    }
+    const item = detailsPageItem();
+    if (item) setNotInterested(item, !notInterested.has(item.id));
   }
   function createReviewSummary() {
     reviewSummaryDialog = makeDialog("review-summary", "Review Finished", "Close the summary").dialog;
@@ -2679,7 +2684,8 @@ ${text2}`;
     setControlLabel(ui.layoutButton, settings.panelMode === "rail" ? "Use wide panel" : "Use icon side panel");
     ui.itemSubscribeButton.classList.toggle("swh-rail-button", settings.panelMode === "rail");
     ui.itemCompareButton.classList.toggle("swh-rail-button", settings.panelMode === "rail");
-    updateContent();
+    for (const control of ui.itemActions.children)
+      control.classList.toggle("swh-rail-button", settings.panelMode === "rail");
     updateItemSubscribeButton();
     updateReviewRow();
     updateRailButtons();
@@ -2708,6 +2714,10 @@ ${text2}`;
     setControlDisabled(railButtons.notInterested, notInterested.size === 0);
     setControlLabel(railButtons.compare, ui.compareButton.textContent);
     railButtons.itemCompare.style.display = IS_DETAILS_PAGE ? "" : "none";
+    for (const name of ["itemReject", "itemNote"]) railButtons[name].style.display = ui.itemActions.style.display;
+    setControlLabel(railButtons.itemReject, ui.itemRejectButton.title);
+    setControlLabel(railButtons.itemNote, ui.itemNoteButton.title);
+    setControlDisabled(railButtons.itemReject, ui.itemRejectButton.disabled);
     setControlLabel(railButtons.itemCompare, "Add this item to the comparison");
     setControlLabel(railButtons.notes, ui.notesButton.textContent);
     setControlLabel(railButtons.hideRules, ui.hideRulesButton.textContent);
@@ -2758,12 +2768,9 @@ ${text2}`;
     const display = index < 0 ? "none" : "";
     if (ui.reviewRow.style.display !== display) ui.reviewRow.style.display = display;
     if (index < 0) return false;
-    const item = review.items[index];
     const next = review.items[index + 1];
-    const rejected = notInterested.has(item.id);
-    const subscribed = Boolean(document.querySelector(ITEM_SUBSCRIBE_SELECTOR)?.classList.contains("toggled"));
     const progress = `${index + 1}/${review.items.length}`;
-    const state = [settings.panelMode, progress, next?.id, rejected, subscribed].join(":");
+    const state = [settings.panelMode, progress, next?.id].join(":");
     if (ui.reviewRow.dataset.state !== state) {
       ui.reviewRow.dataset.state = state;
       const isRail = settings.panelMode === "rail";
@@ -2781,13 +2788,6 @@ ${text2}`;
         ui.reviewNextButton,
         next ? `Done here (${progress}); next: ${next.title || next.id}` : `Finish the review (${progress})`
       );
-      const rejectText = rejected ? "Undo Not Interested" : "Not Interested";
-      ui.reviewRejectButton.replaceChildren(isRail ? icon("reject") : rejectText);
-      setControlLabel(
-        ui.reviewRejectButton,
-        rejected ? rejectText : "Not interested: hide this item from every list, and move on"
-      );
-      setControlDisabled(ui.reviewRejectButton, subscribed && !rejected);
       ui.reviewLaterButton.replaceChildren(isRail ? icon("later") : "Later");
       setControlDisabled(ui.reviewLaterButton, !next);
     }
@@ -2874,6 +2874,35 @@ ${text2}`;
       railButtons.itemCompare,
       !item ? "No item to add" : picked ? "Already in the comparison" : "Add this item to the comparison"
     );
+    ui.itemActions.style.display = item ? "" : "none";
+    ui.itemRejectButton.item = item;
+    ui.itemNoteButton.item = item;
+    if (item) {
+      const rejected = notInterested.has(item.id);
+      const subscribed2 = steamButton.classList.contains("toggled");
+      const state2 = [settings.panelMode, item.id, rejected, subscribed2, itemNotes.has(item.id)].join(":");
+      if (ui.itemActions.dataset.state !== state2) {
+        ui.itemActions.dataset.state = state2;
+        const isRail = settings.panelMode === "rail";
+        for (const control of ui.itemActions.children) {
+          control.classList.toggle("swh-rail-button", isRail);
+          control.classList.toggle("swh-review-button", !isRail);
+        }
+        const rejectText = rejected ? "Undo Not Interested" : "Not Interested";
+        ui.itemRejectButton.replaceChildren(isRail ? icon("reject") : rejectText);
+        setControlLabel(
+          ui.itemRejectButton,
+          rejected ? rejectText : "Not interested: hide this item from every list"
+        );
+        setControlDisabled(ui.itemRejectButton, subscribed2 && !rejected);
+        const noted = itemNotes.has(item.id);
+        ui.itemNoteButton.replaceChildren(isRail ? icon("note") : noted ? "Edit Note & Tags" : "Note & Tags");
+        setControlLabel(
+          ui.itemNoteButton,
+          noted ? "Edit this item’s private note and tags" : "Add a private note or tags to this item"
+        );
+      }
+    }
     const subscribed = steamButton.classList.contains("toggled");
     const text2 = subscribed ? "Click to unsubscribe" : "Click to subscribe";
     const state = `${settings.panelMode}:${subscribed}`;
@@ -4119,6 +4148,9 @@ ${text2}`;
   function isInConfig(node) {
     return Boolean(configPopover?.contains(node));
   }
+  function openItemNote() {
+    if (ui.itemNoteButton.item) openNoteEditor(ui.itemNoteButton.item);
+  }
   function closeConfig() {
     configPopover?.remove();
     configPopover = null;
@@ -4284,6 +4316,8 @@ ${text2}`;
       makeRailButton("notInterested", "reject", openNotInterested),
       makeRailButton("compare", "compare", openCompare),
       makeRailButton("itemCompare", "compare", addDetailsItemToCompare),
+      makeRailButton("itemReject", "reject", rejectPage),
+      makeRailButton("itemNote", "note", openItemNote),
       makeRailButton("notes", "note", openNotes),
       makeRailButton("hideRules", "hide", openHideRules),
       makeRailButton("collection", "pages", openCollection),
@@ -4407,6 +4441,11 @@ ${text2}`;
 				height: 16px;
 			}
 			#hide-subscribed-review {
+				display: grid;
+				grid-template-columns: 1fr auto;
+				gap: 4px;
+			}
+			#hide-subscribed-item-actions {
 				display: grid;
 				grid-template-columns: 1fr auto;
 				gap: 4px;
@@ -5197,16 +5236,23 @@ ${text2}`;
     ui.itemCompareButton.style.cssText = LIST_BUTTON_STYLE;
     return ui.itemCompareButton;
   }
+  function createItemActions() {
+    const item = () => ui.itemRejectButton.item;
+    ui.itemRejectButton = makeListButton("item-reject", "", rejectPage);
+    ui.itemNoteButton = makeListButton("item-note", "", () => openNoteEditor(item()));
+    ui.itemActions = makeRow(ROW_STYLE, ui.itemRejectButton, ui.itemNoteButton);
+    ui.itemActions.id = "hide-subscribed-item-actions";
+    return ui.itemActions;
+  }
   function createReviewRow() {
     ui.reviewNextButton = makeButton("review-next", () => leavePage());
     const stopButton = makeButton("review-stop", () => saveReview(null));
     stopButton.append(icon("stop"));
     setControlLabel(stopButton, "Stop the review and forget its remaining items");
-    ui.reviewRejectButton = makeButton("review-reject", rejectPage);
     ui.reviewLaterButton = makeButton("review-later", () => leavePage(true));
     setControlLabel(ui.reviewLaterButton, "Later: move this item to the end of the review");
     ui.reviewRow = makeControl("div", "review");
-    ui.reviewRow.append(ui.reviewNextButton, stopButton, ui.reviewRejectButton, ui.reviewLaterButton);
+    ui.reviewRow.append(ui.reviewNextButton, stopButton, ui.reviewLaterButton);
     return ui.reviewRow;
   }
   function createFloatingPanel() {
@@ -5236,6 +5282,7 @@ ${text2}`;
       createHeader(moveButton),
       createItemSubscribeButton(),
       createItemCompareButton(),
+      createItemActions(),
       ...createItemReplacements(),
       ...createItemCompatibility(),
       createReviewRow(),

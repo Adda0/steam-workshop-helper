@@ -86,6 +86,11 @@ export const PANEL_CSS = `
 				grid-template-columns: 1fr auto;
 				gap: 4px;
 			}
+			#hide-subscribed-item-actions {
+				display: grid;
+				grid-template-columns: 1fr auto;
+				gap: 4px;
+			}
 			#hide-subscribed-container[data-panel-mode="rail"] #hide-subscribed-review {
 				grid-template-columns: 42px 24px;
 			}

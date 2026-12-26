@@ -50,10 +50,10 @@ The panel offers these actions:
   - **Not Interested** hides the item from every list from now on, and moves on.
   - **Later** moves the item to the end of the review.
   - **Next Item (3/30)** moves on without deciding; **Previous** goes back, e.g. to undo **Not Interested**.
-  - **Full Page** opens the item's Steam page, e.g. for screenshots, required items or comments. The page has its own
-    **Next Item**, **Not Interested** and **Later** buttons, which load the next one in the same tab, so you can also
-    review on full pages throughout. **✕** next to them stops the review and forgets the rest. Middle-click or
-    **Ctrl**+click opens the page in a background tab instead.
+    **Full Page** opens the item's Steam page, e.g. for screenshots, required items or comments. The page has its own
+    **Next Item** and **Later** buttons, which load the next one in the same tab, so you can also review on full pages
+    throughout. **Not Interested** moves on too; if you undo it, you stay on the item. **✕** next to them stops the
+    review and forgets the rest. Middle-click or **Ctrl**+click opens the page in a background tab instead.
 
   Keys: **S** subscribe, **A** subscribe with required, **X** not interested (**←** then **X** to undo), **L** later,
   **→** next, **←** previous, **O** full page, **↑**/**↓** scroll, **Escape** close.
@@ -105,9 +105,10 @@ The panel offers these actions:
   background, so the subscribed count, **Open Listed Items** and **Copy Listed …** cover them too; the filter applies
   to them the same way. Set `N` in the box next to it. Clicking again continues where the last run stopped, and
   clicking while it runs stops it. **✕** forgets the added pages; changing the search, sort or filter starts over.
-- **Subscribe / ✓ Subscribed** (single item pages) shows whether you are subscribed to the item without scrolling down
-  to Steam's own button, and clicking it subscribes or unsubscribes, just like that button. It stays visible while the
-  panel is collapsed.
+- **Subscribe / ✓ Subscribed**, **Not Interested / Undo Not Interested**, **Note & Tags**, and **Add to Comparison**
+  (single item pages) act on the item you are viewing without scrolling through the page. The first three stay visible
+  while the panel is collapsed and are also available in the icon side panel. Notes and tags are the same private ones
+  as on cards.
 - **Replacements** (RimWorld item pages and previews) links to known alternatives from
   [Mlie’s Use This Instead database](https://github.com/emipa606/UseThisInstead), with the RimWorld versions the
   database lists for each. The helper fetches the public list without sending it your Steam item IDs or subscriptions.
@@ -186,8 +187,9 @@ Loading requires a Steam login; every button that changes subscriptions acts onl
   `steamcommunity.com/profiles/<steamid>/myworkshopfiles/…`
 - Collections: `steamcommunity.com/sharedfiles/filedetails/?id=…` and
   `steamcommunity.com/workshop/filedetails/?id=…`
-- Single items, at the same addresses as collections: subscribe, RimWorld replacement suggestions and the controls of a
-  running review, plus the list tools when the item has required items.
+- Single items, at the same addresses as collections: subscribe, not-interested, private note/tags, comparison and
+  RimWorld replacement suggestions, plus the controls of a running review and the list tools when the item has
+  required items.
 
 You need to be logged in to Steam Community; logged out, nothing is marked as subscribed.
 
