@@ -1,4 +1,5 @@
 import { itemId } from './cards.js';
+import { isId } from './checks.js';
 import { hooks, scheduleApplyFilter } from './hooks.js';
 import { saveSetting, settings } from './settings.js';
 
@@ -16,8 +17,9 @@ let seenSaveTimer = null;
 
 // Adds to the stored list instead of replacing it: another tab may have added
 // its own items, or cleared the list.
-function saveSeen() {
-	seenIds = new Set([...new Set([...GM_getValue(SEEN_KEY, []), ...unsavedSeen])].slice(-SEEN_CAP));
+function saveSeen(older = []) {
+	const all = new Set([...older, ...GM_getValue(SEEN_KEY, []), ...unsavedSeen]);
+	seenIds = new Set([...all].slice(-SEEN_CAP));
 	unsavedSeen.clear();
 	GM_setValue(SEEN_KEY, [...seenIds]);
 }
@@ -27,7 +29,7 @@ export function markSeen(id) {
 	seenIds.add(id);
 	unsavedSeen.add(id);
 	clearTimeout(seenSaveTimer);
-	seenSaveTimer = setTimeout(saveSeen, 2000);
+	seenSaveTimer = setTimeout(() => saveSeen(), 2000);
 	scheduleApplyFilter();
 }
 
@@ -50,6 +52,15 @@ export function clearSeen() {
 	GM_setValue(SEEN_KEY, []);
 	hooks.applyFilter();
 }
+
+function restoreSeen(saved) {
+	const valid = saved.filter(isId);
+	saveSeen(valid);
+	hooks.applyFilter();
+	return valid.length;
+}
+
+export const seenBackup = { accepts: Array.isArray, read: () => GM_getValue(SEEN_KEY, []), restore: restoreSeen };
 
 export function startSeenTracking() {
 	seenObserver = new IntersectionObserver(

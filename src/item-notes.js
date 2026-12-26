@@ -1,4 +1,5 @@
 import { bbLink } from './bbcode.js';
+import { isRecord } from './checks.js';
 import { downloadJson, makeDialog, makeDialogButton, pickJsonFile, setText } from './dom.js';
 import { hooks } from './hooks.js';
 import { ITEM_URL_PREFIX } from './steam.js';
@@ -35,17 +36,18 @@ export function setNote(id, value) {
 	saveNotes();
 }
 
+// Returns the number of valid notes.
 export function importNotes(notes) {
 	syncNotes();
-	for (const [id, value] of Object.entries(notes)) {
-		if (!value || typeof value.note !== 'string') continue;
-		itemNotes.set(id, {
-			note: value.note,
-			tags: Array.isArray(value.tags) ? value.tags.filter((tag) => typeof tag === 'string') : [],
-		});
+	const valid = Object.entries(notes).filter(([, value]) => typeof value?.note === 'string');
+	for (const [id, { note, tags }] of valid) {
+		itemNotes.set(id, { note, tags: Array.isArray(tags) ? tags.filter((tag) => typeof tag === 'string') : [] });
 	}
 	saveNotes();
+	return valid.length;
 }
+
+export const notesBackup = { accepts: isRecord, read: () => GM_getValue(NOTES_KEY, {}), restore: importNotes };
 
 export function openNoteEditor(item) {
 	syncNotes();

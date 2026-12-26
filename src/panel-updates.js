@@ -98,6 +98,7 @@ export function updateRailButtons() {
 	setControlLabel(railButtons.notes, ui.notesButton.textContent);
 	setControlLabel(railButtons.hideRules, ui.hideRulesButton.textContent);
 	setControlLabel(railButtons.collection, 'Collection tools');
+	setControlLabel(railButtons.backup, 'Back up and restore');
 	setControlLabel(railButtons.subscriptions, ui.subsButton.textContent);
 	setControlLabel(railButtons.paste, 'Review a pasted list');
 	railButtons.collection.style.display = IS_DETAILS_PAGE && knownItems.length > 0 ? '' : 'none';

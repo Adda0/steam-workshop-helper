@@ -1,3 +1,4 @@
+import { isRecord } from './checks.js';
 import { hooks } from './hooks.js';
 
 const PROFILE_KEY = 'activeProfile';
@@ -32,6 +33,20 @@ export function matchActivePackages(database) {
 	setActiveProfile({ ...activeProfile, matchedIds });
 	return activePackageMatches;
 }
+
+const isTextList = (value) => Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+
+function restoreActiveProfile({ at, packageIds, workshopIds, matchedIds = [] }) {
+	if (!Number.isFinite(at) || ![packageIds, workshopIds, matchedIds].every(isTextList)) return 0;
+	setActiveProfile({ at, packageIds, workshopIds, matchedIds });
+	return 1;
+}
+
+export const activeProfileBackup = {
+	accepts: isRecord,
+	read: () => GM_getValue(PROFILE_KEY, null),
+	restore: restoreActiveProfile,
+};
 
 const PACKAGE_ID = /^[a-z0-9][a-z0-9._-]*\.[a-z0-9._-]+$/i;
 

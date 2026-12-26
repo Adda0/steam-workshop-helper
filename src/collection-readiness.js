@@ -1,11 +1,10 @@
+import { isId, isRecord } from './checks.js';
 import { publicDataset } from './public-data.js';
 import { RIMWORLD_APP_ID } from './replacements.js';
 
 export const STEAM_WORKSHOP_DATABASE = 'https://github.com/RimSort/Steam-Workshop-Database';
 export const COMMUNITY_RULES_DATABASE = 'https://github.com/RimSort/Community-Rules-Database';
 
-const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-const isId = (id) => typeof id === 'string' && /^[1-9]\d*$/.test(id);
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
 const packageKey = (value) => text(value).toLowerCase();
 const entry = (record, key) => (record && Object.hasOwn(record, key) ? record[key] : undefined);

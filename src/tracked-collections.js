@@ -1,3 +1,4 @@
+import { isId, isRecord } from './checks.js';
 import { hooks } from './hooks.js';
 
 const TRACKED_COLLECTIONS_KEY = 'trackedCollections';
@@ -41,3 +42,23 @@ export function untrackCollection(id) {
 	delete trackedCollections[id];
 	saveTrackedCollections();
 }
+
+function isTracked([id, collection]) {
+	if (!isId(id) || !isRecord(collection)) return false;
+	const { title, ids, savedAt } = collection;
+	return typeof title === 'string' && Array.isArray(ids) && ids.every(isId) && Number.isFinite(savedAt);
+}
+
+function restoreTrackedCollections(saved) {
+	const valid = Object.entries(saved).filter(isTracked);
+	syncTrackedCollections();
+	Object.assign(trackedCollections, Object.fromEntries(valid));
+	saveTrackedCollections();
+	return valid.length;
+}
+
+export const trackedCollectionsBackup = {
+	accepts: isRecord,
+	read: () => GM_getValue(TRACKED_COLLECTIONS_KEY, {}),
+	restore: restoreTrackedCollections,
+};

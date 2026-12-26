@@ -46,6 +46,24 @@ export function removeHideRule(rule) {
 	if (hideRulesDialog?.open) renderHideRules();
 }
 
+function restoreHideRules(saved) {
+	// An empty keyword would hide every item.
+	const valid = saved.filter(
+		(rule) =>
+			['keyword', 'description', 'author'].includes(rule?.type) &&
+			[rule.value, rule.label].every((text) => typeof text === 'string') &&
+			rule.value !== '',
+	);
+	for (const { type, value, label } of valid) addHideRule({ type, value, label });
+	return valid.length;
+}
+
+export const hideRulesBackup = {
+	accepts: Array.isArray,
+	read: () => GM_getValue(HIDE_RULES_KEY, []),
+	restore: restoreHideRules,
+};
+
 function renderHideRules() {
 	const rows = hideRules.map((rule) => {
 		const row = document.createElement('div');

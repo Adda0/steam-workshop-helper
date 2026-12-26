@@ -1,3 +1,4 @@
+import { isItem, isRecord } from './checks.js';
 import { hooks, scheduleApplyFilter } from './hooks.js';
 import { listedItems } from './listing.js';
 import { syncNotInterested } from './not-interested.js';
@@ -20,6 +21,17 @@ export function syncReview() {
 	syncNotInterested();
 	refreshReview();
 }
+
+// A review that is already going on here stays.
+function restoreReview({ items, position }) {
+	syncReview();
+	if (review || !Array.isArray(items) || !items.every(isItem)) return 0;
+	if (!Number.isInteger(position) || position < 0 || position > items.length) return 0;
+	saveReview({ items: toReviewItems(items), position });
+	return 1;
+}
+
+export const reviewBackup = { accepts: isRecord, read: () => GM_getValue(REVIEW_KEY, null), restore: restoreReview };
 
 export function toReviewItems(items) {
 	return items.map(({ id, title }) => ({ id, title }));

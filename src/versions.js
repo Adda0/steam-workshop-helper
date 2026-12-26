@@ -1,3 +1,4 @@
+import { isId, isRecord } from './checks.js';
 import { itemDetails } from './details.js';
 
 // Steam has no version field: games that care use tags such as "1.7" or
@@ -36,6 +37,18 @@ export function saveVersion(value) {
 	// Read again: another tab may have stored another game's version.
 	GM_setValue(VERSIONS_KEY, { ...GM_getValue(VERSIONS_KEY, {}), [listingApp]: version });
 }
+
+function restoreVersions(saved) {
+	const valid = Object.entries(saved).filter(([appid, value]) => isId(appid) && typeof value === 'string');
+	GM_setValue(VERSIONS_KEY, { ...GM_getValue(VERSIONS_KEY, {}), ...Object.fromEntries(valid) });
+	return valid.length;
+}
+
+export const versionsBackup = {
+	accepts: isRecord,
+	read: () => GM_getValue(VERSIONS_KEY, {}),
+	restore: restoreVersions,
+};
 
 export function updateKnownVersions(items) {
 	const ofListingApp = items.map((item) => itemDetails.get(item.id)).filter((d) => d && isOfListingApp(d));

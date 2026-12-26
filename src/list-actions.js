@@ -3,14 +3,12 @@ import { fetchDetails } from './details.js';
 import { listedItems } from './listing.js';
 import { ui } from './panel-parts.js';
 import { updateCollectButtons, updateCopyButton, updateRailButtons } from './panel-updates.js';
-import { saveSetting, settings } from './settings.js';
+import { isCollectCount, saveSetting, settings } from './settings.js';
 import { ITEM_URL_PREFIX } from './steam.js';
 
 export function changeCollectCount(value) {
 	const count = Math.round(Number(value));
-	if (count >= 1 && count <= 50) {
-		saveSetting('collectCount', count);
-	}
+	if (isCollectCount(count)) saveSetting('collectCount', count);
 	if (ui.collectCountInput) ui.collectCountInput.value = settings.collectCount;
 	if (ui.railCollectInput) ui.railCollectInput.value = settings.collectCount;
 	updateCollectButtons();

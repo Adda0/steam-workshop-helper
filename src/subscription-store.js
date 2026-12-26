@@ -1,3 +1,4 @@
+import { isId, isItem, isRecord } from './checks.js';
 import { goneIds, itemSummaries } from './details.js';
 import { hooks } from './hooks.js';
 
@@ -135,3 +136,26 @@ export function compareWithSnapshot({ items }) {
 		missing: items.filter(({ id }) => !current.has(id)),
 	};
 }
+
+// Stores the valid entries of a backup besides those `read` returns.
+function restoreEntries(key, read, saved, valid) {
+	const entries = Object.entries(saved).filter(valid);
+	GM_setValue(key, { ...read(), ...Object.fromEntries(entries) });
+	return entries.length;
+}
+
+const isSnapshot = ([, value]) =>
+	isRecord(value) && Number.isFinite(value.at) && Array.isArray(value.items) && value.items.every(isItem);
+
+export const snapshotsBackup = {
+	accepts: isRecord,
+	read: readSnapshots,
+	restore: (saved) => restoreEntries(SNAPSHOTS_KEY, readSnapshots, saved, isSnapshot),
+};
+
+export const updateTimesBackup = {
+	accepts: isRecord,
+	read: readUpdateTimes,
+	restore: (saved) =>
+		restoreEntries(UPDATES_KEY, readUpdateTimes, saved, ([id, time]) => isId(id) && Number.isFinite(time)),
+};

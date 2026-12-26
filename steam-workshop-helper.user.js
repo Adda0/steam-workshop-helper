@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.26.0
+// @version      2.27.0
 // @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, review one by one, copy or subscribe to listed items across pages; copy Web API details, show them on cards and sort/filter by them, game version included; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -161,6 +161,11 @@
     document.getElementById("SubscribeItemOptionAdd")?.classList.toggle("selected", !subscribed);
     document.getElementById("SubscribeItemOptionSubscribed")?.classList.toggle("selected", subscribed);
   }
+
+  // src/checks.js
+  var isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  var isId = (id) => typeof id === "string" && /^[1-9]\d*$/.test(id);
+  var isItem = (item) => isRecord(item) && isId(item.id) && typeof item.title === "string";
 
   // src/steam.js
   var ITEM_URL_PREFIX = "https://steamcommunity.com/sharedfiles/filedetails/?id=";
@@ -328,6 +333,22 @@
       missing: items.filter(({ id }) => !current.has(id))
     };
   }
+  function restoreEntries(key, read, saved, valid) {
+    const entries = Object.entries(saved).filter(valid);
+    GM_setValue(key, { ...read(), ...Object.fromEntries(entries) });
+    return entries.length;
+  }
+  var isSnapshot = ([, value]) => isRecord(value) && Number.isFinite(value.at) && Array.isArray(value.items) && value.items.every(isItem);
+  var snapshotsBackup = {
+    accepts: isRecord,
+    read: readSnapshots,
+    restore: (saved) => restoreEntries(SNAPSHOTS_KEY, readSnapshots, saved, isSnapshot)
+  };
+  var updateTimesBackup = {
+    accepts: isRecord,
+    read: readUpdateTimes,
+    restore: (saved) => restoreEntries(UPDATES_KEY, readUpdateTimes, saved, ([id, time]) => isId(id) && Number.isFinite(time))
+  };
 
   // src/listing.js
   var collected = /* @__PURE__ */ new Map();
@@ -668,6 +689,7 @@ ${text2}`;
     report: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
     sort: '<path d="M8 5v14m0 0-4-4m4 4 4-4M16 19V5m0 0-4 4m4-4 4 4"/>',
     pages: '<rect x="7" y="5" width="13" height="16" rx="1"/><path d="M4 18V3h10M11 10h5M11 14h5"/>',
+    backup: '<path d="M4 4h13l3 3v13H4z"/><path d="M8 4v5h8V4M7 20v-7h10v7"/>',
     rail: '<rect x="3" y="3" width="5" height="18" rx="1"/><path d="M12 6h9M12 12h9M12 18h9"/>',
     move: '<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>',
     wide: '<rect x="2" y="5" width="20" height="14" rx="1"/><path d="M6 9h12M6 13h8"/>',
@@ -907,15 +929,14 @@ ${text2}`;
   }
   function importNotes(notes) {
     syncNotes();
-    for (const [id, value] of Object.entries(notes)) {
-      if (!value || typeof value.note !== "string") continue;
-      itemNotes.set(id, {
-        note: value.note,
-        tags: Array.isArray(value.tags) ? value.tags.filter((tag) => typeof tag === "string") : []
-      });
+    const valid = Object.entries(notes).filter(([, value]) => typeof value?.note === "string");
+    for (const [id, { note, tags }] of valid) {
+      itemNotes.set(id, { note, tags: Array.isArray(tags) ? tags.filter((tag) => typeof tag === "string") : [] });
     }
     saveNotes();
+    return valid.length;
   }
+  var notesBackup = { accepts: isRecord, read: () => GM_getValue(NOTES_KEY, {}), restore: importNotes };
   function openNoteEditor(item) {
     syncNotes();
     noteEditingId = item.id;
@@ -1021,6 +1042,19 @@ ${text2}`;
     hooks.applyFilter();
     hooks.updatePreview();
   }
+  function restoreNotInterested(saved) {
+    const valid = saved.filter((entry2) => Array.isArray(entry2) && isId(entry2[0]) && typeof entry2[1] === "string");
+    syncNotInterested();
+    for (const [id, title] of valid) notInterested.set(id, title);
+    GM_setValue(NOT_INTERESTED_KEY, [...notInterested]);
+    hooks.applyFilter();
+    return valid.length;
+  }
+  var notInterestedBackup = {
+    accepts: Array.isArray,
+    read: () => GM_getValue(NOT_INTERESTED_KEY, []),
+    restore: restoreNotInterested
+  };
 
   // src/active-profile.js
   var PROFILE_KEY = "activeProfile";
@@ -1046,6 +1080,17 @@ ${text2}`;
     setActiveProfile({ ...activeProfile, matchedIds });
     return activePackageMatches;
   }
+  var isTextList = (value) => Array.isArray(value) && value.every((entry2) => typeof entry2 === "string");
+  function restoreActiveProfile({ at, packageIds, workshopIds, matchedIds = [] }) {
+    if (!Number.isFinite(at) || ![packageIds, workshopIds, matchedIds].every(isTextList)) return 0;
+    setActiveProfile({ at, packageIds, workshopIds, matchedIds });
+    return 1;
+  }
+  var activeProfileBackup = {
+    accepts: isRecord,
+    read: () => GM_getValue(PROFILE_KEY, null),
+    restore: restoreActiveProfile
+  };
   var PACKAGE_ID = /^[a-z0-9][a-z0-9._-]*\.[a-z0-9._-]+$/i;
   function packageIdToken(token) {
     const value = token.trim().toLowerCase();
@@ -1385,6 +1430,18 @@ ${text2}`;
     hooks.applyFilter();
     if (hideRulesDialog?.open) renderHideRules();
   }
+  function restoreHideRules(saved) {
+    const valid = saved.filter(
+      (rule) => ["keyword", "description", "author"].includes(rule?.type) && [rule.value, rule.label].every((text2) => typeof text2 === "string") && rule.value !== ""
+    );
+    for (const { type, value, label } of valid) addHideRule({ type, value, label });
+    return valid.length;
+  }
+  var hideRulesBackup = {
+    accepts: Array.isArray,
+    read: () => GM_getValue(HIDE_RULES_KEY, []),
+    restore: restoreHideRules
+  };
   function renderHideRules() {
     const rows = hideRules.map((rule) => {
       const row = document.createElement("div");
@@ -1520,14 +1577,13 @@ ${text2}`;
   var RIMWORLD_APP_ID = "294100";
   var REPLACEMENTS_SOURCE = "https://github.com/emipa606/UseThisInstead";
   var REPLACEMENTS_URL = "https://raw.githubusercontent.com/emipa606/UseThisInstead/master/replacements.json";
-  var isWorkshopId = (id) => typeof id === "string" && /^[1-9]\d*$/.test(id);
   function indexReplacements(data) {
     if (!Array.isArray(data?.rules)) throw new Error("Invalid replacement database");
     const index = /* @__PURE__ */ new Map();
     for (const rule of data.rules) {
       const old = rule?.oldWorkshopId;
       const id = rule?.newWorkshopId;
-      if (!isWorkshopId(old) || !isWorkshopId(id) || old === id) continue;
+      if (!isId(old) || !isId(id) || old === id) continue;
       let matches = index.get(old);
       if (!matches) index.set(old, matches = []);
       let match = matches.find((entry2) => entry2.id === id);
@@ -1717,17 +1773,19 @@ ${text2}`;
   };
   var SEEN_MODES = { off: { label: "Ignore Seen" }, fade: { label: "Fade Seen" }, new: { label: "Only New" } };
   var bottomCorner = (side) => ({ side, x: 20, edge: "bottom", y: 20 });
+  var isPosition = (value) => isRecord(value) && ["left", "right"].includes(value.side) && ["top", "bottom"].includes(value.edge) && [value.x, value.y].every(Number.isFinite);
+  var isCollectCount = (value) => Number.isInteger(value) && value >= 1 && value <= 50;
   var SETTINGS = {
     // The key predates the dim and only modes.
     filterEnabled: { key: "hideSubscribedItems", fallback: false },
     filterMode: { key: "filterMode", fallback: "hide", options: Object.keys(FILTER_MODES) },
     panelMode: { key: "panelMode", fallback: "wide", options: ["wide", "collapsed", "rail"] },
-    panelPosition: { key: "panelPosition", fallback: bottomCorner("left") },
+    panelPosition: { key: "panelPosition", fallback: bottomCorner("left"), valid: isPosition },
     // For collections and single items, whose main column is on the left.
-    detailsPanelPosition: { key: "detailsPanelPosition", fallback: bottomCorner("right") },
+    detailsPanelPosition: { key: "detailsPanelPosition", fallback: bottomCorner("right"), valid: isPosition },
     copyFormat: { key: "copyFormat", fallback: "ids", options: Object.keys(COPY_FORMATS) },
     copyTitles: { key: "copyTitles", fallback: false },
-    collectCount: { key: "collectPageCount", fallback: 5 },
+    collectCount: { key: "collectPageCount", fallback: 5, valid: isCollectCount },
     sortOrder: { key: "sortOrder", fallback: "page", options: Object.keys(SORTS) },
     ageFilter: { key: "ageFilter", fallback: "any", options: Object.keys(AGE_FILTERS) },
     versionMode: { key: "versionMode", fallback: "hide", options: Object.keys(VERSION_MODES) },
@@ -1735,11 +1793,14 @@ ${text2}`;
     seenMode: { key: "seenMode", fallback: "off", options: Object.keys(SEEN_MODES) },
     endlessReview: { key: "reviewEndless", fallback: false }
   };
+  function isValid({ fallback, options, valid = (value2) => typeof value2 === typeof fallback }, value) {
+    return options ? options.includes(value) : valid(value);
+  }
   function readSettings() {
     const values = {};
-    for (const [name, { key, fallback, options }] of Object.entries(SETTINGS)) {
-      const value = GM_getValue(key, fallback);
-      values[name] = !options || options.includes(value) ? value : fallback;
+    for (const [name, setting] of Object.entries(SETTINGS)) {
+      const value = GM_getValue(setting.key, setting.fallback);
+      values[name] = isValid(setting, value) ? value : setting.fallback;
     }
     if (GM_getValue(SETTINGS.panelMode.key, null) === null && GM_getValue("panelCollapsed", false))
       values.panelMode = "collapsed";
@@ -1750,6 +1811,12 @@ ${text2}`;
     settings[name] = value;
     GM_setValue(SETTINGS[name].key, value);
   }
+  function restoreSettings(saved) {
+    const names = Object.keys(SETTINGS).filter((name) => isValid(SETTINGS[name], saved[name]));
+    for (const name of names) saveSetting(name, saved[name]);
+    return names.length;
+  }
+  var settingsBackup = { accepts: isRecord, read: readSettings, restore: restoreSettings };
 
   // src/tracked-collections.js
   var TRACKED_COLLECTIONS_KEY = "trackedCollections";
@@ -1785,6 +1852,23 @@ ${text2}`;
     delete trackedCollections[id];
     saveTrackedCollections();
   }
+  function isTracked([id, collection]) {
+    if (!isId(id) || !isRecord(collection)) return false;
+    const { title, ids, savedAt } = collection;
+    return typeof title === "string" && Array.isArray(ids) && ids.every(isId) && Number.isFinite(savedAt);
+  }
+  function restoreTrackedCollections(saved) {
+    const valid = Object.entries(saved).filter(isTracked);
+    syncTrackedCollections();
+    Object.assign(trackedCollections, Object.fromEntries(valid));
+    saveTrackedCollections();
+    return valid.length;
+  }
+  var trackedCollectionsBackup = {
+    accepts: isRecord,
+    read: () => GM_getValue(TRACKED_COLLECTIONS_KEY, {}),
+    restore: restoreTrackedCollections
+  };
 
   // src/versions.js
   var VERSION_TAG_RE = /^(?:(?:build|version|v)\s*\d+(?:\.\d+)*|\d+(?:\.\d+)+)$/i;
@@ -1808,6 +1892,16 @@ ${text2}`;
     version = value;
     GM_setValue(VERSIONS_KEY, { ...GM_getValue(VERSIONS_KEY, {}), [listingApp]: version });
   }
+  function restoreVersions(saved) {
+    const valid = Object.entries(saved).filter(([appid, value]) => isId(appid) && typeof value === "string");
+    GM_setValue(VERSIONS_KEY, { ...GM_getValue(VERSIONS_KEY, {}), ...Object.fromEntries(valid) });
+    return valid.length;
+  }
+  var versionsBackup = {
+    accepts: isRecord,
+    read: () => GM_getValue(VERSIONS_KEY, {}),
+    restore: restoreVersions
+  };
   function updateKnownVersions(items) {
     const ofListingApp = items.map((item) => itemDetails.get(item.id)).filter((d) => d && isOfListingApp(d));
     knownVersions = itemVersions({ tags: ofListingApp.flatMap((d) => d.tags ?? []) }).filter(
@@ -1998,6 +2092,14 @@ ${text2}`;
     syncNotInterested();
     refreshReview();
   }
+  function restoreReview({ items, position }) {
+    syncReview();
+    if (review || !Array.isArray(items) || !items.every(isItem)) return 0;
+    if (!Number.isInteger(position) || position < 0 || position > items.length) return 0;
+    saveReview({ items: toReviewItems(items), position });
+    return 1;
+  }
+  var reviewBackup = { accepts: isRecord, read: () => GM_getValue(REVIEW_KEY, null), restore: restoreReview };
   function toReviewItems(items) {
     return items.map(({ id, title }) => ({ id, title }));
   }
@@ -3042,8 +3144,9 @@ ${text2}`;
   var seenTimers = /* @__PURE__ */ new Map();
   var unsavedSeen = /* @__PURE__ */ new Set();
   var seenSaveTimer = null;
-  function saveSeen() {
-    seenIds = new Set([.../* @__PURE__ */ new Set([...GM_getValue(SEEN_KEY, []), ...unsavedSeen])].slice(-SEEN_CAP));
+  function saveSeen(older = []) {
+    const all = /* @__PURE__ */ new Set([...older, ...GM_getValue(SEEN_KEY, []), ...unsavedSeen]);
+    seenIds = new Set([...all].slice(-SEEN_CAP));
     unsavedSeen.clear();
     GM_setValue(SEEN_KEY, [...seenIds]);
   }
@@ -3052,7 +3155,7 @@ ${text2}`;
     seenIds.add(id);
     unsavedSeen.add(id);
     clearTimeout(seenSaveTimer);
-    seenSaveTimer = setTimeout(saveSeen, 2e3);
+    seenSaveTimer = setTimeout(() => saveSeen(), 2e3);
     scheduleApplyFilter();
   }
   function watchSeen(card, item) {
@@ -3072,6 +3175,13 @@ ${text2}`;
     GM_setValue(SEEN_KEY, []);
     hooks.applyFilter();
   }
+  function restoreSeen(saved) {
+    const valid = saved.filter(isId);
+    saveSeen(valid);
+    hooks.applyFilter();
+    return valid.length;
+  }
+  var seenBackup = { accepts: Array.isArray, read: () => GM_getValue(SEEN_KEY, []), restore: restoreSeen };
   function startSeenTracking() {
     seenObserver = new IntersectionObserver(
       (entries) => {
@@ -3258,6 +3368,7 @@ ${text2}`;
     setControlLabel(railButtons.notes, ui.notesButton.textContent);
     setControlLabel(railButtons.hideRules, ui.hideRulesButton.textContent);
     setControlLabel(railButtons.collection, "Collection tools");
+    setControlLabel(railButtons.backup, "Back up and restore");
     setControlLabel(railButtons.subscriptions, ui.subsButton.textContent);
     setControlLabel(railButtons.paste, "Review a pasted list");
     railButtons.collection.style.display = IS_DETAILS_PAGE && knownItems.length > 0 ? "" : "none";
@@ -3569,8 +3680,6 @@ ${text2}`;
   // src/collection-readiness.js
   var STEAM_WORKSHOP_DATABASE = "https://github.com/RimSort/Steam-Workshop-Database";
   var COMMUNITY_RULES_DATABASE = "https://github.com/RimSort/Community-Rules-Database";
-  var isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-  var isId = (id) => typeof id === "string" && /^[1-9]\d*$/.test(id);
   var text = (value) => typeof value === "string" ? value.trim() : "";
   var packageKey = (value) => text(value).toLowerCase();
   var entry = (record, key) => record && Object.hasOwn(record, key) ? record[key] : void 0;
@@ -3760,6 +3869,84 @@ ${text2}`;
     body.append(profileText, profileFile, controls, profileStatus);
     profileDialog.append(body);
     return profileDialog;
+  }
+
+  // src/backup.js
+  var FORMAT = "steam-workshop-helper-backup";
+  var VERSION = 1;
+  var PARTS = [
+    ["settings", "settings", settingsBackup],
+    ["gameVersions", "game versions", versionsBackup],
+    ["notes", "notes", notesBackup],
+    ["hideRules", "hide rules", hideRulesBackup],
+    ["notInterested", "not interested", notInterestedBackup],
+    ["seen", "seen items", seenBackup],
+    ["trackedCollections", "tracked collections", trackedCollectionsBackup],
+    ["snapshots", "subscription snapshots", snapshotsBackup],
+    ["updateTimes", "What Changed baseline", updateTimesBackup],
+    ["activeProfile", "active mod list", activeProfileBackup],
+    ["review", "unfinished review", reviewBackup]
+  ];
+  function createBackup() {
+    const parts = PARTS.map(([name, , part]) => [name, part.read()]);
+    return { format: FORMAT, version: VERSION, savedAt: (/* @__PURE__ */ new Date()).toISOString(), ...Object.fromEntries(parts) };
+  }
+  function restoreBackup(data) {
+    if (data?.format !== FORMAT || data.version !== VERSION) return null;
+    return PARTS.filter(([name, , part]) => part.accepts(data[name])).map(([name, label, part]) => [label, part.restore(data[name])]).filter(([, count]) => count > 0);
+  }
+
+  // src/backup-dialog.js
+  var backupDialog = null;
+  var backupStatus = null;
+  var reloadButton = null;
+  var EXPLANATION = "A backup holds your settings, notes, hide rules, not-interested and seen items, tracked collections, subscription snapshots, What Changed baseline, imported mod list and unfinished review. Restoring adds it to what is stored here; where both have an entry, the backup’s is used. Your subscribed list is not included: load it from Steam.";
+  function showStatus(text2, restored = false) {
+    setText(backupStatus, text2);
+    reloadButton.hidden = !restored;
+  }
+  function saveBackup() {
+    const backup = createBackup();
+    downloadJson(`steam-workshop-helper-${backup.savedAt.slice(0, 10)}.json`, backup);
+    showStatus("Backup saved to your downloads.");
+  }
+  async function chooseBackup() {
+    const restored = restoreBackup(await pickJsonFile());
+    if (!restored) {
+      showStatus("This is not a Steam Workshop Helper backup; nothing was changed.");
+      return;
+    }
+    if (restored.length === 0) {
+      showStatus("The backup holds nothing to restore; nothing was changed.");
+      return;
+    }
+    const counts = restored.map(([label, count]) => `${label}: ${count}`).join(", ");
+    showStatus(`Restored ${counts}. Reload open Workshop pages to use the restored settings.`, true);
+  }
+  function openBackup() {
+    showStatus("");
+    backupDialog.showModal();
+  }
+  function createBackupDialog() {
+    backupDialog = makeDialog("backup-dialog", "Back Up & Restore", "Close the backup").dialog;
+    const body = document.createElement("div");
+    body.className = "swh-dialog-body";
+    const explanation = document.createElement("div");
+    explanation.textContent = EXPLANATION;
+    backupStatus = document.createElement("div");
+    backupStatus.id = "hide-subscribed-backup-status";
+    backupStatus.setAttribute("role", "status");
+    body.append(explanation, backupStatus);
+    const actions = document.createElement("div");
+    actions.className = "swh-dialog-row";
+    reloadButton = makeDialogButton("backup-reload", "Reload Page", () => location.reload());
+    actions.append(
+      makeDialogButton("backup-save", "Save Backup", saveBackup),
+      makeDialogButton("backup-restore", "Restore Backup", chooseBackup),
+      reloadButton
+    );
+    backupDialog.append(body, actions);
+    return backupDialog;
   }
 
   // src/collection-readiness-view.js
@@ -4188,9 +4375,7 @@ ${text2}`;
   // src/list-actions.js
   function changeCollectCount(value) {
     const count = Math.round(Number(value));
-    if (count >= 1 && count <= 50) {
-      saveSetting("collectCount", count);
-    }
+    if (isCollectCount(count)) saveSetting("collectCount", count);
     if (ui.collectCountInput) ui.collectCountInput.value = settings.collectCount;
     if (ui.railCollectInput) ui.railCollectInput.value = settings.collectCount;
     updateCollectButtons();
@@ -4961,6 +5146,7 @@ ${text2}`;
       makeRailButton("copyConfig", "format", (event) => openConfig(event.currentTarget, "copy")),
       makeRailButton("managerExport", "mod", () => ui.managerExportButton.click()),
       makeRailButton("activeProfile", "import", () => ui.activeProfileButton.click()),
+      makeRailButton("backup", "backup", openBackup),
       makeRailButton("viewConfig", "sort", (event) => openConfig(event.currentTarget, "view")),
       makeRailButton("collectConfig", "pages", (event) => openConfig(event.currentTarget, "pages"))
     );
@@ -5945,6 +6131,12 @@ ${text2}`;
       openActiveProfile
     );
     ui.activeProfileButton.textContent = "Import Active List";
+    const backupButton = makeListButton(
+      "backup",
+      "Save your settings, notes, rules and lists to a file, or restore them",
+      openBackup
+    );
+    backupButton.textContent = "Back Up & Restore";
     return [
       ui.notInterestedButton,
       ui.compareButton,
@@ -5953,7 +6145,8 @@ ${text2}`;
       ui.subsButton,
       ui.collectionButton,
       ui.managerExportButton,
-      ui.activeProfileButton
+      ui.activeProfileButton,
+      backupButton
     ];
   }
   function createCopyRow() {
@@ -6172,6 +6365,7 @@ ${text2}`;
       createSubscriptionsDialog(),
       createManagerExportDialog(),
       createActiveProfileDialog(),
+      createBackupDialog(),
       style
     );
     document.body.appendChild(ui.panel);

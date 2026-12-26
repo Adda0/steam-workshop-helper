@@ -1,4 +1,5 @@
 import { createActiveProfileDialog, openActiveProfile } from './active-profile-dialog.js';
+import { createBackupDialog, openBackup } from './backup-dialog.js';
 import { subscribeToListedItems } from './bulk-subscribe.js';
 import { collectPages, forgetCollected } from './collect.js';
 import { createCollectionDialog, openCollection } from './collection-tools.js';
@@ -238,6 +239,12 @@ function createToolButtons() {
 		openActiveProfile,
 	);
 	ui.activeProfileButton.textContent = 'Import Active List';
+	const backupButton = makeListButton(
+		'backup',
+		'Save your settings, notes, rules and lists to a file, or restore them',
+		openBackup,
+	);
+	backupButton.textContent = 'Back Up & Restore';
 	return [
 		ui.notInterestedButton,
 		ui.compareButton,
@@ -247,6 +254,7 @@ function createToolButtons() {
 		ui.collectionButton,
 		ui.managerExportButton,
 		ui.activeProfileButton,
+		backupButton,
 	];
 }
 
@@ -484,6 +492,7 @@ export function createFloatingPanel() {
 		createSubscriptionsDialog(),
 		createManagerExportDialog(),
 		createActiveProfileDialog(),
+		createBackupDialog(),
 		style,
 	);
 	document.body.appendChild(ui.panel);

@@ -1,3 +1,4 @@
+import { openBackup } from './backup-dialog.js';
 import { subscribeToListedItems } from './bulk-subscribe.js';
 import { collectedPages, collectPages, forgetCollected } from './collect.js';
 import { openCollection } from './collection-tools.js';
@@ -226,6 +227,7 @@ export function createRailPanel() {
 		makeRailButton('copyConfig', 'format', (event) => openConfig(event.currentTarget, 'copy')),
 		makeRailButton('managerExport', 'mod', () => ui.managerExportButton.click()),
 		makeRailButton('activeProfile', 'import', () => ui.activeProfileButton.click()),
+		makeRailButton('backup', 'backup', openBackup),
 		makeRailButton('viewConfig', 'sort', (event) => openConfig(event.currentTarget, 'view')),
 		makeRailButton('collectConfig', 'pages', (event) => openConfig(event.currentTarget, 'pages')),
 	);

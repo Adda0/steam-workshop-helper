@@ -146,6 +146,14 @@ preview it on its own, or mark it **Not interested** without starting a review.
 - **Conflict Hint** is a badge on cards whose description warns about incompatibility; hover it for the sentence.
   It never hides anything.
 
+## Backup
+
+**Back Up & Restore** saves what the script remembers to one JSON file: settings, notes, hide rules, not-interested and
+seen items, tracked collections, subscription snapshots, the **What Changed?** baseline, the imported mod list and an
+unfinished review. Restoring adds the file to what is already stored; where both have an entry, the backup's is used,
+except that a review already going on stays. Invalid entries are skipped. The subscribed list is not included: an
+outdated copy would hide items you are not subscribed to, so load it from Steam again.
+
 ## Collection tools
 
 On a collection page, **Collection** opens a dialog that shows how much of the collection you already have,

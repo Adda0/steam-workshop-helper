@@ -1,3 +1,4 @@
+import { isId } from './checks.js';
 import { hooks } from './hooks.js';
 
 // Items hidden everywhere until restored: ID -> title, oldest first.
@@ -22,3 +23,18 @@ export function setNotInterested({ id, title }, rejected) {
 	hooks.applyFilter();
 	hooks.updatePreview();
 }
+
+function restoreNotInterested(saved) {
+	const valid = saved.filter((entry) => Array.isArray(entry) && isId(entry[0]) && typeof entry[1] === 'string');
+	syncNotInterested();
+	for (const [id, title] of valid) notInterested.set(id, title);
+	GM_setValue(NOT_INTERESTED_KEY, [...notInterested]);
+	hooks.applyFilter();
+	return valid.length;
+}
+
+export const notInterestedBackup = {
+	accepts: Array.isArray,
+	read: () => GM_getValue(NOT_INTERESTED_KEY, []),
+	restore: restoreNotInterested,
+};

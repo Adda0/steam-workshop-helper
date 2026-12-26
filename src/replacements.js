@@ -1,9 +1,9 @@
+import { isId } from './checks.js';
 import { publicDataset } from './public-data.js';
 
 export const RIMWORLD_APP_ID = '294100';
 export const REPLACEMENTS_SOURCE = 'https://github.com/emipa606/UseThisInstead';
 const REPLACEMENTS_URL = 'https://raw.githubusercontent.com/emipa606/UseThisInstead/master/replacements.json';
-const isWorkshopId = (id) => typeof id === 'string' && /^[1-9]\d*$/.test(id);
 
 export function indexReplacements(data) {
 	if (!Array.isArray(data?.rules)) throw new Error('Invalid replacement database');
@@ -11,7 +11,7 @@ export function indexReplacements(data) {
 	for (const rule of data.rules) {
 		const old = rule?.oldWorkshopId;
 		const id = rule?.newWorkshopId;
-		if (!isWorkshopId(old) || !isWorkshopId(id) || old === id) continue;
+		if (!isId(old) || !isId(id) || old === id) continue;
 		let matches = index.get(old);
 		if (!matches) index.set(old, (matches = []));
 		let match = matches.find((entry) => entry.id === id);
