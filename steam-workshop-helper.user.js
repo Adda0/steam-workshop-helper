@@ -5282,7 +5282,7 @@ ${text2}`;
 			#hide-subscribed-preview-screenshots:hover {
 				color: #67c1f5;
 			}
-			#hide-subscribed-preview-shots {
+			#hide-subscribed-preview-shots:not([hidden]) {
 				display: flex;
 				flex-wrap: wrap;
 				justify-content: center;
