@@ -4,7 +4,7 @@ import { HOST, itemUrl, NOW } from './steam-fixture.mjs';
 // through every feature; browser.mjs reports steps that no longer work.
 const id$ = (name) => `document.getElementById('hide-subscribed-${name}')`;
 export const click = (name) => [`click ${name}`, `(${id$(name)}).click()`];
-const set = (name, value) => [
+export const set = (name, value) => [
 	`set ${name}=${value}`,
 	`{const e=${id$(name)}; if (e.type==='checkbox') e.checked=${JSON.stringify(value)}; else e.value=${JSON.stringify(value)}; e.dispatchEvent(new Event('change',{bubbles:true})); e.dispatchEvent(new Event('input',{bubbles:true}));}`,
 ];

@@ -20,6 +20,12 @@ export const VERSION_MODES = {
 	dim: { label: 'Dim Others' },
 	badge: { label: 'Badge Others' },
 };
+export const BACKUP_PERIODS = {
+	off: { label: 'Never', days: 0 },
+	day: { label: 'Every Day', days: 1 },
+	week: { label: 'Every Week', days: 7 },
+	month: { label: 'Every Month', days: 30 },
+};
 export const SEEN_MODES = { off: { label: 'Ignore Seen' }, fade: { label: 'Fade Seen' }, new: { label: 'Only New' } };
 
 // Positions are distances from the edges the panel is closest to.
@@ -52,6 +58,7 @@ const SETTINGS = {
 	cardInfo: { key: 'cardInfo', fallback: false },
 	seenMode: { key: 'seenMode', fallback: 'off', options: Object.keys(SEEN_MODES) },
 	endlessReview: { key: 'reviewEndless', fallback: false },
+	autoBackupFile: { key: 'autoBackupFile', fallback: 'off', options: Object.keys(BACKUP_PERIODS) },
 	pasteSkipSubscribed: { key: 'pasteSkipSubscribed', fallback: true },
 };
 

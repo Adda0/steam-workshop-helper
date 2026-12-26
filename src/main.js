@@ -1,3 +1,4 @@
+import { runAutoBackups } from './auto-backup.js';
 import { applyFilter } from './filter-pass.js';
 import { hooks, scheduleApplyFilter } from './hooks.js';
 import { log } from './log.js';
@@ -19,8 +20,11 @@ function init() {
 	createFloatingPanel();
 	startSeenTracking();
 	applyFilter();
+	runAutoBackups();
 	document.addEventListener('visibilitychange', () => {
-		if (!document.hidden) syncReview();
+		if (document.hidden) return;
+		syncReview();
+		runAutoBackups();
 	});
 
 	const observer = new MutationObserver((mutations) => {

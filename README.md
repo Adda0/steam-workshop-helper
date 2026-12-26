@@ -154,6 +154,9 @@ unfinished review. Restoring adds the file to what is already stored; where both
 except that a review already going on stays. Invalid entries are skipped. The subscribed list is not included: an
 outdated copy would hide items you are not subscribed to, so load it from Steam again.
 
+**Automatic Backup** in the same dialog saves such a file to your downloads every day, week or month. It runs when you
+visit a Workshop page and the last file is old enough. A browser set to ask where to save each file asks every time.
+
 ## Collection tools
 
 On a collection page, **Collection** opens a dialog that shows how much of the collection you already have,

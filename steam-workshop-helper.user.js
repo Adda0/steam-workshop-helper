@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.30.0
+// @version      2.31.0
 // @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, review one by one, copy or subscribe to listed items across pages; copy Web API details, show them on cards and sort/filter by them, game version included; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -26,119 +26,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 (() => {
-  // src/steam-requests.js
-  var COLLECTION_API_URL = "https://api.steampowered.com/ISteamRemoteStorage/GetCollectionDetails/v1/";
-  function fetchCollectionIds(id, { strict = false } = {}) {
-    return fetchCollectionChildren(id, strict, 0);
-  }
-  async function fetchCollectionChildren(id, strict, depth) {
-    const body = new URLSearchParams({ collectioncount: "1", "publishedfileids[0]": id });
-    const response = await fetch(COLLECTION_API_URL, { method: "POST", body });
-    if (!response.ok) throw new Error(`GetCollectionDetails answered HTTP ${response.status}`);
-    const data = await response.json();
-    const collection = data.response?.collectiondetails?.[0];
-    if (strict && (collection?.result !== 1 || !Array.isArray(collection.children)))
-      throw new Error("Steam did not return this collection");
-    const ids = [];
-    for (const child of collection?.children ?? []) {
-      if (strict && (typeof child?.publishedfileid !== "string" || !/^[1-9]\d*$/.test(child.publishedfileid) || !Number.isInteger(child.filetype)))
-        throw new Error("Steam returned an incomplete collection item");
-      if (child.filetype === 2 && depth < 3)
-        ids.push(...await fetchCollectionChildren(child.publishedfileid, strict, depth + 1));
-      else if (strict && child.filetype === 2) throw new Error("Steam collection nesting limit reached");
-      else ids.push(child.publishedfileid);
-    }
-    return [...new Set(ids)];
-  }
-  async function fetchChangelog(id) {
-    const response = await fetch(`https://steamcommunity.com/sharedfiles/filedetails/changelog/${id}`);
-    if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
-    const doc = new DOMParser().parseFromString(await response.text(), "text/html");
-    return [...doc.querySelectorAll(".changeLogCtn")].slice(0, 3).map((entry2) => {
-      const date2 = entry2.querySelector(".headline")?.textContent.trim() || "";
-      const text2 = entry2.querySelector("p")?.textContent.trim() || entry2.textContent.trim();
-      return `${date2}
-${text2}`;
-    });
-  }
-  function saysLoggedOut(script) {
-    return /\bg_steamID\s*=\s*false\b/.test(script);
-  }
-  var loggedOut;
-  function isLoggedOut() {
-    loggedOut ??= [...document.scripts].some((script) => saysLoggedOut(script.textContent));
-    return loggedOut || document.querySelector('header a[href^="/login/"]') !== null;
-  }
-  function steamSessionId() {
-    const cookie = /(?:^|;\s*)sessionid=([a-z0-9]+)(?:;|$)/.exec(document.cookie);
-    if (cookie) return cookie[1];
-    for (const script of document.scripts) {
-      const match = /\bg_sessionID\s*=\s*"([0-9a-f]+)"/.exec(script.textContent);
-      if (match) return match[1];
-    }
-    return null;
-  }
-  var SteamBlockedError = class extends Error {
-  };
-  var ItemRefusedError = class extends Error {
-  };
-  var LOGGED_OUT = [401, 21];
-  var RATE_LIMITED = [429, 84];
-  function checkBlocked(code) {
-    if (LOGGED_OUT.includes(code)) throw new SteamBlockedError("log into Steam again, then retry");
-    if (RATE_LIMITED.includes(code)) throw new SteamBlockedError("Steam limits your requests, retry later");
-  }
-  async function changeSubscription(action, item, sessionid, fields = {}) {
-    if (!item.appid) throw new ItemRefusedError("item has no app ID");
-    if (!sessionid) throw new SteamBlockedError("Steam session not found");
-    const response = await fetch(`https://steamcommunity.com/sharedfiles/${action}`, {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ id: item.id, appid: item.appid, ...fields, sessionid })
-    });
-    checkBlocked(response.status);
-    if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
-    const { success } = await response.json();
-    checkBlocked(Number(success));
-    if (Number(success) !== 1) throw new ItemRefusedError(`Steam answered success ${success}`);
-  }
-  function requestSubscribe(item, sessionid, includeDependencies = false) {
-    const fields = { include_dependencies: String(includeDependencies) };
-    return changeSubscription("subscribe", item, sessionid, fields);
-  }
-  function requestUnsubscribe(item, sessionid) {
-    return changeSubscription("unsubscribe", item, sessionid);
-  }
-
-  // src/bulk-run.js
-  var FAILURES_IN_ROW = 5;
-  async function changeInBulk(items, change, { onProgress, onChanged, isAbandoned = () => false }) {
-    const changed = [];
-    const failed = [];
-    let failuresInRow = 0;
-    let position = 0;
-    let stoppedBy = null;
-    for (const item of items) {
-      onProgress(++position);
-      try {
-        await change(item);
-        failuresInRow = 0;
-        changed.push(item);
-        if (!isAbandoned()) onChanged(item);
-      } catch (error) {
-        console.error(`[HideSubscribed] changing the subscription to ${item.id} failed:`, error);
-        failed.push(item);
-        failuresInRow = error instanceof ItemRefusedError ? 0 : failuresInRow + 1;
-        if (error instanceof SteamBlockedError || failuresInRow === FAILURES_IN_ROW) stoppedBy = error;
-      }
-      if (stoppedBy || isAbandoned()) break;
-    }
-    return { changed, failed, left: items.slice(position), error: stoppedBy };
-  }
-  function bulkSummary(verb, { changed, failed, left, error }) {
-    return `${verb} ${changed.length}${failed.length > 0 ? `, ${failed.length} failed` : ""}.` + (error && left.length > 0 ? ` Stopped with ${left.length} left: ${error.message}.` : "");
-  }
+  // src/checks.js
+  var isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  var isId = (id) => typeof id === "string" && /^[1-9]\d*$/.test(id);
+  var isItem = (item) => isRecord(item) && isId(item.id) && typeof item.title === "string";
 
   // src/hooks.js
   var nothing = () => {
@@ -163,123 +54,90 @@ ${text2}`;
     });
   }
 
-  // src/cards.js
-  var ITEM_LINK_SELECTOR = 'a[href*="/sharedfiles/filedetails/"]:not(.bb_link)';
-  var CHECK_ICON_SELECTOR = "svg.SVGIcon_Check";
-  var LEGACY_SUBSCRIBED_SELECTOR = ".user_action_history_icon.subscribed";
-  var COLLECTION_SUBSCRIBED_SELECTOR = ".general_btn.subscribe.toggled";
-  var ITEM_ID_RE = /\/sharedfiles\/filedetails\/\?id=(\d+)/;
-  var MULTI = /* @__PURE__ */ Symbol("multiple items");
-  function itemId(anchor) {
-    const match = ITEM_ID_RE.exec(anchor.getAttribute("href") || "");
-    return match ? match[1] : null;
+  // src/active-profile.js
+  var PROFILE_KEY = "activeProfile";
+  var activeProfile = GM_getValue(PROFILE_KEY, null);
+  var activeWorkshopIds = new Set(activeProfile?.workshopIds ?? []);
+  var activePackageMatches = new Set(activeProfile?.matchedIds ?? []);
+  function setActiveProfile(profile) {
+    activeProfile = profile;
+    activeWorkshopIds = new Set(profile?.workshopIds ?? []);
+    activePackageMatches = new Set(profile?.matchedIds ?? []);
+    GM_setValue(PROFILE_KEY, profile);
+    hooks.applyFilter();
+    hooks.updateReviewButtons();
   }
-  function cardTitle(card) {
-    for (const link of card.querySelectorAll(ITEM_LINK_SELECTOR)) {
-      const text2 = link.textContent.trim() || link.querySelector("img[alt]")?.alt.trim();
-      if (text2) return text2.replace(/\s+/g, " ");
+  function matchActivePackages(database) {
+    if (!database || !activeProfile) return activePackageMatches = /* @__PURE__ */ new Set();
+    const wanted = new Set(activeProfile.packageIds);
+    const matchedIds = [];
+    for (const [id, mod] of Object.entries(database)) {
+      const pkg = String(mod?.packageId ?? mod?.packageid ?? "").toLowerCase();
+      if (pkg && wanted.has(pkg)) matchedIds.push(id);
     }
-    return "";
+    setActiveProfile({ ...activeProfile, matchedIds });
+    return activePackageMatches;
   }
-  function findCards(doc = document) {
-    const anchors = [];
-    const coverage = /* @__PURE__ */ new Map();
-    for (const anchor of doc.querySelectorAll(ITEM_LINK_SELECTOR)) {
-      const id = itemId(anchor);
-      if (!id) continue;
-      anchors.push([anchor, id]);
-      for (let el = anchor.parentElement; el && el !== doc.body; el = el.parentElement) {
-        const seen = coverage.get(el);
-        if (seen === void 0) coverage.set(el, id);
-        else if (seen !== id) coverage.set(el, MULTI);
+  var isTextList = (value) => Array.isArray(value) && value.every((entry2) => typeof entry2 === "string");
+  function restoreActiveProfile({ at, packageIds, workshopIds, matchedIds = [] }) {
+    if (!Number.isFinite(at) || ![packageIds, workshopIds, matchedIds].every(isTextList)) return 0;
+    setActiveProfile({ at, packageIds, workshopIds, matchedIds });
+    return 1;
+  }
+  var activeProfileBackup = {
+    accepts: isRecord,
+    read: () => GM_getValue(PROFILE_KEY, null),
+    restore: restoreActiveProfile
+  };
+  var PACKAGE_ID = /^[a-z0-9][a-z0-9._-]*\.[a-z0-9._-]+$/i;
+  function packageIdToken(token) {
+    const value = token.trim().toLowerCase();
+    return PACKAGE_ID.test(value) && /[a-z]/i.test(value) ? value : null;
+  }
+  function addIds(result, ids) {
+    for (const id of ids) {
+      const pkg = packageIdToken(id);
+      if (pkg) result.packageIds.add(pkg);
+    }
+  }
+  function parseActiveList(text2) {
+    const result = { packageIds: /* @__PURE__ */ new Set(), workshopIds: /* @__PURE__ */ new Set() };
+    const trimmed = text2.trim();
+    if (!trimmed) return result;
+    if (trimmed.startsWith("{")) {
+      try {
+        const json = JSON.parse(trimmed);
+        const mods = json?.activeMods ?? json?.ModsConfigData?.activeMods;
+        const entries = Array.isArray(mods) ? mods : mods?.li ?? [];
+        if (Array.isArray(entries))
+          addIds(
+            result,
+            entries.map((entry2) => String(entry2))
+          );
+        return result;
+      } catch {
+        return result;
       }
     }
-    const groups = /* @__PURE__ */ new Map();
-    for (const [anchor] of anchors) {
-      let card = null;
-      for (let el = anchor.parentElement; el && el !== doc.body; el = el.parentElement) {
-        if (coverage.get(el) === MULTI) break;
-        card = el;
-      }
-      if (!card || !card.parentElement || coverage.get(card.parentElement) !== MULTI) continue;
-      let siblings = groups.get(card.parentElement);
-      if (!siblings) groups.set(card.parentElement, siblings = /* @__PURE__ */ new Set());
-      siblings.add(card);
+    for (const match of trimmed.matchAll(/packageid\s*:\s*([a-z0-9._-]+)/gi)) {
+      const pkg = packageIdToken(match[1]);
+      if (pkg) result.packageIds.add(pkg);
     }
-    const cards = [];
-    for (const siblings of groups.values()) {
-      if (siblings.size < 2) continue;
-      for (const card of siblings) cards.push(card);
+    for (const match of trimmed.matchAll(/\[([a-z0-9._-]+\.[a-z0-9._-]+)\]/gi)) {
+      const pkg = packageIdToken(match[1]);
+      if (pkg) result.packageIds.add(pkg);
     }
-    return cards;
-  }
-  function isNeutralBadge(color) {
-    const match = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)\s*(?:[,/]\s*([\d.]+))?/.exec(color || "");
-    if (!match) return false;
-    const alpha = match[4] === void 0 ? 1 : parseFloat(match[4]);
-    if (!(alpha > 0.5)) return false;
-    const rgb = [+match[1], +match[2], +match[3]];
-    const max = Math.max(...rgb);
-    return max <= 110 && max - Math.min(...rgb) <= 24;
-  }
-  function subscribedBadges(card) {
-    const view = card.ownerDocument.defaultView;
-    return [...card.querySelectorAll(CHECK_ICON_SELECTOR)].map((icon2) => icon2.parentElement).filter((badge) => badge && isNeutralBadge(view.getComputedStyle(badge).backgroundColor));
-  }
-  function isSubscribed(card) {
-    const view = card.ownerDocument.defaultView;
-    if (subscribedBadges(card).some((badge) => badge.style.display !== "none")) return true;
-    for (const icon2 of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR)) {
-      if (view.getComputedStyle(icon2).display !== "none") return true;
+    for (const match of trimmed.matchAll(/<li>\s*([^<]+?)\s*<\/li>/gi)) {
+      const pkg = packageIdToken(match[1]);
+      if (pkg) result.packageIds.add(pkg);
     }
-    return card.querySelector(COLLECTION_SUBSCRIBED_SELECTOR) !== null;
-  }
-  function sortCards(items, cardById) {
-    const groups = /* @__PURE__ */ new Map();
-    for (const item of items) {
-      const card = cardById.get(item.id);
-      if (!card || !card.parentElement) continue;
-      let group = groups.get(card.parentElement);
-      if (!group) groups.set(card.parentElement, group = []);
-      group.push(card);
+    for (const line of trimmed.split(/\r?\n/)) {
+      const pkg = packageIdToken(line);
+      if (pkg) result.packageIds.add(pkg);
     }
-    for (const [parent, group] of groups) {
-      const members = new Set(group);
-      const current = [...parent.children].filter((child) => members.has(child));
-      if (current.every((card, index) => card === group[index])) continue;
-      for (const card of group) parent.appendChild(card);
-    }
+    for (const match of trimmed.matchAll(/filedetails\/\?id=(\d+)/g)) result.workshopIds.add(match[1]);
+    return result;
   }
-
-  // src/page.js
-  function pageAppId() {
-    const fromQuery = new URLSearchParams(location.search).get("appid");
-    if (fromQuery && fromQuery !== "0") return fromQuery;
-    const fromPath = /^\/app\/(\d+)\//.exec(location.pathname);
-    if (fromPath) return fromPath[1];
-    return document.querySelector("[data-appid]")?.dataset.appid ?? null;
-  }
-  function listingKey() {
-    const url = new URL(location.href);
-    url.searchParams.delete("p");
-    url.hash = "";
-    return url.href;
-  }
-  var IS_USER_LIST = /\/myworkshopfiles/.test(location.pathname);
-  var IS_PAGED_LIST = /^\/workshop\/browse\/|\/myworkshopfiles/.test(location.pathname);
-  var IS_DETAILS_PAGE = /\/filedetails\/?$/.test(location.pathname);
-  var ITEM_SUBSCRIBE_SELECTOR = "#SubscribeItemBtn";
-  function showPageSubscribed(id, subscribed) {
-    if (!IS_DETAILS_PAGE || new URLSearchParams(location.search).get("id") !== id) return;
-    document.querySelector(ITEM_SUBSCRIBE_SELECTOR)?.classList.toggle("toggled", subscribed);
-    document.getElementById("SubscribeItemOptionAdd")?.classList.toggle("selected", !subscribed);
-    document.getElementById("SubscribeItemOptionSubscribed")?.classList.toggle("selected", subscribed);
-  }
-
-  // src/checks.js
-  var isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-  var isId = (id) => typeof id === "string" && /^[1-9]\d*$/.test(id);
-  var isItem = (item) => isRecord(item) && isId(item.id) && typeof item.title === "string";
 
   // src/steam.js
   var ITEM_URL_PREFIX = "https://steamcommunity.com/sharedfiles/filedetails/?id=";
@@ -348,340 +206,6 @@ ${text2}`;
       }
       report2(`Fetching Details ${Math.min(start + batch.length, missing.length)}/${missing.length}`);
     }
-  }
-
-  // src/subscription-store.js
-  var SUBS_KEY = "mySubscriptions";
-  var mySubs = GM_getValue(SUBS_KEY, null);
-  var savedIds = new Set(mySubs?.items.map(({ id }) => id));
-  var UPDATES_KEY = "subscriptionUpdateTimes";
-  var readUpdateTimes = () => GM_getValue(UPDATES_KEY, {});
-  var SNAPSHOTS_KEY = "subscriptionSnapshots";
-  var readSnapshots = () => GM_getValue(SNAPSHOTS_KEY, {});
-  var noticedIds = /* @__PURE__ */ new Set();
-  function useSubscriptions(subs) {
-    mySubs = subs;
-    savedIds = new Set(subs?.items.map(({ id }) => id));
-  }
-  function syncSubscriptions() {
-    useSubscriptions(GM_getValue(SUBS_KEY, null));
-  }
-  function saveSubscriptions(subs) {
-    useSubscriptions(subs);
-    GM_setValue(SUBS_KEY, mySubs);
-    hooks.updateReviewButtons();
-  }
-  function appendSubscriptions(items) {
-    syncSubscriptions();
-    const added = items.filter(({ id }) => !savedIds.has(id));
-    if (added.length === 0) return false;
-    saveSubscriptions({
-      fetchedAt: mySubs?.fetchedAt ?? null,
-      items: [
-        ...mySubs?.items ?? [],
-        ...added.map(({ id, title, appid }) => ({ id, title: title || id, appid: String(appid ?? "") }))
-      ]
-    });
-    return true;
-  }
-  function replaceSubscriptions(items, before = savedIds) {
-    syncSubscriptions();
-    const loaded = new Set(items.map(({ id }) => id));
-    const added = (mySubs?.items ?? []).filter(({ id }) => !before.has(id) && !loaded.has(id));
-    saveSubscriptions({ fetchedAt: Date.now(), items: [...items, ...added] });
-    hooks.applyFilter();
-  }
-  function addSubscriptions(items) {
-    if (appendSubscriptions(items)) hooks.applyFilter();
-  }
-  function noticeSubscriptions(items) {
-    const fresh = items.filter(({ id }) => !noticedIds.has(id));
-    for (const { id } of fresh) noticedIds.add(id);
-    const unsaved = fresh.filter(({ id }) => !savedIds.has(id));
-    if (unsaved.length > 0) appendSubscriptions(unsaved);
-  }
-  function removeSubscription(id) {
-    syncSubscriptions();
-    if (!savedIds.has(id)) return;
-    saveSubscriptions({ ...mySubs, items: mySubs.items.filter((item) => item.id !== id) });
-    hooks.applyFilter();
-  }
-  function isSavedSubscription(id) {
-    return savedIds.has(id);
-  }
-  function availableSubscriptions() {
-    return mySubs.items.filter((item) => itemSummaries.get(item.id));
-  }
-  function cleanupItems(appid) {
-    const updated = ({ id }) => itemSummaries.get(id).time_updated;
-    return availableSubscriptions().filter(({ id }) => !appid || String(itemSummaries.get(id).consumer_app_id) === appid).sort((a, b) => updated(a) - updated(b)).map(({ id, title }) => ({ id, title, cleanup: true }));
-  }
-  function vanishedSubscriptions() {
-    const missing = mySubs.items.filter((item) => !itemSummaries.get(item.id));
-    return {
-      gone: missing.filter(({ id }) => goneIds.has(id)),
-      unanswered: missing.filter(({ id }) => !goneIds.has(id))
-    };
-  }
-  function markVersionsSeen(items) {
-    const updateTimes = readUpdateTimes();
-    for (const { id } of items) updateTimes[id] = itemSummaries.get(id).time_updated;
-    GM_setValue(UPDATES_KEY, updateTimes);
-  }
-  function checkForUpdates(items) {
-    const updateTimes = readUpdateTimes();
-    const fresh = items.filter(({ id }) => updateTimes[id] === void 0);
-    if (fresh.length > 0) markVersionsSeen(fresh);
-    if (fresh.length === items.length) return null;
-    return items.filter(({ id }) => itemSummaries.get(id).time_updated > updateTimes[id]);
-  }
-  function freeSnapshotName() {
-    const snapshots = readSnapshots();
-    let number = Object.keys(snapshots).length + 1;
-    while (Object.hasOwn(snapshots, `Snapshot ${number}`)) number++;
-    return `Snapshot ${number}`;
-  }
-  function saveSnapshot(name) {
-    GM_setValue(SNAPSHOTS_KEY, { ...readSnapshots(), [name]: { at: Date.now(), items: mySubs.items } });
-  }
-  function deleteSnapshot(name) {
-    const snapshots = readSnapshots();
-    delete snapshots[name];
-    GM_setValue(SNAPSHOTS_KEY, snapshots);
-  }
-  function compareWithSnapshot({ items }) {
-    const current = new Set(mySubs.items.map(({ id }) => id));
-    const before = new Set(items.map(({ id }) => id));
-    return {
-      added: mySubs.items.filter(({ id }) => !before.has(id)),
-      missing: items.filter(({ id }) => !current.has(id))
-    };
-  }
-  function restoreEntries(key, read, saved, valid) {
-    const entries = Object.entries(saved).filter(valid);
-    GM_setValue(key, { ...read(), ...Object.fromEntries(entries) });
-    return entries.length;
-  }
-  var isSnapshot = ([, value]) => isRecord(value) && Number.isFinite(value.at) && Array.isArray(value.items) && value.items.every(isItem);
-  var snapshotsBackup = {
-    accepts: isRecord,
-    read: readSnapshots,
-    restore: (saved) => restoreEntries(SNAPSHOTS_KEY, readSnapshots, saved, isSnapshot)
-  };
-  var updateTimesBackup = {
-    accepts: isRecord,
-    read: readUpdateTimes,
-    restore: (saved) => restoreEntries(UPDATES_KEY, readUpdateTimes, saved, ([id, time]) => isId(id) && Number.isFinite(time))
-  };
-
-  // src/listing.js
-  var collected = /* @__PURE__ */ new Map();
-  var listedItems = [];
-  var knownItems = [];
-  var subscribedItemIds = /* @__PURE__ */ new Set();
-  var cardsById = /* @__PURE__ */ new Map();
-  function setKnownItems(items, cards) {
-    knownItems = items;
-    cardsById = cards;
-  }
-  function setListedItems(items) {
-    listedItems = items;
-  }
-  function isRemembered(id) {
-    return subscribedItemIds.has(id) || isSavedSubscription(id);
-  }
-  function cardItem(card, appid) {
-    const link = card.querySelector(ITEM_LINK_SELECTOR);
-    const id = link && itemId(link);
-    return {
-      id,
-      // User workshop lists can mix apps; their cards carry their own.
-      appid: card.querySelector("[data-appid]")?.dataset.appid ?? appid,
-      title: cardTitle(card),
-      subscribed: isSubscribed(card) || isRemembered(id)
-    };
-  }
-  function isKnownSubscribed(id) {
-    const card = cardsById.get(id);
-    return isRemembered(id) || Boolean(collected.get(id)?.subscribed || card && isSubscribed(card));
-  }
-  function markItemSubscribed(item, subscribed = true) {
-    if (subscribed) subscribedItemIds.add(item.id);
-    else subscribedItemIds.delete(item.id);
-    const collectedItem = collected.get(item.id);
-    if (collectedItem) collected.set(item.id, { ...collectedItem, subscribed });
-    showPageSubscribed(item.id, subscribed);
-    const card = cardsById.get(item.id);
-    if (!card) return;
-    for (const badge of subscribedBadges(card)) badge.style.display = subscribed ? "" : "none";
-    for (const icon2 of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR))
-      icon2.style.display = subscribed ? "block" : "none";
-    card.querySelector(".general_btn.subscribe")?.classList.toggle("toggled", subscribed);
-  }
-  function forgetSubscription(item) {
-    markItemSubscribed(item, false);
-    removeSubscription(item.id);
-    hooks.applyFilter();
-  }
-
-  // src/bulk-subscribe.js
-  var BULK_UNDO_KEY = "lastBulkSubscribe";
-  var lastBulk = GM_getValue(BULK_UNDO_KEY, null);
-  var subscribing = false;
-  var subscribeProgress = "";
-  var subscribeNotice = "";
-  var subscribeRun = 0;
-  function saveLastBulk(value) {
-    lastBulk = value;
-    GM_setValue(BULK_UNDO_KEY, lastBulk);
-  }
-  function saveUndoRest(bulk, items) {
-    const stored = GM_getValue(BULK_UNDO_KEY, null);
-    if (stored?.at !== bulk.at) lastBulk = stored;
-    else saveLastBulk(items.length > 0 ? { ...bulk, items } : null);
-  }
-  function abandonBulkSubscribe() {
-    subscribeRun++;
-    subscribing = false;
-    subscribeNotice = "";
-  }
-  function showSubscribeNotice(text2, duration = 4e3) {
-    subscribeNotice = text2;
-    hooks.updateSubscribeAllButton();
-    const run = subscribeRun;
-    setTimeout(() => {
-      if (run !== subscribeRun) return;
-      subscribeNotice = "";
-      hooks.updateSubscribeAllButton();
-    }, duration);
-  }
-  async function subscribeToListedItems() {
-    if (subscribing) return;
-    const items = listedItems.filter((item) => !item.subscribed);
-    if (items.length === 0) return;
-    const sessionid = steamSessionId();
-    if (!sessionid) {
-      showSubscribeNotice("Steam Session Not Found; Reload the Page");
-      return;
-    }
-    subscribing = true;
-    subscribeNotice = "";
-    const run = ++subscribeRun;
-    const { changed, failed, left, error } = await changeInBulk(items, (item) => requestSubscribe(item, sessionid), {
-      onProgress(position) {
-        subscribeProgress = `Subscribing ${position}/${items.length}`;
-        hooks.updateSubscribeAllButton();
-      },
-      onChanged(item) {
-        markItemSubscribed(item);
-        hooks.applyFilter();
-      },
-      isAbandoned: () => run !== subscribeRun
-    });
-    addSubscriptions(changed);
-    if (run !== subscribeRun) return;
-    subscribing = false;
-    if (changed.length > 0) {
-      saveLastBulk({ at: Date.now(), items: changed.map(({ id, title, appid }) => ({ id, title, appid })) });
-    }
-    hooks.applyFilter();
-    showSubscribeNotice(
-      `Subscribed ${changed.length}` + (failed.length > 0 ? `, ${failed.length} Failed` : "") + (error ? `, Stopped with ${left.length} Left: ${error.message}` : ""),
-      error ? 15e3 : 4e3
-    );
-  }
-
-  // src/number-formats.js
-  var COMPACT_NUMBER = new Intl.NumberFormat("en", { notation: "compact" });
-  var FULL_NUMBER = new Intl.NumberFormat("en");
-
-  // src/compare.js
-  function clearCompare() {
-    compareSelection.clear();
-    compareSort = null;
-    hooks.applyFilter();
-  }
-  function addListedToCompare(items) {
-    let added = 0;
-    for (const item of items)
-      if (item.id && !compareSelection.has(item.id)) {
-        compareSelection.set(item.id, item);
-        added++;
-      }
-    if (added > 0) hooks.applyFilter();
-    return added;
-  }
-  function detailsPageItem() {
-    if (!IS_DETAILS_PAGE) return null;
-    const id = new URLSearchParams(location.search).get("id");
-    if (!id) return null;
-    const known = knownItems.find((item) => item.id === id);
-    return known ?? {
-      id,
-      appid: pageAppId(),
-      title: document.querySelector(".workshopItemTitle")?.textContent.trim() || id,
-      subscribed: Boolean(document.querySelector(ITEM_SUBSCRIBE_SELECTOR)?.classList.contains("toggled"))
-    };
-  }
-  var compareSelection = /* @__PURE__ */ new Map();
-  var compareSort = null;
-  var COMPARE_COLUMNS = {
-    title: { label: "Item", value: (d, item) => d?.title || item.title || item.id, ascendingFirst: true },
-    updated: {
-      label: "Updated",
-      value: (d) => d?.time_updated ?? null,
-      format: (seconds) => new Date(seconds * 1e3).toLocaleDateString()
-    },
-    size: {
-      label: "Size",
-      value: (d) => d ? Number(d.file_size) : null,
-      format: (bytes) => `${(bytes / 1e6).toFixed(1)} MB`
-    },
-    subscribers: { label: "Subscribers", value: (d) => d?.subscriptions ?? null, format: FULL_NUMBER.format },
-    kept: {
-      label: "Share kept",
-      value: (d) => d?.lifetime_subscriptions > 0 ? d.subscriptions / d.lifetime_subscriptions : null,
-      format: (share) => `${Math.floor(share * 100)}%`
-    },
-    favourites: { label: "Favourites", value: (d) => d?.favorited ?? null, format: FULL_NUMBER.format },
-    perDay: {
-      label: "Subscribers/day",
-      value: (d) => d?.time_created ? d.subscriptions / Math.max(1, (Date.now() / 1e3 - d.time_created) / 86400) : null,
-      format: (count) => Math.round(count).toString()
-    }
-  };
-  function compareValue(column, item) {
-    return COMPARE_COLUMNS[column].value(itemDetails.get(item.id), item);
-  }
-  function toggleCompare(item) {
-    if (!compareSelection.delete(item.id)) compareSelection.set(item.id, item);
-    hooks.applyFilter();
-  }
-  function comparedItems() {
-    const items = [...compareSelection.values()];
-    if (!compareSort) return items;
-    const { column, descending } = compareSort;
-    const values = new Map(items.map((item) => [item, compareValue(column, item)]));
-    return items.sort((a, b) => {
-      const av = values.get(a);
-      const bv = values.get(b);
-      if (av === null || bv === null) return (av === null) - (bv === null);
-      const order = typeof av === "string" ? av.localeCompare(bv) : av - bv;
-      return descending ? -order : order;
-    });
-  }
-  function changeCompareSort(column) {
-    const descending = !COMPARE_COLUMNS[column].ascendingFirst;
-    if (compareSort?.column !== column) compareSort = { column, descending };
-    else if (compareSort.descending === descending) compareSort = { column, descending: !descending };
-    else compareSort = null;
-  }
-  function moveCompared(id, index) {
-    const items = comparedItems().filter((item) => item.id !== id);
-    items.splice(Math.max(0, index), 0, compareSelection.get(id));
-    compareSort = null;
-    compareSelection.clear();
-    for (const item of items) compareSelection.set(item.id, item);
   }
 
   // src/icons.js
@@ -816,6 +340,108 @@ ${text2}`;
   }
   function setTitle(element, title) {
     if (element.title !== title) element.title = title;
+  }
+
+  // src/hide-rules.js
+  var HIDE_RULES_KEY = "hideRules";
+  var hideRules = GM_getValue(HIDE_RULES_KEY, []);
+  var hideRulesDialog = null;
+  var hideRulesList = null;
+  function matchesHideRule(item) {
+    if (hideRules.length === 0) return false;
+    const d = itemDetails.get(item.id);
+    const title = (d?.title || item.title || "").toLowerCase();
+    return hideRules.some((rule) => {
+      if (rule.type === "keyword") return title.includes(rule.value);
+      if (!d) return false;
+      if (rule.type === "description") return (d.description || "").toLowerCase().includes(rule.value);
+      if (rule.type === "author") return String(d.creator) === rule.value;
+      return false;
+    });
+  }
+  function syncHideRules() {
+    hideRules = GM_getValue(HIDE_RULES_KEY, []);
+  }
+  var sameRule = (a, b) => a.type === b.type && a.value === b.value;
+  function addHideRule(rule) {
+    syncHideRules();
+    if (hideRules.some((other) => sameRule(other, rule))) return;
+    hideRules = [...hideRules, rule];
+    GM_setValue(HIDE_RULES_KEY, hideRules);
+    hooks.applyFilter();
+    if (hideRulesDialog?.open) renderHideRules();
+  }
+  function removeHideRule(rule) {
+    syncHideRules();
+    hideRules = hideRules.filter((other) => !sameRule(other, rule));
+    GM_setValue(HIDE_RULES_KEY, hideRules);
+    hooks.applyFilter();
+    if (hideRulesDialog?.open) renderHideRules();
+  }
+  function restoreHideRules(saved) {
+    const valid = saved.filter(
+      (rule) => ["keyword", "description", "author"].includes(rule?.type) && [rule.value, rule.label].every((text2) => typeof text2 === "string") && rule.value !== ""
+    );
+    for (const { type, value, label } of valid) addHideRule({ type, value, label });
+    return valid.length;
+  }
+  var hideRulesBackup = {
+    accepts: Array.isArray,
+    read: () => GM_getValue(HIDE_RULES_KEY, []),
+    restore: restoreHideRules
+  };
+  function renderHideRules() {
+    const rows = hideRules.map((rule) => {
+      const row = document.createElement("div");
+      row.className = "swh-list-row";
+      const text2 = document.createElement("span");
+      text2.textContent = rule.label;
+      row.append(
+        text2,
+        makeDialogButton("", "Remove", () => removeHideRule(rule))
+      );
+      return row;
+    });
+    hideRulesList.replaceChildren(...rows);
+    if (rows.length === 0) hideRulesList.textContent = "No rules. Add one above, or use Hide Author in a preview.";
+  }
+  function openHideRules() {
+    syncHideRules();
+    renderHideRules();
+    hideRulesDialog.showModal();
+  }
+  function createHideRulesDialog() {
+    hideRulesDialog = makeDialog("hide-rules-list", "Hide Rules", "Close the rules").dialog;
+    const ruleValue = document.createElement("input");
+    ruleValue.id = "hide-subscribed-rule-value";
+    ruleValue.className = "swh-note-input";
+    ruleValue.placeholder = "keyword, or the author’s Steam ID";
+    const ruleType = document.createElement("select");
+    ruleType.id = "hide-subscribed-rule-type";
+    for (const [value, label] of [
+      ["keyword", "Title keyword"],
+      ["description", "Description keyword"],
+      ["author", "Author Steam ID"]
+    ])
+      ruleType.add(new Option(label, value));
+    const ruleAdd = makeDialogButton("rule-add", "Add Rule", () => {
+      const value = ruleValue.value.trim();
+      if (!value) return;
+      const label = `${ruleType.selectedOptions[0].textContent}: ${value}`;
+      addHideRule({
+        type: ruleType.value,
+        value: ruleType.value === "author" ? value : value.toLowerCase(),
+        label
+      });
+      ruleValue.value = "";
+    });
+    const ruleForm = document.createElement("div");
+    ruleForm.className = "swh-dialog-row";
+    ruleForm.append(ruleValue, ruleType, ruleAdd);
+    hideRulesList = document.createElement("div");
+    hideRulesList.className = "swh-dialog-body";
+    hideRulesDialog.append(ruleForm, hideRulesList);
+    return hideRulesDialog;
   }
 
   // src/bbcode.js
@@ -1087,89 +713,995 @@ ${text2}`;
     restore: restoreNotInterested
   };
 
-  // src/active-profile.js
-  var PROFILE_KEY = "activeProfile";
-  var activeProfile = GM_getValue(PROFILE_KEY, null);
-  var activeWorkshopIds = new Set(activeProfile?.workshopIds ?? []);
-  var activePackageMatches = new Set(activeProfile?.matchedIds ?? []);
-  function setActiveProfile(profile) {
-    activeProfile = profile;
-    activeWorkshopIds = new Set(profile?.workshopIds ?? []);
-    activePackageMatches = new Set(profile?.matchedIds ?? []);
-    GM_setValue(PROFILE_KEY, profile);
-    hooks.applyFilter();
-    hooks.updateReviewButtons();
+  // src/page.js
+  function pageAppId() {
+    const fromQuery = new URLSearchParams(location.search).get("appid");
+    if (fromQuery && fromQuery !== "0") return fromQuery;
+    const fromPath = /^\/app\/(\d+)\//.exec(location.pathname);
+    if (fromPath) return fromPath[1];
+    return document.querySelector("[data-appid]")?.dataset.appid ?? null;
   }
-  function matchActivePackages(database) {
-    if (!database || !activeProfile) return activePackageMatches = /* @__PURE__ */ new Set();
-    const wanted = new Set(activeProfile.packageIds);
-    const matchedIds = [];
-    for (const [id, mod] of Object.entries(database)) {
-      const pkg = String(mod?.packageId ?? mod?.packageid ?? "").toLowerCase();
-      if (pkg && wanted.has(pkg)) matchedIds.push(id);
-    }
-    setActiveProfile({ ...activeProfile, matchedIds });
-    return activePackageMatches;
+  function listingKey() {
+    const url = new URL(location.href);
+    url.searchParams.delete("p");
+    url.hash = "";
+    return url.href;
   }
-  var isTextList = (value) => Array.isArray(value) && value.every((entry2) => typeof entry2 === "string");
-  function restoreActiveProfile({ at, packageIds, workshopIds, matchedIds = [] }) {
-    if (!Number.isFinite(at) || ![packageIds, workshopIds, matchedIds].every(isTextList)) return 0;
-    setActiveProfile({ at, packageIds, workshopIds, matchedIds });
+  var IS_USER_LIST = /\/myworkshopfiles/.test(location.pathname);
+  var IS_PAGED_LIST = /^\/workshop\/browse\/|\/myworkshopfiles/.test(location.pathname);
+  var IS_DETAILS_PAGE = /\/filedetails\/?$/.test(location.pathname);
+  var ITEM_SUBSCRIBE_SELECTOR = "#SubscribeItemBtn";
+  function showPageSubscribed(id, subscribed) {
+    if (!IS_DETAILS_PAGE || new URLSearchParams(location.search).get("id") !== id) return;
+    document.querySelector(ITEM_SUBSCRIBE_SELECTOR)?.classList.toggle("toggled", subscribed);
+    document.getElementById("SubscribeItemOptionAdd")?.classList.toggle("selected", !subscribed);
+    document.getElementById("SubscribeItemOptionSubscribed")?.classList.toggle("selected", subscribed);
+  }
+
+  // src/review-queue.js
+  var REVIEW_KEY = "reviewQueue";
+  var review = GM_getValue(REVIEW_KEY, null);
+  function saveReview(value) {
+    review = value;
+    GM_setValue(REVIEW_KEY, review);
+    refreshReview();
+  }
+  function syncReview() {
+    review = GM_getValue(REVIEW_KEY, null);
+    syncNotInterested();
+    refreshReview();
+  }
+  function restoreReview({ items, position }) {
+    syncReview();
+    if (review || !Array.isArray(items) || !items.every(isItem)) return 0;
+    if (!Number.isInteger(position) || position < 0 || position > items.length) return 0;
+    saveReview({ items: toReviewItems(items), position });
     return 1;
   }
-  var activeProfileBackup = {
-    accepts: isRecord,
-    read: () => GM_getValue(PROFILE_KEY, null),
-    restore: restoreActiveProfile
-  };
-  var PACKAGE_ID = /^[a-z0-9][a-z0-9._-]*\.[a-z0-9._-]+$/i;
-  function packageIdToken(token) {
-    const value = token.trim().toLowerCase();
-    return PACKAGE_ID.test(value) && /[a-z]/i.test(value) ? value : null;
+  var reviewBackup = { accepts: isRecord, read: () => GM_getValue(REVIEW_KEY, null), restore: restoreReview };
+  function toReviewItems(items) {
+    return items.map(({ id, title, cleanup }) => cleanup === true ? { id, title, cleanup } : { id, title });
   }
-  function addIds(result, ids) {
-    for (const id of ids) {
-      const pkg = packageIdToken(id);
-      if (pkg) result.packageIds.add(pkg);
+  function unqueuedItems(items) {
+    const queued = new Set(review?.items.map((item) => item.id));
+    return items.filter((item) => !queued.has(item.id));
+  }
+  function reviewIndex() {
+    if (!review || !IS_DETAILS_PAGE) return -1;
+    const id = new URLSearchParams(location.search).get("id");
+    return review.items.findIndex((item) => item.id === id);
+  }
+  function queueAfter(index, postpone) {
+    const items = [...review.items];
+    if (postpone) items.push(...items.splice(index, 1));
+    return { items, position: postpone ? index : index + 1 };
+  }
+  function refreshReview() {
+    hooks.updateReviewButtons();
+    scheduleApplyFilter();
+    hooks.updatePreview();
+  }
+
+  // src/cards.js
+  var ITEM_LINK_SELECTOR = 'a[href*="/sharedfiles/filedetails/"]:not(.bb_link)';
+  var CHECK_ICON_SELECTOR = "svg.SVGIcon_Check";
+  var LEGACY_SUBSCRIBED_SELECTOR = ".user_action_history_icon.subscribed";
+  var COLLECTION_SUBSCRIBED_SELECTOR = ".general_btn.subscribe.toggled";
+  var ITEM_ID_RE = /\/sharedfiles\/filedetails\/\?id=(\d+)/;
+  var MULTI = /* @__PURE__ */ Symbol("multiple items");
+  function itemId(anchor) {
+    const match = ITEM_ID_RE.exec(anchor.getAttribute("href") || "");
+    return match ? match[1] : null;
+  }
+  function cardTitle(card) {
+    for (const link of card.querySelectorAll(ITEM_LINK_SELECTOR)) {
+      const text2 = link.textContent.trim() || link.querySelector("img[alt]")?.alt.trim();
+      if (text2) return text2.replace(/\s+/g, " ");
     }
+    return "";
   }
-  function parseActiveList(text2) {
-    const result = { packageIds: /* @__PURE__ */ new Set(), workshopIds: /* @__PURE__ */ new Set() };
-    const trimmed = text2.trim();
-    if (!trimmed) return result;
-    if (trimmed.startsWith("{")) {
-      try {
-        const json = JSON.parse(trimmed);
-        const mods = json?.activeMods ?? json?.ModsConfigData?.activeMods;
-        const entries = Array.isArray(mods) ? mods : mods?.li ?? [];
-        if (Array.isArray(entries))
-          addIds(
-            result,
-            entries.map((entry2) => String(entry2))
-          );
-        return result;
-      } catch {
-        return result;
+  function findCards(doc = document) {
+    const anchors = [];
+    const coverage = /* @__PURE__ */ new Map();
+    for (const anchor of doc.querySelectorAll(ITEM_LINK_SELECTOR)) {
+      const id = itemId(anchor);
+      if (!id) continue;
+      anchors.push([anchor, id]);
+      for (let el = anchor.parentElement; el && el !== doc.body; el = el.parentElement) {
+        const seen = coverage.get(el);
+        if (seen === void 0) coverage.set(el, id);
+        else if (seen !== id) coverage.set(el, MULTI);
       }
     }
-    for (const match of trimmed.matchAll(/packageid\s*:\s*([a-z0-9._-]+)/gi)) {
-      const pkg = packageIdToken(match[1]);
-      if (pkg) result.packageIds.add(pkg);
+    const groups = /* @__PURE__ */ new Map();
+    for (const [anchor] of anchors) {
+      let card = null;
+      for (let el = anchor.parentElement; el && el !== doc.body; el = el.parentElement) {
+        if (coverage.get(el) === MULTI) break;
+        card = el;
+      }
+      if (!card || !card.parentElement || coverage.get(card.parentElement) !== MULTI) continue;
+      let siblings = groups.get(card.parentElement);
+      if (!siblings) groups.set(card.parentElement, siblings = /* @__PURE__ */ new Set());
+      siblings.add(card);
     }
-    for (const match of trimmed.matchAll(/\[([a-z0-9._-]+\.[a-z0-9._-]+)\]/gi)) {
-      const pkg = packageIdToken(match[1]);
-      if (pkg) result.packageIds.add(pkg);
+    const cards = [];
+    for (const siblings of groups.values()) {
+      if (siblings.size < 2) continue;
+      for (const card of siblings) cards.push(card);
     }
-    for (const match of trimmed.matchAll(/<li>\s*([^<]+?)\s*<\/li>/gi)) {
-      const pkg = packageIdToken(match[1]);
-      if (pkg) result.packageIds.add(pkg);
+    return cards;
+  }
+  function isNeutralBadge(color) {
+    const match = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)\s*(?:[,/]\s*([\d.]+))?/.exec(color || "");
+    if (!match) return false;
+    const alpha = match[4] === void 0 ? 1 : parseFloat(match[4]);
+    if (!(alpha > 0.5)) return false;
+    const rgb = [+match[1], +match[2], +match[3]];
+    const max = Math.max(...rgb);
+    return max <= 110 && max - Math.min(...rgb) <= 24;
+  }
+  function subscribedBadges(card) {
+    const view = card.ownerDocument.defaultView;
+    return [...card.querySelectorAll(CHECK_ICON_SELECTOR)].map((icon2) => icon2.parentElement).filter((badge) => badge && isNeutralBadge(view.getComputedStyle(badge).backgroundColor));
+  }
+  function isSubscribed(card) {
+    const view = card.ownerDocument.defaultView;
+    if (subscribedBadges(card).some((badge) => badge.style.display !== "none")) return true;
+    for (const icon2 of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR)) {
+      if (view.getComputedStyle(icon2).display !== "none") return true;
     }
-    for (const line of trimmed.split(/\r?\n/)) {
-      const pkg = packageIdToken(line);
-      if (pkg) result.packageIds.add(pkg);
+    return card.querySelector(COLLECTION_SUBSCRIBED_SELECTOR) !== null;
+  }
+  function sortCards(items, cardById) {
+    const groups = /* @__PURE__ */ new Map();
+    for (const item of items) {
+      const card = cardById.get(item.id);
+      if (!card || !card.parentElement) continue;
+      let group = groups.get(card.parentElement);
+      if (!group) groups.set(card.parentElement, group = []);
+      group.push(card);
     }
-    for (const match of trimmed.matchAll(/filedetails\/\?id=(\d+)/g)) result.workshopIds.add(match[1]);
-    return result;
+    for (const [parent, group] of groups) {
+      const members = new Set(group);
+      const current = [...parent.children].filter((child) => members.has(child));
+      if (current.every((card, index) => card === group[index])) continue;
+      for (const card of group) parent.appendChild(card);
+    }
+  }
+
+  // src/copy-formats.js
+  var lines = (strings) => strings.map((s) => s + "\n").join("");
+  var titled = (value, item, withTitles) => withTitles && item.title ? `${value}	${item.title}` : value;
+  var COPY_FORMATS = {
+    ids: {
+      label: "IDs",
+      noun: "IDs",
+      titles: true,
+      text: (items, withTitles) => lines(items.map((item) => titled(item.id, item, withTitles)))
+    },
+    idsComma: { label: "IDs, comma", noun: "IDs", text: (items) => items.map((item) => item.id).join(",") },
+    idsSemicolon: {
+      label: "IDs, semicolon",
+      noun: "IDs",
+      text: (items) => items.map((item) => item.id).join(";")
+    },
+    urls: {
+      label: "URLs",
+      noun: "URLs",
+      titles: true,
+      text: (items, withTitles) => lines(items.map((item) => titled(ITEM_URL_PREFIX + item.id, item, withTitles)))
+    },
+    steamcmd: {
+      label: "steamcmd",
+      noun: "Commands",
+      skips: (item) => !item.appid,
+      text: (items) => lines(items.filter((item) => item.appid).map((item) => `workshop_download_item ${item.appid} ${item.id}`))
+    },
+    csv: {
+      label: "CSV (details)",
+      noun: "CSV Rows",
+      details: true,
+      text: (items) => lines([
+        DETAILS_COLUMNS.join(","),
+        ...items.map((item) => {
+          const row = detailsRow(item);
+          return DETAILS_COLUMNS.map((column) => `"${String(row[column]).replaceAll('"', '""')}"`).join(",");
+        })
+      ])
+    },
+    json: {
+      label: "JSON (details)",
+      noun: "JSON Items",
+      details: true,
+      text: (items) => JSON.stringify(items.map(detailsRow), null, 2) + "\n"
+    }
+  };
+
+  // src/sorts.js
+  var RATIO_MIN_SUBSCRIBERS = 100;
+  var SORTS = {
+    page: { label: "Page Order" },
+    updated: { label: "Recently Updated", key: (d) => d ? d.time_updated : null },
+    updatedAsc: { label: "Least Recently Updated", key: (d) => d ? d.time_updated : null, asc: true },
+    subscriptions: { label: "Most Subscribed", key: (d) => d ? d.subscriptions : null },
+    subscriptionsAsc: { label: "Least Subscribed", key: (d) => d ? d.subscriptions : null, asc: true },
+    kept: {
+      label: "Share Kept",
+      key: (d) => d && d.lifetime_subscriptions > 0 && d.subscriptions >= RATIO_MIN_SUBSCRIBERS ? d.subscriptions / d.lifetime_subscriptions : null
+    },
+    favPerSub: {
+      label: "Favourites per Subscriber",
+      key: (d) => d && d.subscriptions >= RATIO_MIN_SUBSCRIBERS ? d.favorited / d.subscriptions : null
+    },
+    // Surfaces new mods that "most subscribed" buries.
+    subsPerDay: {
+      label: "Subscribers per Day",
+      key: (d) => d && d.time_created ? d.subscriptions / Math.max(1, (Date.now() / 1e3 - d.time_created) / 86400) : null
+    },
+    size: { label: "Largest Files", key: (d) => d ? Number(d.file_size) : null },
+    sizeAsc: { label: "Smallest Files", key: (d) => d ? Number(d.file_size) : null, asc: true },
+    title: { label: "Title A–Z", text: true }
+  };
+  function sortComparator(sortOrder) {
+    const { text: text2, key, asc } = SORTS[sortOrder];
+    if (text2) return (a, b) => (a.title || "").localeCompare(b.title || "");
+    if (!key) return () => 0;
+    return (a, b) => {
+      const av = key(itemDetails.get(a.id));
+      const bv = key(itemDetails.get(b.id));
+      if (av === null || bv === null) return av === bv ? 0 : av === null ? 1 : -1;
+      return asc ? av - bv : bv - av;
+    };
+  }
+
+  // src/settings.js
+  var FILTER_MODES = {
+    hide: { label: "Hide", button: "Hide Subscribed Items" },
+    dim: { label: "Dim", button: "Dim Subscribed Items" },
+    only: { label: "Only subscribed", button: "Show Only Subscribed" }
+  };
+  var AGE_FILTERS = {
+    any: { label: "Any Update Date", days: 0 },
+    days30: { label: "Updated ≤30 Days", days: 30 },
+    months6: { label: "Updated ≤6 Months", days: 183 },
+    year: { label: "Updated ≤1 Year", days: 365 }
+  };
+  var VERSION_MODES = {
+    hide: { label: "Hide Others" },
+    dim: { label: "Dim Others" },
+    badge: { label: "Badge Others" }
+  };
+  var BACKUP_PERIODS = {
+    off: { label: "Never", days: 0 },
+    day: { label: "Every Day", days: 1 },
+    week: { label: "Every Week", days: 7 },
+    month: { label: "Every Month", days: 30 }
+  };
+  var SEEN_MODES = { off: { label: "Ignore Seen" }, fade: { label: "Fade Seen" }, new: { label: "Only New" } };
+  var bottomCorner = (side) => ({ side, x: 20, edge: "bottom", y: 20 });
+  var isPosition = (value) => isRecord(value) && ["left", "right"].includes(value.side) && ["top", "bottom"].includes(value.edge) && [value.x, value.y].every(Number.isFinite);
+  var isCollectCount = (value) => Number.isInteger(value) && value >= 1 && value <= 50;
+  var SETTINGS = {
+    // The key predates the dim and only modes.
+    filterEnabled: { key: "hideSubscribedItems", fallback: false },
+    filterMode: { key: "filterMode", fallback: "hide", options: Object.keys(FILTER_MODES) },
+    panelMode: { key: "panelMode", fallback: "wide", options: ["wide", "collapsed", "rail"] },
+    panelPosition: { key: "panelPosition", fallback: bottomCorner("left"), valid: isPosition },
+    // For collections and single items, whose main column is on the left.
+    detailsPanelPosition: { key: "detailsPanelPosition", fallback: bottomCorner("right"), valid: isPosition },
+    copyFormat: { key: "copyFormat", fallback: "ids", options: Object.keys(COPY_FORMATS) },
+    copyTitles: { key: "copyTitles", fallback: false },
+    collectCount: { key: "collectPageCount", fallback: 5, valid: isCollectCount },
+    sortOrder: { key: "sortOrder", fallback: "page", options: Object.keys(SORTS) },
+    ageFilter: { key: "ageFilter", fallback: "any", options: Object.keys(AGE_FILTERS) },
+    versionMode: { key: "versionMode", fallback: "hide", options: Object.keys(VERSION_MODES) },
+    cardInfo: { key: "cardInfo", fallback: false },
+    seenMode: { key: "seenMode", fallback: "off", options: Object.keys(SEEN_MODES) },
+    endlessReview: { key: "reviewEndless", fallback: false },
+    autoBackupFile: { key: "autoBackupFile", fallback: "off", options: Object.keys(BACKUP_PERIODS) },
+    pasteSkipSubscribed: { key: "pasteSkipSubscribed", fallback: true }
+  };
+  function isValid({ fallback, options, valid = (value2) => typeof value2 === typeof fallback }, value) {
+    return options ? options.includes(value) : valid(value);
+  }
+  function readSettings() {
+    const values = {};
+    for (const [name, setting] of Object.entries(SETTINGS)) {
+      const value = GM_getValue(setting.key, setting.fallback);
+      values[name] = isValid(setting, value) ? value : setting.fallback;
+    }
+    if (GM_getValue(SETTINGS.panelMode.key, null) === null && GM_getValue("panelCollapsed", false))
+      values.panelMode = "collapsed";
+    return values;
+  }
+  var settings = readSettings();
+  function saveSetting(name, value) {
+    settings[name] = value;
+    GM_setValue(SETTINGS[name].key, value);
+  }
+  function restoreSettings(saved) {
+    const names = Object.keys(SETTINGS).filter((name) => isValid(SETTINGS[name], saved[name]));
+    for (const name of names) saveSetting(name, saved[name]);
+    return names.length;
+  }
+  var settingsBackup = { accepts: isRecord, read: readSettings, restore: restoreSettings };
+
+  // src/seen.js
+  var SEEN_KEY = "seenItems";
+  var SEEN_CAP = 5e3;
+  var seenIds = new Set(GM_getValue(SEEN_KEY, []));
+  var seenObserver = null;
+  var seenTimers = /* @__PURE__ */ new Map();
+  var unsavedSeen = /* @__PURE__ */ new Set();
+  var seenSaveTimer = null;
+  function saveSeen(older = []) {
+    clearTimeout(seenSaveTimer);
+    const all = /* @__PURE__ */ new Set([...older, ...GM_getValue(SEEN_KEY, []), ...unsavedSeen]);
+    seenIds = new Set([...all].slice(-SEEN_CAP));
+    unsavedSeen.clear();
+    GM_setValue(SEEN_KEY, [...seenIds]);
+  }
+  function saveUnsaved() {
+    if (unsavedSeen.size > 0) saveSeen();
+  }
+  function markSeen(id) {
+    if (!id || seenIds.has(id)) return;
+    seenIds.add(id);
+    unsavedSeen.add(id);
+    clearTimeout(seenSaveTimer);
+    seenSaveTimer = setTimeout(() => saveSeen(), 2e3);
+    scheduleApplyFilter();
+  }
+  function watchSeen(card, item) {
+    if (!item.id) return;
+    card.seenItemId = item.id;
+    if (settings.seenMode === "off" || seenIds.has(item.id)) return;
+    seenObserver?.observe(card);
+  }
+  function changeSeenMode(value) {
+    saveSetting("seenMode", value);
+    hooks.applyFilter();
+  }
+  function clearSeen() {
+    clearTimeout(seenSaveTimer);
+    unsavedSeen.clear();
+    seenIds = /* @__PURE__ */ new Set();
+    GM_setValue(SEEN_KEY, []);
+    hooks.applyFilter();
+  }
+  function restoreSeen(saved) {
+    const valid = saved.filter(isId);
+    saveSeen(valid);
+    hooks.applyFilter();
+    return valid.length;
+  }
+  var seenBackup = { accepts: Array.isArray, read: () => GM_getValue(SEEN_KEY, []), restore: restoreSeen };
+  function startSeenTracking() {
+    seenObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry2 of entries) {
+          const card = entry2.target;
+          clearTimeout(seenTimers.get(card));
+          seenTimers.delete(card);
+          if (!entry2.isIntersecting || settings.seenMode === "off") continue;
+          seenTimers.set(
+            card,
+            setTimeout(() => {
+              seenTimers.delete(card);
+              seenObserver.unobserve(card);
+              markSeen(card.seenItemId);
+            }, 1e3)
+          );
+        }
+      },
+      { threshold: [0.5] }
+    );
+    const openLink = (event) => {
+      const link = event.target.closest?.('a[href*="/sharedfiles/filedetails/"]');
+      if (!link) return;
+      markSeen(itemId(link));
+      saveUnsaved();
+    };
+    document.addEventListener("click", openLink, true);
+    document.addEventListener("auxclick", (event) => event.button === 1 && openLink(event), true);
+    window.addEventListener("pagehide", saveUnsaved);
+  }
+
+  // src/subscription-store.js
+  var SUBS_KEY = "mySubscriptions";
+  var mySubs = GM_getValue(SUBS_KEY, null);
+  var savedIds = new Set(mySubs?.items.map(({ id }) => id));
+  var UPDATES_KEY = "subscriptionUpdateTimes";
+  var readUpdateTimes = () => GM_getValue(UPDATES_KEY, {});
+  var SNAPSHOTS_KEY = "subscriptionSnapshots";
+  var readSnapshots = () => GM_getValue(SNAPSHOTS_KEY, {});
+  var noticedIds = /* @__PURE__ */ new Set();
+  function useSubscriptions(subs) {
+    mySubs = subs;
+    savedIds = new Set(subs?.items.map(({ id }) => id));
+  }
+  function syncSubscriptions() {
+    useSubscriptions(GM_getValue(SUBS_KEY, null));
+  }
+  function saveSubscriptions(subs) {
+    useSubscriptions(subs);
+    GM_setValue(SUBS_KEY, mySubs);
+    hooks.updateReviewButtons();
+  }
+  function appendSubscriptions(items) {
+    syncSubscriptions();
+    const added = items.filter(({ id }) => !savedIds.has(id));
+    if (added.length === 0) return false;
+    saveSubscriptions({
+      fetchedAt: mySubs?.fetchedAt ?? null,
+      items: [
+        ...mySubs?.items ?? [],
+        ...added.map(({ id, title, appid }) => ({ id, title: title || id, appid: String(appid ?? "") }))
+      ]
+    });
+    return true;
+  }
+  function replaceSubscriptions(items, before = savedIds) {
+    syncSubscriptions();
+    const loaded = new Set(items.map(({ id }) => id));
+    const added = (mySubs?.items ?? []).filter(({ id }) => !before.has(id) && !loaded.has(id));
+    saveSubscriptions({ fetchedAt: Date.now(), items: [...items, ...added] });
+    hooks.applyFilter();
+  }
+  function addSubscriptions(items) {
+    if (appendSubscriptions(items)) hooks.applyFilter();
+  }
+  function noticeSubscriptions(items) {
+    const fresh = items.filter(({ id }) => !noticedIds.has(id));
+    for (const { id } of fresh) noticedIds.add(id);
+    const unsaved = fresh.filter(({ id }) => !savedIds.has(id));
+    if (unsaved.length > 0) appendSubscriptions(unsaved);
+  }
+  function removeSubscription(id) {
+    syncSubscriptions();
+    if (!savedIds.has(id)) return;
+    saveSubscriptions({ ...mySubs, items: mySubs.items.filter((item) => item.id !== id) });
+    hooks.applyFilter();
+  }
+  function isSavedSubscription(id) {
+    return savedIds.has(id);
+  }
+  function availableSubscriptions() {
+    return mySubs.items.filter((item) => itemSummaries.get(item.id));
+  }
+  function cleanupItems(appid) {
+    const updated = ({ id }) => itemSummaries.get(id).time_updated;
+    return availableSubscriptions().filter(({ id }) => !appid || String(itemSummaries.get(id).consumer_app_id) === appid).sort((a, b) => updated(a) - updated(b)).map(({ id, title }) => ({ id, title, cleanup: true }));
+  }
+  function vanishedSubscriptions() {
+    const missing = mySubs.items.filter((item) => !itemSummaries.get(item.id));
+    return {
+      gone: missing.filter(({ id }) => goneIds.has(id)),
+      unanswered: missing.filter(({ id }) => !goneIds.has(id))
+    };
+  }
+  function markVersionsSeen(items) {
+    const updateTimes = readUpdateTimes();
+    for (const { id } of items) updateTimes[id] = itemSummaries.get(id).time_updated;
+    GM_setValue(UPDATES_KEY, updateTimes);
+  }
+  function checkForUpdates(items) {
+    const updateTimes = readUpdateTimes();
+    const fresh = items.filter(({ id }) => updateTimes[id] === void 0);
+    if (fresh.length > 0) markVersionsSeen(fresh);
+    if (fresh.length === items.length) return null;
+    return items.filter(({ id }) => itemSummaries.get(id).time_updated > updateTimes[id]);
+  }
+  function freeSnapshotName() {
+    const snapshots = readSnapshots();
+    let number = Object.keys(snapshots).length + 1;
+    while (Object.hasOwn(snapshots, `Snapshot ${number}`)) number++;
+    return `Snapshot ${number}`;
+  }
+  function saveSnapshot(name) {
+    GM_setValue(SNAPSHOTS_KEY, { ...readSnapshots(), [name]: { at: Date.now(), items: mySubs.items } });
+  }
+  function deleteSnapshot(name) {
+    const snapshots = readSnapshots();
+    delete snapshots[name];
+    GM_setValue(SNAPSHOTS_KEY, snapshots);
+  }
+  function compareWithSnapshot({ items }) {
+    const current = new Set(mySubs.items.map(({ id }) => id));
+    const before = new Set(items.map(({ id }) => id));
+    return {
+      added: mySubs.items.filter(({ id }) => !before.has(id)),
+      missing: items.filter(({ id }) => !current.has(id))
+    };
+  }
+  function restoreEntries(key, read, saved, valid) {
+    const entries = Object.entries(saved).filter(valid);
+    GM_setValue(key, { ...read(), ...Object.fromEntries(entries) });
+    return entries.length;
+  }
+  var isSnapshot = ([, value]) => isRecord(value) && Number.isFinite(value.at) && Array.isArray(value.items) && value.items.every(isItem);
+  var snapshotsBackup = {
+    accepts: isRecord,
+    read: readSnapshots,
+    restore: (saved) => restoreEntries(SNAPSHOTS_KEY, readSnapshots, saved, isSnapshot)
+  };
+  var updateTimesBackup = {
+    accepts: isRecord,
+    read: readUpdateTimes,
+    restore: (saved) => restoreEntries(UPDATES_KEY, readUpdateTimes, saved, ([id, time]) => isId(id) && Number.isFinite(time))
+  };
+
+  // src/tracked-collections.js
+  var TRACKED_COLLECTIONS_KEY = "trackedCollections";
+  var trackedCollections = GM_getValue(TRACKED_COLLECTIONS_KEY, {});
+  var trackedIndex = null;
+  function trackedTitles(itemId3) {
+    if (!trackedIndex) {
+      trackedIndex = /* @__PURE__ */ new Map();
+      for (const collection of Object.values(trackedCollections)) {
+        for (const id of collection.ids) {
+          if (!trackedIndex.has(id)) trackedIndex.set(id, []);
+          trackedIndex.get(id).push(collection.title);
+        }
+      }
+    }
+    return trackedIndex.get(itemId3) ?? [];
+  }
+  function syncTrackedCollections() {
+    trackedCollections = GM_getValue(TRACKED_COLLECTIONS_KEY, {});
+  }
+  function saveTrackedCollections() {
+    GM_setValue(TRACKED_COLLECTIONS_KEY, trackedCollections);
+    trackedIndex = null;
+    hooks.applyFilter();
+  }
+  function trackCollection(id, title, ids) {
+    syncTrackedCollections();
+    trackedCollections[id] = { title, ids, savedAt: Date.now() };
+    saveTrackedCollections();
+  }
+  function untrackCollection(id) {
+    syncTrackedCollections();
+    delete trackedCollections[id];
+    saveTrackedCollections();
+  }
+  function isTracked([id, collection]) {
+    if (!isId(id) || !isRecord(collection)) return false;
+    const { title, ids, savedAt } = collection;
+    return typeof title === "string" && Array.isArray(ids) && ids.every(isId) && Number.isFinite(savedAt);
+  }
+  function restoreTrackedCollections(saved) {
+    const valid = Object.entries(saved).filter(isTracked);
+    syncTrackedCollections();
+    Object.assign(trackedCollections, Object.fromEntries(valid));
+    saveTrackedCollections();
+    return valid.length;
+  }
+  var trackedCollectionsBackup = {
+    accepts: isRecord,
+    read: () => GM_getValue(TRACKED_COLLECTIONS_KEY, {}),
+    restore: restoreTrackedCollections
+  };
+
+  // src/versions.js
+  var VERSION_TAG_RE = /^(?:(?:build|version|v)\s*\d+(?:\.\d+)*|\d+(?:\.\d+)+)$/i;
+  var VERSIONS_KEY = "gameVersions";
+  var listingApp = null;
+  var version = "";
+  var knownVersions = [];
+  function itemVersions(details) {
+    return (details.tags ?? []).map(({ tag }) => tag).filter((tag) => VERSION_TAG_RE.test(tag)).sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
+  }
+  function selectListingApp(appid) {
+    if (listingApp !== null || appid === null) return;
+    listingApp = appid;
+    version = GM_getValue(VERSIONS_KEY, {})[listingApp] ?? "";
+  }
+  function forgetListingApp() {
+    listingApp = null;
+    version = "";
+  }
+  function saveVersion(value) {
+    version = value;
+    GM_setValue(VERSIONS_KEY, { ...GM_getValue(VERSIONS_KEY, {}), [listingApp]: version });
+  }
+  function restoreVersions(saved) {
+    const valid = Object.entries(saved).filter(([appid, value]) => isId(appid) && typeof value === "string");
+    GM_setValue(VERSIONS_KEY, { ...GM_getValue(VERSIONS_KEY, {}), ...Object.fromEntries(valid) });
+    return valid.length;
+  }
+  var versionsBackup = {
+    accepts: isRecord,
+    read: () => GM_getValue(VERSIONS_KEY, {}),
+    restore: restoreVersions
+  };
+  function updateKnownVersions(items) {
+    const ofListingApp = items.map((item) => itemDetails.get(item.id)).filter((d) => d && isOfListingApp(d));
+    knownVersions = itemVersions({ tags: ofListingApp.flatMap((d) => d.tags ?? []) }).filter(
+      (v, index, all) => v !== all[index - 1]
+    );
+  }
+  function isOfListingApp(details) {
+    return String(details.consumer_app_id) === listingApp;
+  }
+  function matchesVersion(item) {
+    if (!version) return true;
+    const d = itemDetails.get(item.id);
+    return Boolean(d) && (!isOfListingApp(d) || itemVersions(d).includes(version));
+  }
+
+  // src/backup.js
+  var FORMAT = "steam-workshop-helper-backup";
+  var VERSION = 1;
+  var PARTS = [
+    ["settings", "settings", settingsBackup],
+    ["gameVersions", "game versions", versionsBackup],
+    ["notes", "notes", notesBackup],
+    ["hideRules", "hide rules", hideRulesBackup],
+    ["notInterested", "not interested", notInterestedBackup],
+    ["seen", "seen items", seenBackup],
+    ["trackedCollections", "tracked collections", trackedCollectionsBackup],
+    ["snapshots", "subscription snapshots", snapshotsBackup],
+    ["updateTimes", "What Changed baseline", updateTimesBackup],
+    ["activeProfile", "active mod list", activeProfileBackup],
+    ["review", "unfinished review", reviewBackup]
+  ];
+  function createBackup() {
+    const parts = PARTS.map(([name, , part]) => [name, part.read()]);
+    return { format: FORMAT, version: VERSION, savedAt: (/* @__PURE__ */ new Date()).toISOString(), ...Object.fromEntries(parts) };
+  }
+  function restoreBackup(data) {
+    if (data?.format !== FORMAT || data.version !== VERSION) return null;
+    return PARTS.filter(([name, , part]) => part.accepts(data[name])).map(([name, label, part]) => [label, part.restore(data[name])]).filter(([, count]) => count > 0);
+  }
+
+  // src/auto-backup.js
+  var STATE_KEY = "autoBackupState";
+  var DAY_MS = 24 * 60 * 60 * 1e3;
+  var backupState = (target) => GM_getValue(STATE_KEY, {})[target] ?? {};
+  function saveBackupState(target, changes) {
+    const state = { ...backupState(target), ...changes };
+    GM_setValue(STATE_KEY, { ...GM_getValue(STATE_KEY, {}), [target]: state });
+  }
+  function isBackupDue(period, { savedAt = 0 }, now) {
+    const { days } = BACKUP_PERIODS[period];
+    return days > 0 && now - savedAt >= days * DAY_MS;
+  }
+  function downloadBackup() {
+    const backup = createBackup();
+    downloadJson(`steam-workshop-helper-${backup.savedAt.slice(0, 10)}.json`, backup);
+  }
+  function runAutoBackups() {
+    if (document.hidden) return;
+    if (isBackupDue(settings.autoBackupFile, backupState("file"), Date.now())) {
+      saveBackupState("file", { savedAt: Date.now() });
+      downloadBackup();
+    }
+  }
+
+  // src/steam-requests.js
+  var COLLECTION_API_URL = "https://api.steampowered.com/ISteamRemoteStorage/GetCollectionDetails/v1/";
+  function fetchCollectionIds(id, { strict = false } = {}) {
+    return fetchCollectionChildren(id, strict, 0);
+  }
+  async function fetchCollectionChildren(id, strict, depth) {
+    const body = new URLSearchParams({ collectioncount: "1", "publishedfileids[0]": id });
+    const response = await fetch(COLLECTION_API_URL, { method: "POST", body });
+    if (!response.ok) throw new Error(`GetCollectionDetails answered HTTP ${response.status}`);
+    const data = await response.json();
+    const collection = data.response?.collectiondetails?.[0];
+    if (strict && (collection?.result !== 1 || !Array.isArray(collection.children)))
+      throw new Error("Steam did not return this collection");
+    const ids = [];
+    for (const child of collection?.children ?? []) {
+      if (strict && (typeof child?.publishedfileid !== "string" || !/^[1-9]\d*$/.test(child.publishedfileid) || !Number.isInteger(child.filetype)))
+        throw new Error("Steam returned an incomplete collection item");
+      if (child.filetype === 2 && depth < 3)
+        ids.push(...await fetchCollectionChildren(child.publishedfileid, strict, depth + 1));
+      else if (strict && child.filetype === 2) throw new Error("Steam collection nesting limit reached");
+      else ids.push(child.publishedfileid);
+    }
+    return [...new Set(ids)];
+  }
+  async function fetchChangelog(id) {
+    const response = await fetch(`https://steamcommunity.com/sharedfiles/filedetails/changelog/${id}`);
+    if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
+    const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+    return [...doc.querySelectorAll(".changeLogCtn")].slice(0, 3).map((entry2) => {
+      const date2 = entry2.querySelector(".headline")?.textContent.trim() || "";
+      const text2 = entry2.querySelector("p")?.textContent.trim() || entry2.textContent.trim();
+      return `${date2}
+${text2}`;
+    });
+  }
+  function saysLoggedOut(script) {
+    return /\bg_steamID\s*=\s*false\b/.test(script);
+  }
+  var loggedOut;
+  function isLoggedOut() {
+    loggedOut ??= [...document.scripts].some((script) => saysLoggedOut(script.textContent));
+    return loggedOut || document.querySelector('header a[href^="/login/"]') !== null;
+  }
+  function steamSessionId() {
+    const cookie = /(?:^|;\s*)sessionid=([a-z0-9]+)(?:;|$)/.exec(document.cookie);
+    if (cookie) return cookie[1];
+    for (const script of document.scripts) {
+      const match = /\bg_sessionID\s*=\s*"([0-9a-f]+)"/.exec(script.textContent);
+      if (match) return match[1];
+    }
+    return null;
+  }
+  var SteamBlockedError = class extends Error {
+  };
+  var ItemRefusedError = class extends Error {
+  };
+  var LOGGED_OUT = [401, 21];
+  var RATE_LIMITED = [429, 84];
+  function checkBlocked(code) {
+    if (LOGGED_OUT.includes(code)) throw new SteamBlockedError("log into Steam again, then retry");
+    if (RATE_LIMITED.includes(code)) throw new SteamBlockedError("Steam limits your requests, retry later");
+  }
+  async function changeSubscription(action, item, sessionid, fields = {}) {
+    if (!item.appid) throw new ItemRefusedError("item has no app ID");
+    if (!sessionid) throw new SteamBlockedError("Steam session not found");
+    const response = await fetch(`https://steamcommunity.com/sharedfiles/${action}`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ id: item.id, appid: item.appid, ...fields, sessionid })
+    });
+    checkBlocked(response.status);
+    if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
+    const { success } = await response.json();
+    checkBlocked(Number(success));
+    if (Number(success) !== 1) throw new ItemRefusedError(`Steam answered success ${success}`);
+  }
+  function requestSubscribe(item, sessionid, includeDependencies = false) {
+    const fields = { include_dependencies: String(includeDependencies) };
+    return changeSubscription("subscribe", item, sessionid, fields);
+  }
+  function requestUnsubscribe(item, sessionid) {
+    return changeSubscription("unsubscribe", item, sessionid);
+  }
+
+  // src/bulk-run.js
+  var FAILURES_IN_ROW = 5;
+  async function changeInBulk(items, change, { onProgress, onChanged, isAbandoned = () => false }) {
+    const changed = [];
+    const failed = [];
+    let failuresInRow = 0;
+    let position = 0;
+    let stoppedBy = null;
+    for (const item of items) {
+      onProgress(++position);
+      try {
+        await change(item);
+        failuresInRow = 0;
+        changed.push(item);
+        if (!isAbandoned()) onChanged(item);
+      } catch (error) {
+        console.error(`[HideSubscribed] changing the subscription to ${item.id} failed:`, error);
+        failed.push(item);
+        failuresInRow = error instanceof ItemRefusedError ? 0 : failuresInRow + 1;
+        if (error instanceof SteamBlockedError || failuresInRow === FAILURES_IN_ROW) stoppedBy = error;
+      }
+      if (stoppedBy || isAbandoned()) break;
+    }
+    return { changed, failed, left: items.slice(position), error: stoppedBy };
+  }
+  function bulkSummary(verb, { changed, failed, left, error }) {
+    return `${verb} ${changed.length}${failed.length > 0 ? `, ${failed.length} failed` : ""}.` + (error && left.length > 0 ? ` Stopped with ${left.length} left: ${error.message}.` : "");
+  }
+
+  // src/listing.js
+  var collected = /* @__PURE__ */ new Map();
+  var listedItems = [];
+  var knownItems = [];
+  var subscribedItemIds = /* @__PURE__ */ new Set();
+  var cardsById = /* @__PURE__ */ new Map();
+  function setKnownItems(items, cards) {
+    knownItems = items;
+    cardsById = cards;
+  }
+  function setListedItems(items) {
+    listedItems = items;
+  }
+  function isRemembered(id) {
+    return subscribedItemIds.has(id) || isSavedSubscription(id);
+  }
+  function cardItem(card, appid) {
+    const link = card.querySelector(ITEM_LINK_SELECTOR);
+    const id = link && itemId(link);
+    return {
+      id,
+      // User workshop lists can mix apps; their cards carry their own.
+      appid: card.querySelector("[data-appid]")?.dataset.appid ?? appid,
+      title: cardTitle(card),
+      subscribed: isSubscribed(card) || isRemembered(id)
+    };
+  }
+  function isKnownSubscribed(id) {
+    const card = cardsById.get(id);
+    return isRemembered(id) || Boolean(collected.get(id)?.subscribed || card && isSubscribed(card));
+  }
+  function markItemSubscribed(item, subscribed = true) {
+    if (subscribed) subscribedItemIds.add(item.id);
+    else subscribedItemIds.delete(item.id);
+    const collectedItem = collected.get(item.id);
+    if (collectedItem) collected.set(item.id, { ...collectedItem, subscribed });
+    showPageSubscribed(item.id, subscribed);
+    const card = cardsById.get(item.id);
+    if (!card) return;
+    for (const badge of subscribedBadges(card)) badge.style.display = subscribed ? "" : "none";
+    for (const icon2 of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR))
+      icon2.style.display = subscribed ? "block" : "none";
+    card.querySelector(".general_btn.subscribe")?.classList.toggle("toggled", subscribed);
+  }
+  function forgetSubscription(item) {
+    markItemSubscribed(item, false);
+    removeSubscription(item.id);
+    hooks.applyFilter();
+  }
+
+  // src/bulk-subscribe.js
+  var BULK_UNDO_KEY = "lastBulkSubscribe";
+  var lastBulk = GM_getValue(BULK_UNDO_KEY, null);
+  var subscribing = false;
+  var subscribeProgress = "";
+  var subscribeNotice = "";
+  var subscribeRun = 0;
+  function saveLastBulk(value) {
+    lastBulk = value;
+    GM_setValue(BULK_UNDO_KEY, lastBulk);
+  }
+  function saveUndoRest(bulk, items) {
+    const stored = GM_getValue(BULK_UNDO_KEY, null);
+    if (stored?.at !== bulk.at) lastBulk = stored;
+    else saveLastBulk(items.length > 0 ? { ...bulk, items } : null);
+  }
+  function abandonBulkSubscribe() {
+    subscribeRun++;
+    subscribing = false;
+    subscribeNotice = "";
+  }
+  function showSubscribeNotice(text2, duration = 4e3) {
+    subscribeNotice = text2;
+    hooks.updateSubscribeAllButton();
+    const run = subscribeRun;
+    setTimeout(() => {
+      if (run !== subscribeRun) return;
+      subscribeNotice = "";
+      hooks.updateSubscribeAllButton();
+    }, duration);
+  }
+  async function subscribeToListedItems() {
+    if (subscribing) return;
+    const items = listedItems.filter((item) => !item.subscribed);
+    if (items.length === 0) return;
+    const sessionid = steamSessionId();
+    if (!sessionid) {
+      showSubscribeNotice("Steam Session Not Found; Reload the Page");
+      return;
+    }
+    subscribing = true;
+    subscribeNotice = "";
+    const run = ++subscribeRun;
+    const { changed, failed, left, error } = await changeInBulk(items, (item) => requestSubscribe(item, sessionid), {
+      onProgress(position) {
+        subscribeProgress = `Subscribing ${position}/${items.length}`;
+        hooks.updateSubscribeAllButton();
+      },
+      onChanged(item) {
+        markItemSubscribed(item);
+        hooks.applyFilter();
+      },
+      isAbandoned: () => run !== subscribeRun
+    });
+    addSubscriptions(changed);
+    if (run !== subscribeRun) return;
+    subscribing = false;
+    if (changed.length > 0) {
+      saveLastBulk({ at: Date.now(), items: changed.map(({ id, title, appid }) => ({ id, title, appid })) });
+    }
+    hooks.applyFilter();
+    showSubscribeNotice(
+      `Subscribed ${changed.length}` + (failed.length > 0 ? `, ${failed.length} Failed` : "") + (error ? `, Stopped with ${left.length} Left: ${error.message}` : ""),
+      error ? 15e3 : 4e3
+    );
+  }
+
+  // src/number-formats.js
+  var COMPACT_NUMBER = new Intl.NumberFormat("en", { notation: "compact" });
+  var FULL_NUMBER = new Intl.NumberFormat("en");
+
+  // src/compare.js
+  function clearCompare() {
+    compareSelection.clear();
+    compareSort = null;
+    hooks.applyFilter();
+  }
+  function addListedToCompare(items) {
+    let added = 0;
+    for (const item of items)
+      if (item.id && !compareSelection.has(item.id)) {
+        compareSelection.set(item.id, item);
+        added++;
+      }
+    if (added > 0) hooks.applyFilter();
+    return added;
+  }
+  function detailsPageItem() {
+    if (!IS_DETAILS_PAGE) return null;
+    const id = new URLSearchParams(location.search).get("id");
+    if (!id) return null;
+    const known = knownItems.find((item) => item.id === id);
+    return known ?? {
+      id,
+      appid: pageAppId(),
+      title: document.querySelector(".workshopItemTitle")?.textContent.trim() || id,
+      subscribed: Boolean(document.querySelector(ITEM_SUBSCRIBE_SELECTOR)?.classList.contains("toggled"))
+    };
+  }
+  var compareSelection = /* @__PURE__ */ new Map();
+  var compareSort = null;
+  var COMPARE_COLUMNS = {
+    title: { label: "Item", value: (d, item) => d?.title || item.title || item.id, ascendingFirst: true },
+    updated: {
+      label: "Updated",
+      value: (d) => d?.time_updated ?? null,
+      format: (seconds) => new Date(seconds * 1e3).toLocaleDateString()
+    },
+    size: {
+      label: "Size",
+      value: (d) => d ? Number(d.file_size) : null,
+      format: (bytes) => `${(bytes / 1e6).toFixed(1)} MB`
+    },
+    subscribers: { label: "Subscribers", value: (d) => d?.subscriptions ?? null, format: FULL_NUMBER.format },
+    kept: {
+      label: "Share kept",
+      value: (d) => d?.lifetime_subscriptions > 0 ? d.subscriptions / d.lifetime_subscriptions : null,
+      format: (share) => `${Math.floor(share * 100)}%`
+    },
+    favourites: { label: "Favourites", value: (d) => d?.favorited ?? null, format: FULL_NUMBER.format },
+    perDay: {
+      label: "Subscribers/day",
+      value: (d) => d?.time_created ? d.subscriptions / Math.max(1, (Date.now() / 1e3 - d.time_created) / 86400) : null,
+      format: (count) => Math.round(count).toString()
+    }
+  };
+  function compareValue(column, item) {
+    return COMPARE_COLUMNS[column].value(itemDetails.get(item.id), item);
+  }
+  function toggleCompare(item) {
+    if (!compareSelection.delete(item.id)) compareSelection.set(item.id, item);
+    hooks.applyFilter();
+  }
+  function comparedItems() {
+    const items = [...compareSelection.values()];
+    if (!compareSort) return items;
+    const { column, descending } = compareSort;
+    const values = new Map(items.map((item) => [item, compareValue(column, item)]));
+    return items.sort((a, b) => {
+      const av = values.get(a);
+      const bv = values.get(b);
+      if (av === null || bv === null) return (av === null) - (bv === null);
+      const order = typeof av === "string" ? av.localeCompare(bv) : av - bv;
+      return descending ? -order : order;
+    });
+  }
+  function changeCompareSort(column) {
+    const descending = !COMPARE_COLUMNS[column].ascendingFirst;
+    if (compareSort?.column !== column) compareSort = { column, descending };
+    else if (compareSort.descending === descending) compareSort = { column, descending: !descending };
+    else compareSort = null;
+  }
+  function moveCompared(id, index) {
+    const items = comparedItems().filter((item) => item.id !== id);
+    items.splice(Math.max(0, index), 0, compareSelection.get(id));
+    compareSort = null;
+    compareSelection.clear();
+    for (const item of items) compareSelection.set(item.id, item);
   }
 
   // src/active-profile-status.js
@@ -1459,108 +1991,6 @@ ${text2}`;
     if (fullDialog.open) fullDialog.close();
   }
 
-  // src/hide-rules.js
-  var HIDE_RULES_KEY = "hideRules";
-  var hideRules = GM_getValue(HIDE_RULES_KEY, []);
-  var hideRulesDialog = null;
-  var hideRulesList = null;
-  function matchesHideRule(item) {
-    if (hideRules.length === 0) return false;
-    const d = itemDetails.get(item.id);
-    const title = (d?.title || item.title || "").toLowerCase();
-    return hideRules.some((rule) => {
-      if (rule.type === "keyword") return title.includes(rule.value);
-      if (!d) return false;
-      if (rule.type === "description") return (d.description || "").toLowerCase().includes(rule.value);
-      if (rule.type === "author") return String(d.creator) === rule.value;
-      return false;
-    });
-  }
-  function syncHideRules() {
-    hideRules = GM_getValue(HIDE_RULES_KEY, []);
-  }
-  var sameRule = (a, b) => a.type === b.type && a.value === b.value;
-  function addHideRule(rule) {
-    syncHideRules();
-    if (hideRules.some((other) => sameRule(other, rule))) return;
-    hideRules = [...hideRules, rule];
-    GM_setValue(HIDE_RULES_KEY, hideRules);
-    hooks.applyFilter();
-    if (hideRulesDialog?.open) renderHideRules();
-  }
-  function removeHideRule(rule) {
-    syncHideRules();
-    hideRules = hideRules.filter((other) => !sameRule(other, rule));
-    GM_setValue(HIDE_RULES_KEY, hideRules);
-    hooks.applyFilter();
-    if (hideRulesDialog?.open) renderHideRules();
-  }
-  function restoreHideRules(saved) {
-    const valid = saved.filter(
-      (rule) => ["keyword", "description", "author"].includes(rule?.type) && [rule.value, rule.label].every((text2) => typeof text2 === "string") && rule.value !== ""
-    );
-    for (const { type, value, label } of valid) addHideRule({ type, value, label });
-    return valid.length;
-  }
-  var hideRulesBackup = {
-    accepts: Array.isArray,
-    read: () => GM_getValue(HIDE_RULES_KEY, []),
-    restore: restoreHideRules
-  };
-  function renderHideRules() {
-    const rows = hideRules.map((rule) => {
-      const row = document.createElement("div");
-      row.className = "swh-list-row";
-      const text2 = document.createElement("span");
-      text2.textContent = rule.label;
-      row.append(
-        text2,
-        makeDialogButton("", "Remove", () => removeHideRule(rule))
-      );
-      return row;
-    });
-    hideRulesList.replaceChildren(...rows);
-    if (rows.length === 0) hideRulesList.textContent = "No rules. Add one above, or use Hide Author in a preview.";
-  }
-  function openHideRules() {
-    syncHideRules();
-    renderHideRules();
-    hideRulesDialog.showModal();
-  }
-  function createHideRulesDialog() {
-    hideRulesDialog = makeDialog("hide-rules-list", "Hide Rules", "Close the rules").dialog;
-    const ruleValue = document.createElement("input");
-    ruleValue.id = "hide-subscribed-rule-value";
-    ruleValue.className = "swh-note-input";
-    ruleValue.placeholder = "keyword, or the author’s Steam ID";
-    const ruleType = document.createElement("select");
-    ruleType.id = "hide-subscribed-rule-type";
-    for (const [value, label] of [
-      ["keyword", "Title keyword"],
-      ["description", "Description keyword"],
-      ["author", "Author Steam ID"]
-    ])
-      ruleType.add(new Option(label, value));
-    const ruleAdd = makeDialogButton("rule-add", "Add Rule", () => {
-      const value = ruleValue.value.trim();
-      if (!value) return;
-      const label = `${ruleType.selectedOptions[0].textContent}: ${value}`;
-      addHideRule({
-        type: ruleType.value,
-        value: ruleType.value === "author" ? value : value.toLowerCase(),
-        label
-      });
-      ruleValue.value = "";
-    });
-    const ruleForm = document.createElement("div");
-    ruleForm.className = "swh-dialog-row";
-    ruleForm.append(ruleValue, ruleType, ruleAdd);
-    hideRulesList = document.createElement("div");
-    hideRulesList.className = "swh-dialog-body";
-    hideRulesDialog.append(ruleForm, hideRulesList);
-    return hideRulesDialog;
-  }
-
   // src/item-page.js
   var ANY_ITEM_ID_RE = /\/(?:sharedfiles|workshop)\/filedetails\/\?id=(\d+)/;
   function parseItemPage(html) {
@@ -1738,255 +2168,6 @@ ${text2}`;
     );
   }
 
-  // src/copy-formats.js
-  var lines = (strings) => strings.map((s) => s + "\n").join("");
-  var titled = (value, item, withTitles) => withTitles && item.title ? `${value}	${item.title}` : value;
-  var COPY_FORMATS = {
-    ids: {
-      label: "IDs",
-      noun: "IDs",
-      titles: true,
-      text: (items, withTitles) => lines(items.map((item) => titled(item.id, item, withTitles)))
-    },
-    idsComma: { label: "IDs, comma", noun: "IDs", text: (items) => items.map((item) => item.id).join(",") },
-    idsSemicolon: {
-      label: "IDs, semicolon",
-      noun: "IDs",
-      text: (items) => items.map((item) => item.id).join(";")
-    },
-    urls: {
-      label: "URLs",
-      noun: "URLs",
-      titles: true,
-      text: (items, withTitles) => lines(items.map((item) => titled(ITEM_URL_PREFIX + item.id, item, withTitles)))
-    },
-    steamcmd: {
-      label: "steamcmd",
-      noun: "Commands",
-      skips: (item) => !item.appid,
-      text: (items) => lines(items.filter((item) => item.appid).map((item) => `workshop_download_item ${item.appid} ${item.id}`))
-    },
-    csv: {
-      label: "CSV (details)",
-      noun: "CSV Rows",
-      details: true,
-      text: (items) => lines([
-        DETAILS_COLUMNS.join(","),
-        ...items.map((item) => {
-          const row = detailsRow(item);
-          return DETAILS_COLUMNS.map((column) => `"${String(row[column]).replaceAll('"', '""')}"`).join(",");
-        })
-      ])
-    },
-    json: {
-      label: "JSON (details)",
-      noun: "JSON Items",
-      details: true,
-      text: (items) => JSON.stringify(items.map(detailsRow), null, 2) + "\n"
-    }
-  };
-
-  // src/sorts.js
-  var RATIO_MIN_SUBSCRIBERS = 100;
-  var SORTS = {
-    page: { label: "Page Order" },
-    updated: { label: "Recently Updated", key: (d) => d ? d.time_updated : null },
-    updatedAsc: { label: "Least Recently Updated", key: (d) => d ? d.time_updated : null, asc: true },
-    subscriptions: { label: "Most Subscribed", key: (d) => d ? d.subscriptions : null },
-    subscriptionsAsc: { label: "Least Subscribed", key: (d) => d ? d.subscriptions : null, asc: true },
-    kept: {
-      label: "Share Kept",
-      key: (d) => d && d.lifetime_subscriptions > 0 && d.subscriptions >= RATIO_MIN_SUBSCRIBERS ? d.subscriptions / d.lifetime_subscriptions : null
-    },
-    favPerSub: {
-      label: "Favourites per Subscriber",
-      key: (d) => d && d.subscriptions >= RATIO_MIN_SUBSCRIBERS ? d.favorited / d.subscriptions : null
-    },
-    // Surfaces new mods that "most subscribed" buries.
-    subsPerDay: {
-      label: "Subscribers per Day",
-      key: (d) => d && d.time_created ? d.subscriptions / Math.max(1, (Date.now() / 1e3 - d.time_created) / 86400) : null
-    },
-    size: { label: "Largest Files", key: (d) => d ? Number(d.file_size) : null },
-    sizeAsc: { label: "Smallest Files", key: (d) => d ? Number(d.file_size) : null, asc: true },
-    title: { label: "Title A–Z", text: true }
-  };
-  function sortComparator(sortOrder) {
-    const { text: text2, key, asc } = SORTS[sortOrder];
-    if (text2) return (a, b) => (a.title || "").localeCompare(b.title || "");
-    if (!key) return () => 0;
-    return (a, b) => {
-      const av = key(itemDetails.get(a.id));
-      const bv = key(itemDetails.get(b.id));
-      if (av === null || bv === null) return av === bv ? 0 : av === null ? 1 : -1;
-      return asc ? av - bv : bv - av;
-    };
-  }
-
-  // src/settings.js
-  var FILTER_MODES = {
-    hide: { label: "Hide", button: "Hide Subscribed Items" },
-    dim: { label: "Dim", button: "Dim Subscribed Items" },
-    only: { label: "Only subscribed", button: "Show Only Subscribed" }
-  };
-  var AGE_FILTERS = {
-    any: { label: "Any Update Date", days: 0 },
-    days30: { label: "Updated ≤30 Days", days: 30 },
-    months6: { label: "Updated ≤6 Months", days: 183 },
-    year: { label: "Updated ≤1 Year", days: 365 }
-  };
-  var VERSION_MODES = {
-    hide: { label: "Hide Others" },
-    dim: { label: "Dim Others" },
-    badge: { label: "Badge Others" }
-  };
-  var SEEN_MODES = { off: { label: "Ignore Seen" }, fade: { label: "Fade Seen" }, new: { label: "Only New" } };
-  var bottomCorner = (side) => ({ side, x: 20, edge: "bottom", y: 20 });
-  var isPosition = (value) => isRecord(value) && ["left", "right"].includes(value.side) && ["top", "bottom"].includes(value.edge) && [value.x, value.y].every(Number.isFinite);
-  var isCollectCount = (value) => Number.isInteger(value) && value >= 1 && value <= 50;
-  var SETTINGS = {
-    // The key predates the dim and only modes.
-    filterEnabled: { key: "hideSubscribedItems", fallback: false },
-    filterMode: { key: "filterMode", fallback: "hide", options: Object.keys(FILTER_MODES) },
-    panelMode: { key: "panelMode", fallback: "wide", options: ["wide", "collapsed", "rail"] },
-    panelPosition: { key: "panelPosition", fallback: bottomCorner("left"), valid: isPosition },
-    // For collections and single items, whose main column is on the left.
-    detailsPanelPosition: { key: "detailsPanelPosition", fallback: bottomCorner("right"), valid: isPosition },
-    copyFormat: { key: "copyFormat", fallback: "ids", options: Object.keys(COPY_FORMATS) },
-    copyTitles: { key: "copyTitles", fallback: false },
-    collectCount: { key: "collectPageCount", fallback: 5, valid: isCollectCount },
-    sortOrder: { key: "sortOrder", fallback: "page", options: Object.keys(SORTS) },
-    ageFilter: { key: "ageFilter", fallback: "any", options: Object.keys(AGE_FILTERS) },
-    versionMode: { key: "versionMode", fallback: "hide", options: Object.keys(VERSION_MODES) },
-    cardInfo: { key: "cardInfo", fallback: false },
-    seenMode: { key: "seenMode", fallback: "off", options: Object.keys(SEEN_MODES) },
-    endlessReview: { key: "reviewEndless", fallback: false },
-    pasteSkipSubscribed: { key: "pasteSkipSubscribed", fallback: true }
-  };
-  function isValid({ fallback, options, valid = (value2) => typeof value2 === typeof fallback }, value) {
-    return options ? options.includes(value) : valid(value);
-  }
-  function readSettings() {
-    const values = {};
-    for (const [name, setting] of Object.entries(SETTINGS)) {
-      const value = GM_getValue(setting.key, setting.fallback);
-      values[name] = isValid(setting, value) ? value : setting.fallback;
-    }
-    if (GM_getValue(SETTINGS.panelMode.key, null) === null && GM_getValue("panelCollapsed", false))
-      values.panelMode = "collapsed";
-    return values;
-  }
-  var settings = readSettings();
-  function saveSetting(name, value) {
-    settings[name] = value;
-    GM_setValue(SETTINGS[name].key, value);
-  }
-  function restoreSettings(saved) {
-    const names = Object.keys(SETTINGS).filter((name) => isValid(SETTINGS[name], saved[name]));
-    for (const name of names) saveSetting(name, saved[name]);
-    return names.length;
-  }
-  var settingsBackup = { accepts: isRecord, read: readSettings, restore: restoreSettings };
-
-  // src/tracked-collections.js
-  var TRACKED_COLLECTIONS_KEY = "trackedCollections";
-  var trackedCollections = GM_getValue(TRACKED_COLLECTIONS_KEY, {});
-  var trackedIndex = null;
-  function trackedTitles(itemId3) {
-    if (!trackedIndex) {
-      trackedIndex = /* @__PURE__ */ new Map();
-      for (const collection of Object.values(trackedCollections)) {
-        for (const id of collection.ids) {
-          if (!trackedIndex.has(id)) trackedIndex.set(id, []);
-          trackedIndex.get(id).push(collection.title);
-        }
-      }
-    }
-    return trackedIndex.get(itemId3) ?? [];
-  }
-  function syncTrackedCollections() {
-    trackedCollections = GM_getValue(TRACKED_COLLECTIONS_KEY, {});
-  }
-  function saveTrackedCollections() {
-    GM_setValue(TRACKED_COLLECTIONS_KEY, trackedCollections);
-    trackedIndex = null;
-    hooks.applyFilter();
-  }
-  function trackCollection(id, title, ids) {
-    syncTrackedCollections();
-    trackedCollections[id] = { title, ids, savedAt: Date.now() };
-    saveTrackedCollections();
-  }
-  function untrackCollection(id) {
-    syncTrackedCollections();
-    delete trackedCollections[id];
-    saveTrackedCollections();
-  }
-  function isTracked([id, collection]) {
-    if (!isId(id) || !isRecord(collection)) return false;
-    const { title, ids, savedAt } = collection;
-    return typeof title === "string" && Array.isArray(ids) && ids.every(isId) && Number.isFinite(savedAt);
-  }
-  function restoreTrackedCollections(saved) {
-    const valid = Object.entries(saved).filter(isTracked);
-    syncTrackedCollections();
-    Object.assign(trackedCollections, Object.fromEntries(valid));
-    saveTrackedCollections();
-    return valid.length;
-  }
-  var trackedCollectionsBackup = {
-    accepts: isRecord,
-    read: () => GM_getValue(TRACKED_COLLECTIONS_KEY, {}),
-    restore: restoreTrackedCollections
-  };
-
-  // src/versions.js
-  var VERSION_TAG_RE = /^(?:(?:build|version|v)\s*\d+(?:\.\d+)*|\d+(?:\.\d+)+)$/i;
-  var VERSIONS_KEY = "gameVersions";
-  var listingApp = null;
-  var version = "";
-  var knownVersions = [];
-  function itemVersions(details) {
-    return (details.tags ?? []).map(({ tag }) => tag).filter((tag) => VERSION_TAG_RE.test(tag)).sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
-  }
-  function selectListingApp(appid) {
-    if (listingApp !== null || appid === null) return;
-    listingApp = appid;
-    version = GM_getValue(VERSIONS_KEY, {})[listingApp] ?? "";
-  }
-  function forgetListingApp() {
-    listingApp = null;
-    version = "";
-  }
-  function saveVersion(value) {
-    version = value;
-    GM_setValue(VERSIONS_KEY, { ...GM_getValue(VERSIONS_KEY, {}), [listingApp]: version });
-  }
-  function restoreVersions(saved) {
-    const valid = Object.entries(saved).filter(([appid, value]) => isId(appid) && typeof value === "string");
-    GM_setValue(VERSIONS_KEY, { ...GM_getValue(VERSIONS_KEY, {}), ...Object.fromEntries(valid) });
-    return valid.length;
-  }
-  var versionsBackup = {
-    accepts: isRecord,
-    read: () => GM_getValue(VERSIONS_KEY, {}),
-    restore: restoreVersions
-  };
-  function updateKnownVersions(items) {
-    const ofListingApp = items.map((item) => itemDetails.get(item.id)).filter((d) => d && isOfListingApp(d));
-    knownVersions = itemVersions({ tags: ofListingApp.flatMap((d) => d.tags ?? []) }).filter(
-      (v, index, all) => v !== all[index - 1]
-    );
-  }
-  function isOfListingApp(details) {
-    return String(details.consumer_app_id) === listingApp;
-  }
-  function matchesVersion(item) {
-    if (!version) return true;
-    const d = itemDetails.get(item.id);
-    return Boolean(d) && (!isOfListingApp(d) || itemVersions(d).includes(version));
-  }
-
   // src/card-info.js
   var RELATIVE_TIME = new Intl.RelativeTimeFormat("en");
   var AGE_UNITS = [
@@ -2148,50 +2329,6 @@ ${text2}`;
       text: { busy: "Subscribing…", failed: "Subscribe Failed, Retry" }[state] || "Subscribe",
       title: missingCount === 0 ? `Subscribe to this item, without its required items, and ${then} (S)` : `Subscribe to this item alone; its ${kept} unsubscribed, and ${then} (S)`
     };
-  }
-
-  // src/review-queue.js
-  var REVIEW_KEY = "reviewQueue";
-  var review = GM_getValue(REVIEW_KEY, null);
-  function saveReview(value) {
-    review = value;
-    GM_setValue(REVIEW_KEY, review);
-    refreshReview();
-  }
-  function syncReview() {
-    review = GM_getValue(REVIEW_KEY, null);
-    syncNotInterested();
-    refreshReview();
-  }
-  function restoreReview({ items, position }) {
-    syncReview();
-    if (review || !Array.isArray(items) || !items.every(isItem)) return 0;
-    if (!Number.isInteger(position) || position < 0 || position > items.length) return 0;
-    saveReview({ items: toReviewItems(items), position });
-    return 1;
-  }
-  var reviewBackup = { accepts: isRecord, read: () => GM_getValue(REVIEW_KEY, null), restore: restoreReview };
-  function toReviewItems(items) {
-    return items.map(({ id, title, cleanup }) => cleanup === true ? { id, title, cleanup } : { id, title });
-  }
-  function unqueuedItems(items) {
-    const queued = new Set(review?.items.map((item) => item.id));
-    return items.filter((item) => !queued.has(item.id));
-  }
-  function reviewIndex() {
-    if (!review || !IS_DETAILS_PAGE) return -1;
-    const id = new URLSearchParams(location.search).get("id");
-    return review.items.findIndex((item) => item.id === id);
-  }
-  function queueAfter(index, postpone) {
-    const items = [...review.items];
-    if (postpone) items.push(...items.splice(index, 1));
-    return { items, position: postpone ? index : index + 1 };
-  }
-  function refreshReview() {
-    hooks.updateReviewButtons();
-    scheduleApplyFilter();
-    hooks.updatePreview();
   }
 
   // src/collect.js
@@ -3228,87 +3365,6 @@ ${text2}`;
     actions.querySelector('[data-action="note"]').classList.toggle("swh-active", itemNotes.has(item.id));
   }
 
-  // src/seen.js
-  var SEEN_KEY = "seenItems";
-  var SEEN_CAP = 5e3;
-  var seenIds = new Set(GM_getValue(SEEN_KEY, []));
-  var seenObserver = null;
-  var seenTimers = /* @__PURE__ */ new Map();
-  var unsavedSeen = /* @__PURE__ */ new Set();
-  var seenSaveTimer = null;
-  function saveSeen(older = []) {
-    clearTimeout(seenSaveTimer);
-    const all = /* @__PURE__ */ new Set([...older, ...GM_getValue(SEEN_KEY, []), ...unsavedSeen]);
-    seenIds = new Set([...all].slice(-SEEN_CAP));
-    unsavedSeen.clear();
-    GM_setValue(SEEN_KEY, [...seenIds]);
-  }
-  function saveUnsaved() {
-    if (unsavedSeen.size > 0) saveSeen();
-  }
-  function markSeen(id) {
-    if (!id || seenIds.has(id)) return;
-    seenIds.add(id);
-    unsavedSeen.add(id);
-    clearTimeout(seenSaveTimer);
-    seenSaveTimer = setTimeout(() => saveSeen(), 2e3);
-    scheduleApplyFilter();
-  }
-  function watchSeen(card, item) {
-    if (!item.id) return;
-    card.seenItemId = item.id;
-    if (settings.seenMode === "off" || seenIds.has(item.id)) return;
-    seenObserver?.observe(card);
-  }
-  function changeSeenMode(value) {
-    saveSetting("seenMode", value);
-    hooks.applyFilter();
-  }
-  function clearSeen() {
-    clearTimeout(seenSaveTimer);
-    unsavedSeen.clear();
-    seenIds = /* @__PURE__ */ new Set();
-    GM_setValue(SEEN_KEY, []);
-    hooks.applyFilter();
-  }
-  function restoreSeen(saved) {
-    const valid = saved.filter(isId);
-    saveSeen(valid);
-    hooks.applyFilter();
-    return valid.length;
-  }
-  var seenBackup = { accepts: Array.isArray, read: () => GM_getValue(SEEN_KEY, []), restore: restoreSeen };
-  function startSeenTracking() {
-    seenObserver = new IntersectionObserver(
-      (entries) => {
-        for (const entry2 of entries) {
-          const card = entry2.target;
-          clearTimeout(seenTimers.get(card));
-          seenTimers.delete(card);
-          if (!entry2.isIntersecting || settings.seenMode === "off") continue;
-          seenTimers.set(
-            card,
-            setTimeout(() => {
-              seenTimers.delete(card);
-              seenObserver.unobserve(card);
-              markSeen(card.seenItemId);
-            }, 1e3)
-          );
-        }
-      },
-      { threshold: [0.5] }
-    );
-    const openLink = (event) => {
-      const link = event.target.closest?.('a[href*="/sharedfiles/filedetails/"]');
-      if (!link) return;
-      markSeen(itemId(link));
-      saveUnsaved();
-    };
-    document.addEventListener("click", openLink, true);
-    document.addEventListener("auxclick", (event) => event.button === 1 && openLink(event), true);
-    window.addEventListener("pagehide", saveUnsaved);
-  }
-
   // src/item-view.js
   function keeps(subscribed) {
     return !settings.filterEnabled || settings.filterMode === "only" === subscribed;
@@ -3975,29 +4031,39 @@ ${text2}`;
     return profileDialog;
   }
 
-  // src/backup.js
-  var FORMAT = "steam-workshop-helper-backup";
-  var VERSION = 1;
-  var PARTS = [
-    ["settings", "settings", settingsBackup],
-    ["gameVersions", "game versions", versionsBackup],
-    ["notes", "notes", notesBackup],
-    ["hideRules", "hide rules", hideRulesBackup],
-    ["notInterested", "not interested", notInterestedBackup],
-    ["seen", "seen items", seenBackup],
-    ["trackedCollections", "tracked collections", trackedCollectionsBackup],
-    ["snapshots", "subscription snapshots", snapshotsBackup],
-    ["updateTimes", "What Changed baseline", updateTimesBackup],
-    ["activeProfile", "active mod list", activeProfileBackup],
-    ["review", "unfinished review", reviewBackup]
-  ];
-  function createBackup() {
-    const parts = PARTS.map(([name, , part]) => [name, part.read()]);
-    return { format: FORMAT, version: VERSION, savedAt: (/* @__PURE__ */ new Date()).toISOString(), ...Object.fromEntries(parts) };
+  // src/auto-backup-controls.js
+  var fileStatus = null;
+  function updateAutoBackup() {
+    const { savedAt } = backupState("file");
+    setText(fileStatus, savedAt ? `Last saved ${new Date(savedAt).toLocaleString()}.` : "");
   }
-  function restoreBackup(data) {
-    if (data?.format !== FORMAT || data.version !== VERSION) return null;
-    return PARTS.filter(([name, , part]) => part.accepts(data[name])).map(([name, label, part]) => [label, part.restore(data[name])]).filter(([, count]) => count > 0);
+  function periodSelect(setting, text2) {
+    const label = document.createElement("label");
+    const select = document.createElement("select");
+    select.id = `hide-subscribed-${setting}`;
+    for (const [value, { label: name }] of Object.entries(BACKUP_PERIODS)) select.append(new Option(name, value));
+    select.value = settings[setting];
+    select.addEventListener("change", () => {
+      saveSetting(setting, select.value);
+      runAutoBackups();
+      updateAutoBackup();
+    });
+    label.append(text2, select);
+    return label;
+  }
+  function createAutoBackupControls() {
+    const heading = document.createElement("strong");
+    heading.textContent = "Automatic Backup";
+    const explanation = document.createElement("div");
+    explanation.textContent = "Made when you visit a Workshop page and the last one is old enough.";
+    fileStatus = document.createElement("span");
+    const fileRow = document.createElement("div");
+    fileRow.className = "swh-backup-row";
+    fileRow.append(periodSelect("autoBackupFile", "Save a file to your downloads: "), fileStatus);
+    const section = document.createElement("div");
+    section.id = "hide-subscribed-auto-backup";
+    section.append(heading, explanation, fileRow);
+    return section;
   }
 
   // src/backup-dialog.js
@@ -4010,8 +4076,7 @@ ${text2}`;
     reloadButton.hidden = !restored;
   }
   function saveBackup() {
-    const backup = createBackup();
-    downloadJson(`steam-workshop-helper-${backup.savedAt.slice(0, 10)}.json`, backup);
+    downloadBackup();
     showStatus("Backup saved to your downloads.");
   }
   async function chooseBackup() {
@@ -4029,6 +4094,7 @@ ${text2}`;
   }
   function openBackup() {
     showStatus("");
+    updateAutoBackup();
     backupDialog.showModal();
   }
   function createBackupDialog() {
@@ -4040,7 +4106,7 @@ ${text2}`;
     backupStatus = document.createElement("div");
     backupStatus.id = "hide-subscribed-backup-status";
     backupStatus.setAttribute("role", "status");
-    body.append(explanation, backupStatus);
+    body.append(explanation, backupStatus, createAutoBackupControls());
     const actions = document.createElement("div");
     actions.className = "swh-dialog-row";
     reloadButton = makeDialogButton("backup-reload", "Reload Page", () => location.reload());
@@ -5532,7 +5598,19 @@ ${text2}`;
 				height: fit-content;
 				max-height: calc(100vh - 32px);
 			}
-			#hide-subscribed-container .swh-list-row {
+			#hide-subscribed-auto-backup {
+		margin-top: 16px;
+		padding-top: 12px;
+		border-top: 1px solid #2a475e;
+	}
+	#hide-subscribed-container .swh-backup-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+		margin-top: 8px;
+	}
+	#hide-subscribed-container .swh-list-row {
 				display: flex;
 				align-items: center;
 				justify-content: space-between;
@@ -6545,8 +6623,11 @@ ${text2}`;
     createFloatingPanel();
     startSeenTracking();
     applyFilter();
+    runAutoBackups();
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) syncReview();
+      if (document.hidden) return;
+      syncReview();
+      runAutoBackups();
     });
     const observer = new MutationObserver((mutations) => {
       if (mutations.every((m) => ui.panel.contains(m.target) || isInConfig(m.target))) return;

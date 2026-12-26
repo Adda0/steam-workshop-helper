@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { openPage, runScenario, startBrowser } from './browser.mjs';
-import { BROWSE, card, click, key, scenarios, text } from './scenarios.mjs';
+import { BROWSE, card, click, key, scenarios, set, text } from './scenarios.mjs';
 import { itemUrl, json, NOW } from './steam-fixture.mjs';
 
 let browser;
@@ -300,6 +300,22 @@ describe('what the page shows', { concurrency: true }, () => {
 			'the settings after a reload',
 		);
 		assert.match(await target.evaluate(`document.getElementById('grid').textContent`), /keep me/);
+	});
+
+	test('an automatic file is saved at once, then only when the period has passed', async (t) => {
+		const page = await open(t, BROWSE);
+		const downloads = async () => (await page.snapshot()).log.filter(([kind]) => kind === 'download').length;
+		await page.step(click('backup'));
+		await page.step(set('autoBackupFile', 'week'));
+		assert.equal(await downloads(), 1);
+		assert.match(await textOf(page, 'auto-backup'), /Last saved/);
+		assert.equal(JSON.parse(await page.evaluate('window.__downloaded')).format, 'steam-workshop-helper-backup');
+		await page.step(['reload', 'location.reload()']);
+		assert.equal(await downloads(), 0);
+
+		await page.evaluate(`GM_setValue('autoBackupState', { file: { savedAt: ${NOW - 8 * 86400000} } })`);
+		await page.step(['reload a week later', 'location.reload()']);
+		assert.equal(await downloads(), 1);
 	});
 
 	test('another file restores nothing', async (t) => {

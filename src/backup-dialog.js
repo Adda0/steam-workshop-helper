@@ -1,5 +1,7 @@
-import { createBackup, restoreBackup } from './backup.js';
-import { downloadJson, makeDialog, makeDialogButton, pickJsonFile, setText } from './dom.js';
+import { createAutoBackupControls, updateAutoBackup } from './auto-backup-controls.js';
+import { downloadBackup } from './auto-backup.js';
+import { restoreBackup } from './backup.js';
+import { makeDialog, makeDialogButton, pickJsonFile, setText } from './dom.js';
 
 let backupDialog = null;
 let backupStatus = null;
@@ -17,8 +19,7 @@ function showStatus(text, restored = false) {
 }
 
 function saveBackup() {
-	const backup = createBackup();
-	downloadJson(`steam-workshop-helper-${backup.savedAt.slice(0, 10)}.json`, backup);
+	downloadBackup();
 	showStatus('Backup saved to your downloads.');
 }
 
@@ -38,6 +39,7 @@ async function chooseBackup() {
 
 export function openBackup() {
 	showStatus('');
+	updateAutoBackup();
 	backupDialog.showModal();
 }
 
@@ -50,7 +52,7 @@ export function createBackupDialog() {
 	backupStatus = document.createElement('div');
 	backupStatus.id = 'hide-subscribed-backup-status';
 	backupStatus.setAttribute('role', 'status');
-	body.append(explanation, backupStatus);
+	body.append(explanation, backupStatus, createAutoBackupControls());
 	const actions = document.createElement('div');
 	actions.className = 'swh-dialog-row';
 	reloadButton = makeDialogButton('backup-reload', 'Reload Page', () => location.reload());
