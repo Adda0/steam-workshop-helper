@@ -355,8 +355,21 @@ export function updatePreview() {
 	setControlDisabled(subscribe, busy || !details);
 	subscribe.classList.toggle('swh-unsubscribe', subscribed);
 	const rejected = notInterested.has(item.id);
-	reject.textContent = rejected ? 'Undo Not Interested' : 'Not Interested';
-	reject.disabled = subscribed && !rejected;
+	if (reject.dataset.rejected !== String(rejected)) {
+		reject.dataset.rejected = rejected;
+		reject.classList.toggle('swh-undo', rejected);
+		reject.replaceChildren(
+			icon(rejected ? 'unreject' : 'reject'),
+			document.createTextNode(rejected ? 'Undo Not Interested' : 'Not Interested'),
+		);
+		setTitle(
+			reject,
+			rejected
+				? 'You hid this item: show it in the lists again, and stay on it (X)'
+				: 'Hide this item from every list until you restore it, and move on (X)',
+		);
+	}
+	setControlDisabled(reject, subscribed && !rejected);
 	// A lone card preview has no queue to move through. Disabled buttons
 	// also swallow the keyboard shortcuts, which click them.
 	for (const control of [previous, later, next]) {
@@ -544,7 +557,6 @@ export function createPreview() {
 	requiredBox.hidden = true;
 	replacements.className = 'swh-replacement';
 	replacements.hidden = true;
-	reject.title = 'Hide this item from every list until you restore it, and move on (X)';
 	later.title = 'Move this item to the end of the review (L)';
 	page.title =
 		'Open the item’s Steam page in the review tab, where the review can continue too (O); middle-click or Ctrl+click opens it in the background';

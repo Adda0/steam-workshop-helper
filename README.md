@@ -58,6 +58,7 @@ The panel offers these actions:
   - **Subscribe with Required** also subscribes to everything the item requires, however deep the chain goes, like
     Steam's own **Subscribe to All** button.
   - **Not Interested** hides the item from every list from now on, and moves on.
+    On such an item, the button is a yellow **Undo Not Interested** with a crossed-out icon, and stays on the item.
   - **Later** moves the item to the end of the review.
   - **→** moves on without deciding; **←** goes back, e.g. to undo **Not Interested**. Left of them is your place (3/30).
     **Full Page** opens the item's Steam page, e.g. for screenshots, required items or comments. The page has its own

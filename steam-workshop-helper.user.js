@@ -630,6 +630,7 @@ ${text2}`;
     finish: '<path d="m5 12 5 5 9-10"/>',
     stop: '<path d="m6 6 12 12M18 6 6 18"/>',
     reject: '<circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/>',
+    unreject: '<circle cx="12" cy="12" r="7.5"/><path d="m6.7 6.7 10.6 10.6"/><path d="M22 2 2 22" stroke-width="2.6"/>',
     later: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>',
     subscribe: '<path d="M6 3h12v18l-6-4-6 4z"/><path d="M9 8h6M12 5v6"/>',
     subscribed: '<path d="M6 3h12v18l-6-4-6 4z"/><path d="m9 9 2 2 4-4"/>',
@@ -2700,8 +2701,19 @@ ${text2}`;
     setControlDisabled(subscribe, busy || !details);
     subscribe.classList.toggle("swh-unsubscribe", subscribed);
     const rejected = notInterested.has(item.id);
-    reject.textContent = rejected ? "Undo Not Interested" : "Not Interested";
-    reject.disabled = subscribed && !rejected;
+    if (reject.dataset.rejected !== String(rejected)) {
+      reject.dataset.rejected = rejected;
+      reject.classList.toggle("swh-undo", rejected);
+      reject.replaceChildren(
+        icon(rejected ? "unreject" : "reject"),
+        document.createTextNode(rejected ? "Undo Not Interested" : "Not Interested")
+      );
+      setTitle(
+        reject,
+        rejected ? "You hid this item: show it in the lists again, and stay on it (X)" : "Hide this item from every list until you restore it, and move on (X)"
+      );
+    }
+    setControlDisabled(reject, subscribed && !rejected);
     for (const control of [previous, later, next]) {
       control.hidden = single;
       control.disabled = single;
@@ -2872,7 +2884,6 @@ ${text2}`;
     requiredBox.hidden = true;
     replacements.className = "swh-replacement";
     replacements.hidden = true;
-    reject.title = "Hide this item from every list until you restore it, and move on (X)";
     later.title = "Move this item to the end of the review (L)";
     page.title = "Open the item’s Steam page in the review tab, where the review can continue too (O); middle-click or Ctrl+click opens it in the background";
     next.title = "Move on without deciding (→)";
@@ -3370,7 +3381,11 @@ ${text2}`;
           control.classList.toggle("swh-review-button", !isRail);
         }
         const rejectText = rejected ? "Undo Not Interested" : "Not Interested";
-        ui.itemRejectButton.replaceChildren(isRail ? icon("reject") : rejectText);
+        const rejectIcon = rejected ? "unreject" : "reject";
+        ui.itemRejectButton.replaceChildren(isRail ? icon(rejectIcon) : rejectText);
+        railButtons.itemReject.replaceChildren(icon(rejectIcon));
+        for (const control of [ui.itemRejectButton, railButtons.itemReject])
+          control.classList.toggle("swh-undo", rejected);
         setControlLabel(
           ui.itemRejectButton,
           rejected ? rejectText : "Not interested: hide this item from every list"
@@ -5238,7 +5253,7 @@ ${text2}`;
 				#hide-subscribed-container #hide-subscribed-preview-actions {
 					grid-area: actions;
 					display: grid;
-					grid-template-columns: 3fr 2fr;
+					grid-template-columns: minmax(0, 1fr) auto;
 					align-items: stretch;
 				}
 				#hide-subscribed-preview-actions > .swh-review-button {
@@ -5263,6 +5278,18 @@ ${text2}`;
 			}
 			#hide-subscribed-container #hide-subscribed-preview-subscribe.swh-unsubscribe {
 				background: #7a3b34;
+			}
+			/* Over the inline colours of the panel's buttons. */
+			#hide-subscribed-container .swh-undo {
+				color: #1b2838 !important;
+				background: #e5b143 !important;
+			}
+			#hide-subscribed-container #hide-subscribed-preview-reject .swh-icon {
+				display: inline-block;
+				width: 15px;
+				height: 15px;
+				margin-right: 5px;
+				vertical-align: -3px;
 			}
 			#hide-subscribed-preview-required {
 				margin: 0 0 10px;

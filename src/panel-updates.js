@@ -315,7 +315,11 @@ function updateItemSubscribeButton() {
 				control.classList.toggle('swh-review-button', !isRail);
 			}
 			const rejectText = rejected ? 'Undo Not Interested' : 'Not Interested';
-			ui.itemRejectButton.replaceChildren(isRail ? icon('reject') : rejectText);
+			const rejectIcon = rejected ? 'unreject' : 'reject';
+			ui.itemRejectButton.replaceChildren(isRail ? icon(rejectIcon) : rejectText);
+			railButtons.itemReject.replaceChildren(icon(rejectIcon));
+			for (const control of [ui.itemRejectButton, railButtons.itemReject])
+				control.classList.toggle('swh-undo', rejected);
 			setControlLabel(
 				ui.itemRejectButton,
 				rejected ? rejectText : 'Not interested: hide this item from every list',

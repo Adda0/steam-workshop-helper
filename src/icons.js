@@ -15,6 +15,8 @@ const ICON_PATHS = {
 	finish: '<path d="m5 12 5 5 9-10"/>',
 	stop: '<path d="m6 6 12 12M18 6 6 18"/>',
 	reject: '<circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/>',
+	unreject:
+		'<circle cx="12" cy="12" r="7.5"/><path d="m6.7 6.7 10.6 10.6"/><path d="M22 2 2 22" stroke-width="2.6"/>',
 	later: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>',
 	subscribe: '<path d="M6 3h12v18l-6-4-6 4z"/><path d="M9 8h6M12 5v6"/>',
 	subscribed: '<path d="M6 3h12v18l-6-4-6 4z"/><path d="m9 9 2 2 4-4"/>',

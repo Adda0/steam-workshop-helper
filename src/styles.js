@@ -313,7 +313,7 @@ export const PANEL_CSS = `
 				#hide-subscribed-container #hide-subscribed-preview-actions {
 					grid-area: actions;
 					display: grid;
-					grid-template-columns: 3fr 2fr;
+					grid-template-columns: minmax(0, 1fr) auto;
 					align-items: stretch;
 				}
 				#hide-subscribed-preview-actions > .swh-review-button {
@@ -338,6 +338,18 @@ export const PANEL_CSS = `
 			}
 			#hide-subscribed-container #hide-subscribed-preview-subscribe.swh-unsubscribe {
 				background: #7a3b34;
+			}
+			/* Over the inline colours of the panel's buttons. */
+			#hide-subscribed-container .swh-undo {
+				color: #1b2838 !important;
+				background: #e5b143 !important;
+			}
+			#hide-subscribed-container #hide-subscribed-preview-reject .swh-icon {
+				display: inline-block;
+				width: 15px;
+				height: 15px;
+				margin-right: 5px;
+				vertical-align: -3px;
 			}
 			#hide-subscribed-preview-required {
 				margin: 0 0 10px;
