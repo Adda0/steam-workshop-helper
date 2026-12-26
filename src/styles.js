@@ -205,11 +205,136 @@ export const PANEL_CSS = `
 				color: #67c1f5;
 				overflow-wrap: anywhere;
 			}
+			/* The preview takes the whole window. In percent, as 100vw would
+			   reach under the page's scroll bar. */
+			#hide-subscribed-container #hide-subscribed-preview {
+				width: 100%;
+				height: 100%;
+				padding: 10px 14px;
+				border: none;
+				border-radius: 0;
+				scrollbar-color: #4d6b80 transparent;
+			}
 			#hide-subscribed-preview-image {
 				display: block;
 				max-width: 100%;
 				max-height: 360px;
 				margin: 0 auto 10px;
+			}
+			#hide-subscribed-preview-upcoming {
+				display: none;
+			}
+			#hide-subscribed-preview-hints:not([hidden]) {
+				margin: 0 0 10px;
+				padding: 8px 10px;
+				background: #20303f;
+				border-left: 3px solid #8f98a0;
+				font-size: 13px;
+				overflow-wrap: anywhere;
+			}
+			#hide-subscribed-preview-hints > div + div {
+				margin-top: 6px;
+			}
+			/* Image beside the facts while the description is below them. */
+			@media (min-width: 700px) and (max-width: 1199.98px) {
+				#hide-subscribed-preview-media {
+					display: grid;
+					grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+					column-gap: 14px;
+				}
+				#hide-subscribed-preview-image {
+					max-height: 260px;
+				}
+				#hide-subscribed-preview-shots {
+					grid-column: 1 / -1;
+				}
+			}
+			/* Media | description | notes above the buttons. */
+			@media (min-width: 1200px) {
+				#hide-subscribed-container #hide-subscribed-preview[open] {
+					display: grid;
+					grid-template:
+						"media head head" auto
+						"media text side" minmax(0, 1fr)
+						"media text actions" auto / clamp(340px, 30vw, 900px) minmax(0, 1fr) 280px;
+					gap: 10px 16px;
+				}
+				#hide-subscribed-container #hide-subscribed-preview-body {
+					display: contents;
+				}
+				#hide-subscribed-preview > .swh-dialog-row {
+					grid-area: head;
+				}
+				#hide-subscribed-preview-media {
+					grid-area: media;
+				}
+				#hide-subscribed-preview-description {
+					grid-area: text;
+				}
+				#hide-subscribed-preview-side {
+					grid-area: side;
+				}
+				#hide-subscribed-preview :is(#hide-subscribed-preview-media, #hide-subscribed-preview-description, #hide-subscribed-preview-side) {
+					overflow-y: auto;
+					padding-right: 6px;
+					overscroll-behavior: contain;
+					scrollbar-width: thin;
+				}
+				#hide-subscribed-preview-image {
+					max-height: 45vh;
+				}
+				#hide-subscribed-preview-shots:not([hidden]) {
+					display: grid;
+					grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+				}
+				#hide-subscribed-preview #hide-subscribed-preview-shots img {
+					box-sizing: border-box;
+					width: 100%;
+					height: auto;
+					aspect-ratio: 16 / 9;
+				}
+				#hide-subscribed-container #hide-subscribed-preview-screenshots {
+					display: none;
+				}
+				#hide-subscribed-preview-upcoming:not([hidden]) {
+					display: block;
+					color: #8f98a0;
+					font-size: 12px;
+				}
+				#hide-subscribed-preview-upcoming::before {
+					content: "Up next";
+					color: #67c1f5;
+				}
+				#hide-subscribed-preview-upcoming > div {
+					overflow: hidden;
+					text-overflow: ellipsis;
+					white-space: nowrap;
+				}
+				#hide-subscribed-container #hide-subscribed-preview-actions {
+					grid-area: actions;
+					display: grid;
+					grid-template-columns: 3fr 2fr;
+					align-items: stretch;
+				}
+				#hide-subscribed-preview-actions > .swh-review-button {
+					text-align: center;
+				}
+				#hide-subscribed-preview-actions > :is(#hide-subscribed-preview-subscribe, #hide-subscribed-preview-subscribe-required, .swh-review-navigation) {
+					grid-column: 1 / -1;
+				}
+				#hide-subscribed-preview-actions > .swh-review-button[data-key]::after {
+					content: attr(data-key) / "";
+					margin-left: 6px;
+					opacity: 0.6;
+					font-weight: normal;
+				}
+				#hide-subscribed-preview-actions .swh-review-navigation > * {
+					flex: 1;
+					text-align: center;
+				}
+			}
+			#hide-subscribed-container #hide-subscribed-preview-subscribe {
+				background: #4c6b22;
 			}
 			#hide-subscribed-preview-required {
 				margin: 0 0 10px;
@@ -302,6 +427,41 @@ export const PANEL_CSS = `
 				margin-bottom: 10px;
 				color: #8f98a0;
 				font-size: 12px;
+			}
+			#hide-subscribed-preview-meta .swh-facts {
+				display: grid;
+				grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+				gap: 4px;
+			}
+			#hide-subscribed-preview-meta .swh-facts > * {
+				padding: 4px 8px;
+				color: #8f98a0;
+				background: #20303f;
+				border-radius: 2px;
+				font-size: 11px;
+				line-height: 1.35;
+				text-decoration: none;
+				overflow-wrap: anywhere;
+			}
+			#hide-subscribed-preview-meta .swh-facts strong {
+				display: block;
+				color: #fff;
+				font-size: 13px;
+			}
+			#hide-subscribed-preview-meta .swh-facts a strong {
+				color: #67c1f5;
+			}
+			#hide-subscribed-preview-meta .swh-tags {
+				display: flex;
+				flex-wrap: wrap;
+				gap: 4px;
+				margin-top: 6px;
+			}
+			#hide-subscribed-preview-meta .swh-tags > span {
+				padding: 1px 7px;
+				color: #c6d4df;
+				background: #2a475e;
+				border-radius: 8px;
 			}
 			#hide-subscribed-preview-description {
 				white-space: pre-wrap;

@@ -37,13 +37,21 @@ The panel offers these actions:
   unsubscribed ones (or the subscribed ones in **Only subscribed** mode; dimmed items are not listed). Your browser may
   need you to allow multiple pop-ups for the site.
 - **Review One by One (N)** goes through the same `N` items one at a time instead of opening them all at once. Each item
-  shows as a light preview over the list: image, last update, size, subscribers, tags and the full description.
-  If the item requires other items you are not subscribed to, the preview lists them with links, and offers
-  **Subscribe with Required** next to **Subscribe**. If the item's page could not be read, the preview says its
-  required items are unknown instead of claiming there are none.
-  Items with more than one screenshot get a **Screenshots (N)** toggle: it shows their thumbnails, and clicking a
-  thumbnail enlarges it in place of the preview image. Steam's Web API only provides the single preview image, so the
-  screenshots are read from the same item page fetch as the required items.
+  shows as a light preview over the whole window. In windows at least 1200px wide it has three columns:
+  - Left: the image, the item's numbers (updated, posted, subscribers and how many stayed, favourites, views, size,
+    rating, comments, change notes, author), its tags and all its screenshots. Clicking a screenshot enlarges it in
+    place of the image; clicking it again brings the image back.
+  - Middle: the full description.
+  - Right: required items you are not subscribed to, replacements and compatibility reports (RimWorld), your note,
+    tracked collections the item is in, a possible conflict named in the description, the next five items, and the
+    buttons with their keys.
+
+  Narrower windows show the same in one column, except the next items, with the buttons in one line at the bottom and
+  the screenshots behind a **Screenshots (N)** toggle.
+
+  If the item requires other items you are not subscribed to, **Subscribe with Required** is available next to
+  **Subscribe**. If the item's page could not be read, the preview says its required items are unknown instead of
+  claiming there are none.
   - **Subscribe** subscribes to the item and moves on. Its required items are not subscribed.
   - **Subscribe with Required** also subscribes to everything the item requires, however deep the chain goes, like
     Steam's own **Subscribe to All** button.
@@ -59,8 +67,8 @@ The panel offers these actions:
   **→** next, **←** previous, **O** full page, **↑**/**↓** scroll, **Escape** close.
 
   Preview details come from the Steam Web API, 100 items per request, and each reviewed item's own page is fetched
-  once to read its required items and screenshots (no images or scripts from it are loaded). Only the next item's
-  image is loaded ahead.
+  once to read its required items, screenshots, author, rating and counts (no images or scripts from it are loaded).
+  Screenshot thumbnails load only while they are shown, and only the next item's image is loaded ahead.
 
   Closing the preview (**✕** or **Escape**) keeps your place: **Resume Review (N Left)** continues from there on any
   list, even after a browser restart. There is one review at a time: starting another while one is unfinished asks

@@ -15,7 +15,7 @@ const AGE_UNITS = [
 	['day', 1],
 ];
 
-function ago(seconds) {
+export function ago(seconds) {
 	const days = Math.floor((Date.now() / 1000 - seconds) / 86400);
 	const unit = AGE_UNITS.find(([, length]) => days >= length);
 	return unit ? RELATIVE_TIME.format(-Math.floor(days / unit[1]), unit[0]) : 'less than a day ago';
@@ -45,9 +45,11 @@ function infoLine(details) {
 // Authors often warn about conflicts in the description. Surface the
 // sentence as a badge only; a heuristic must never hide an item.
 const CONFLICT_PATTERN = /incompatib|not compatible|conflicts? with|doesn'?t work with|do not use with/i;
-function conflictHint(description) {
+export function conflictHint(description) {
 	if (!description || !CONFLICT_PATTERN.test(description)) return null;
-	const sentence = description.split(/(?<=[.!?\n])/).find((part) => CONFLICT_PATTERN.test(part));
+	// Without BBCode: a link's address has dots that would end the sentence.
+	const text = description.replaceAll('[*]', '\n').replace(/\[\/?[a-z][^\]]*\]/gi, '');
+	const sentence = text.split(/(?<=[.!?\n])/).find((part) => CONFLICT_PATTERN.test(part));
 	return sentence?.trim().slice(0, 300) || null;
 }
 

@@ -16,7 +16,23 @@ export function parseItemPage(html) {
 	}
 	const button = page.querySelector(ITEM_SUBSCRIBE_SELECTOR);
 	const subscribed = Boolean(button?.classList.contains('toggled'));
-	return { subscribed, required, shots: parseScreenshots(html) };
+	return { subscribed, required, shots: parseScreenshots(html), facts: parseFacts(page) };
+}
+
+// Shown as Steam words them, in the user's language; '' or 0 when absent.
+function parseFacts(page) {
+	const text = (selector) => page.querySelector(selector)?.textContent.trim() ?? '';
+	const stars = /\/(\d)-star/.exec(page.querySelector('.fileRatingDetails img')?.getAttribute('src'));
+	return {
+		// The name's text node; the online state follows it.
+		authors: [...page.querySelectorAll('.creatorsBlock .friendBlockContent')].map((block) =>
+			block.firstChild.textContent.trim(),
+		),
+		stars: Number(stars?.[1] ?? 0),
+		ratings: text('.numRatings'),
+		comments: text('.sectionTab.comments .tabCount'),
+		changes: /\d[\d.,]*/.exec(text('.detailsStatNumChangeNotes'))?.[0] ?? '',
+	};
 }
 
 // Steam lists an item's screenshots in a page script rather than in its

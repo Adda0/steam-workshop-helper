@@ -26,7 +26,10 @@ test('parseItemPage tells whether you are subscribed', () => {
 	const subscribedOn = (button) => {
 		globalThis.DOMParser = class {
 			parseFromString() {
-				return { querySelectorAll: () => [], querySelector: () => button };
+				return {
+					querySelectorAll: () => [],
+					querySelector: (selector) => (selector === '#SubscribeItemBtn' ? button : null),
+				};
 			}
 		};
 		return parseItemPage('').subscribed;
@@ -55,12 +58,14 @@ test('parseItemPage reads required item IDs, titles and subscription state', () 
 		parseFromString() {
 			return {
 				querySelector: () => null,
-				querySelectorAll: () =>
-					links.map((link) => ({
-						textContent: link.textContent,
-						dataset: { subscribed: link.subscribed },
-						getAttribute: () => link.href,
-					})),
+				querySelectorAll: (selector) =>
+					selector.startsWith('#RequiredItems')
+						? links.map((link) => ({
+								textContent: link.textContent,
+								dataset: { subscribed: link.subscribed },
+								getAttribute: () => link.href,
+							}))
+						: [],
 			};
 		}
 	};
@@ -73,5 +78,34 @@ test('parseItemPage reads required item IDs, titles and subscription state', () 
 			{ id: '456', title: 'Other Mod', subscribed: false },
 		],
 		shots: ['https://images.example/shot.jpg'],
+		facts: { authors: [], stars: 0, ratings: '', comments: '', changes: '' },
+	});
+});
+
+test('parseItemPage reads authors, rating and counts without their labels', () => {
+	const elements = {
+		'.fileRatingDetails img': { getAttribute: () => 'https://cdn.example/sharedfiles/4-star_large.png?v=2' },
+		'.numRatings': { textContent: '28,946 ratings' },
+		'.sectionTab.comments .tabCount': { textContent: '838' },
+		'.detailsStatNumChangeNotes': { textContent: '\n\t1,033 Change Notes\t( view )' },
+	};
+	globalThis.DOMParser = class {
+		parseFromString() {
+			return {
+				querySelector: (selector) => elements[selector] ?? null,
+				// The name is followed by the author's online state.
+				querySelectorAll: (selector) =>
+					selector.startsWith('.creatorsBlock')
+						? [{ firstChild: { textContent: '\n\tBrrainz' }, textContent: 'Brrainz Offline' }]
+						: [],
+			};
+		}
+	};
+	assert.deepEqual(parseItemPage('').facts, {
+		authors: ['Brrainz'],
+		stars: 4,
+		ratings: '28,946 ratings',
+		comments: '838',
+		changes: '1,033',
 	});
 });

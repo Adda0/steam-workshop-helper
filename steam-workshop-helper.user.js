@@ -361,9 +361,9 @@
     if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
     const doc = new DOMParser().parseFromString(await response.text(), "text/html");
     return [...doc.querySelectorAll(".changeLogCtn")].slice(0, 3).map((entry2) => {
-      const date = entry2.querySelector(".headline")?.textContent.trim() || "";
+      const date2 = entry2.querySelector(".headline")?.textContent.trim() || "";
       const text2 = entry2.querySelector("p")?.textContent.trim() || entry2.textContent.trim();
-      return `${date}
+      return `${date2}
 ${text2}`;
     });
   }
@@ -1377,7 +1377,21 @@ ${text2}`;
     }
     const button = page.querySelector(ITEM_SUBSCRIBE_SELECTOR);
     const subscribed = Boolean(button?.classList.contains("toggled"));
-    return { subscribed, required, shots: parseScreenshots(html) };
+    return { subscribed, required, shots: parseScreenshots(html), facts: parseFacts(page) };
+  }
+  function parseFacts(page) {
+    const text2 = (selector) => page.querySelector(selector)?.textContent.trim() ?? "";
+    const stars = /\/(\d)-star/.exec(page.querySelector(".fileRatingDetails img")?.getAttribute("src"));
+    return {
+      // The name's text node; the online state follows it.
+      authors: [...page.querySelectorAll(".creatorsBlock .friendBlockContent")].map(
+        (block) => block.firstChild.textContent.trim()
+      ),
+      stars: Number(stars?.[1] ?? 0),
+      ratings: text2(".numRatings"),
+      comments: text2(".sectionTab.comments .tabCount"),
+      changes: /\d[\d.,]*/.exec(text2(".detailsStatNumChangeNotes"))?.[0] ?? ""
+    };
   }
   function parseScreenshots(html) {
     const block = /rgFullScreenshotURLs\s*=\s*\[([\s\S]*?)\]/.exec(html);
@@ -1525,42 +1539,6 @@ ${text2}`;
     );
   }
 
-  // src/review-queue.js
-  var REVIEW_KEY = "reviewQueue";
-  var review = GM_getValue(REVIEW_KEY, null);
-  function saveReview(value) {
-    review = value;
-    GM_setValue(REVIEW_KEY, review);
-    refreshReview();
-  }
-  function syncReview() {
-    review = GM_getValue(REVIEW_KEY, null);
-    syncNotInterested();
-    refreshReview();
-  }
-  function toReviewItems(items) {
-    return items.map(({ id, title }) => ({ id, title }));
-  }
-  function unqueuedItems() {
-    const queued = new Set(review?.items.map((item) => item.id));
-    return listedItems.filter((item) => !queued.has(item.id));
-  }
-  function reviewIndex() {
-    if (!review || !IS_DETAILS_PAGE) return -1;
-    const id = new URLSearchParams(location.search).get("id");
-    return review.items.findIndex((item) => item.id === id);
-  }
-  function queueAfter(index, postpone) {
-    const items = [...review.items];
-    if (postpone) items.push(...items.splice(index, 1));
-    return { items, position: postpone ? index : index + 1 };
-  }
-  function refreshReview() {
-    hooks.updateReviewButtons();
-    scheduleApplyFilter();
-    hooks.updatePreview();
-  }
-
   // src/copy-formats.js
   var lines = (strings) => strings.map((s) => s + "\n").join("");
   var titled = (value, item, withTitles) => withTitles && item.title ? `${value}	${item.title}` : value;
@@ -1697,6 +1675,259 @@ ${text2}`;
   function saveSetting(name, value) {
     settings[name] = value;
     GM_setValue(SETTINGS[name].key, value);
+  }
+
+  // src/tracked-collections.js
+  var TRACKED_COLLECTIONS_KEY = "trackedCollections";
+  var trackedCollections = GM_getValue(TRACKED_COLLECTIONS_KEY, {});
+  var trackedIndex = null;
+  function trackedTitles(itemId3) {
+    if (!trackedIndex) {
+      trackedIndex = /* @__PURE__ */ new Map();
+      for (const collection of Object.values(trackedCollections)) {
+        for (const id of collection.ids) {
+          if (!trackedIndex.has(id)) trackedIndex.set(id, []);
+          trackedIndex.get(id).push(collection.title);
+        }
+      }
+    }
+    return trackedIndex.get(itemId3) ?? [];
+  }
+  function saveTrackedCollections() {
+    GM_setValue(TRACKED_COLLECTIONS_KEY, trackedCollections);
+    trackedIndex = null;
+    hooks.applyFilter();
+  }
+  function trackCollection(id, title, ids) {
+    trackedCollections[id] = { title, ids, savedAt: Date.now() };
+    saveTrackedCollections();
+  }
+  function untrackCollection(id) {
+    delete trackedCollections[id];
+    saveTrackedCollections();
+  }
+
+  // src/versions.js
+  var VERSION_TAG_RE = /^(?:(?:build|version|v)\s*\d+(?:\.\d+)*|\d+(?:\.\d+)+)$/i;
+  var VERSIONS_KEY = "gameVersions";
+  var listingApp = null;
+  var version = "";
+  var knownVersions = [];
+  function itemVersions(details) {
+    return (details.tags ?? []).map(({ tag }) => tag).filter((tag) => VERSION_TAG_RE.test(tag)).sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
+  }
+  function selectListingApp(appid) {
+    if (listingApp !== null || appid === null) return;
+    listingApp = appid;
+    version = GM_getValue(VERSIONS_KEY, {})[listingApp] ?? "";
+  }
+  function forgetListingApp() {
+    listingApp = null;
+    version = "";
+  }
+  function saveVersion(value) {
+    version = value;
+    GM_setValue(VERSIONS_KEY, { ...GM_getValue(VERSIONS_KEY, {}), [listingApp]: version });
+  }
+  function updateKnownVersions(items) {
+    const ofListingApp = items.map((item) => itemDetails.get(item.id)).filter((d) => d && isOfListingApp(d));
+    knownVersions = itemVersions({ tags: ofListingApp.flatMap((d) => d.tags ?? []) }).filter(
+      (v, index, all) => v !== all[index - 1]
+    );
+  }
+  function isOfListingApp(details) {
+    return String(details.consumer_app_id) === listingApp;
+  }
+  function matchesVersion(item) {
+    if (!version) return true;
+    const d = itemDetails.get(item.id);
+    return Boolean(d) && (!isOfListingApp(d) || itemVersions(d).includes(version));
+  }
+
+  // src/card-info.js
+  var RELATIVE_TIME = new Intl.RelativeTimeFormat("en");
+  var AGE_UNITS = [
+    ["year", 365],
+    ["month", 30],
+    ["week", 7],
+    ["day", 1]
+  ];
+  function ago(seconds) {
+    const days = Math.floor((Date.now() / 1e3 - seconds) / 86400);
+    const unit = AGE_UNITS.find(([, length]) => days >= length);
+    return unit ? RELATIVE_TIME.format(-Math.floor(days / unit[1]), unit[0]) : "less than a day ago";
+  }
+  function infoLine(details) {
+    const versions = itemVersions(details);
+    const { subscriptions, lifetime_subscriptions: lifetime } = details;
+    const subs = `${COMPACT_NUMBER.format(subscriptions)} ${subscriptions === 1 ? "sub" : "subs"}`;
+    const text2 = [`updated ${ago(details.time_updated)}`, subs];
+    const title = [`Updated ${new Date(details.time_updated * 1e3).toLocaleDateString()}`];
+    if (versions.length > 0) {
+      const more = versions.length > 2 ? ` +${versions.length - 2}` : "";
+      text2.unshift(versions.slice(0, 2).join(", ") + more);
+      title.unshift(`Tagged for ${versions.join(", ")}`);
+    }
+    if (lifetime > 0) {
+      text2.push(`${Math.min(100, Math.floor(subscriptions / lifetime * 100))}% kept`);
+      title.push(
+        `${FULL_NUMBER.format(subscriptions)} current of ${FULL_NUMBER.format(lifetime)} lifetime subscribers`
+      );
+    }
+    return { className: "swh-note-info", parts: text2, title: title.join("\n") };
+  }
+  var CONFLICT_PATTERN = /incompatib|not compatible|conflicts? with|doesn'?t work with|do not use with/i;
+  function conflictHint(description) {
+    if (!description || !CONFLICT_PATTERN.test(description)) return null;
+    const text2 = description.replaceAll("[*]", "\n").replace(/\[\/?[a-z][^\]]*\]/gi, "");
+    const sentence = text2.split(/(?<=[.!?\n])/).find((part) => CONFLICT_PATTERN.test(part));
+    return sentence?.trim().slice(0, 300) || null;
+  }
+  function noteLines(item) {
+    const d = itemDetails.get(item.id);
+    const lines2 = [];
+    if (settings.versionMode === "badge" && d !== void 0 && !matchesVersion(item)) {
+      const versions = d ? itemVersions(d) : [];
+      lines2.push({
+        className: "swh-note-badge",
+        text: d ? `Not Tagged ${version}` : "Version Unknown",
+        title: versions.length > 0 ? `Tagged for ${versions.join(", ")}` : "No game version tags"
+      });
+    }
+    if (settings.cardInfo && d) lines2.push(infoLine(d));
+    const conflict = d && conflictHint(d.description);
+    if (conflict) lines2.push({ className: "swh-note-badge", text: "Conflict Hint", title: conflict });
+    const collections = trackedTitles(item.id);
+    if (collections.length > 0) {
+      lines2.push({
+        className: "swh-note-info",
+        text: `In ${collections.length} tracked collection${collections.length === 1 ? "" : "s"}`,
+        title: collections.join("\n")
+      });
+    }
+    const active = String(item.appid) === RIMWORLD_APP_ID ? activeListMatch(item.id) : "";
+    if (active) lines2.push({ className: "swh-note-badge", text: active, title: "Imported active-list snapshot" });
+    const note = itemNotes.get(item.id);
+    if (note) {
+      const tags = (note.tags ?? []).map((tag) => `#${tag}`).join(" ");
+      lines2.push({
+        className: "swh-note-info",
+        text: [note.note, tags].filter(Boolean).join(" "),
+        title: "Your private note"
+      });
+    }
+    return lines2;
+  }
+  function updateNote(card, item) {
+    const lines2 = noteLines(item);
+    const key = lines2.map(({ text: text2, parts }) => text2 ?? parts.join(" · ")).join("\n");
+    const old = card.querySelector(".swh-note");
+    if ((old?.dataset.key ?? "") === key) return;
+    old?.remove();
+    if (!key) return;
+    const note = document.createElement("div");
+    note.className = "swh-note";
+    note.dataset.key = key;
+    for (const { className, text: text2, parts, title } of lines2) {
+      const line = document.createElement("div");
+      line.className = className;
+      line.title = title;
+      if (text2) line.textContent = text2;
+      else
+        parts.forEach((part, index) => {
+          const span = document.createElement("span");
+          span.textContent = index === 0 ? part : `· ${part}`;
+          line.append(span, index < parts.length - 1 ? " " : "");
+        });
+      note.append(line);
+    }
+    const column = card.querySelector(".collectionItemDetails");
+    if (column) column.insertBefore(note, column.querySelector(":scope > .workshopItemShortDesc"));
+    else card.append(note);
+  }
+
+  // src/preview-facts.js
+  var date = (seconds) => new Date(seconds * 1e3).toLocaleDateString();
+  function previewFacts(details, facts) {
+    const { subscriptions, lifetime_subscriptions: lifetime } = details;
+    const list = [
+      { label: "Updated", value: ago(details.time_updated), title: date(details.time_updated) },
+      { label: "Posted", value: ago(details.time_created), title: date(details.time_created) },
+      { label: "Subscribers", value: FULL_NUMBER.format(subscriptions) }
+    ];
+    if (lifetime > 0)
+      list.push({
+        label: "Kept",
+        value: `${Math.min(100, Math.floor(subscriptions / lifetime * 100))}%`,
+        title: `${FULL_NUMBER.format(subscriptions)} current of ${FULL_NUMBER.format(lifetime)} lifetime subscribers`
+      });
+    list.push(
+      { label: "Favourites", value: FULL_NUMBER.format(details.favorited) },
+      { label: "Views", value: FULL_NUMBER.format(details.views) },
+      { label: "Size", value: `${(Number(details.file_size) / 1e6).toFixed(1)} MB` }
+    );
+    if (!facts) return list;
+    if (facts.stars > 0)
+      list.push({ label: facts.ratings || "Rating", value: "★".repeat(facts.stars) + "☆".repeat(5 - facts.stars) });
+    if (facts.comments) list.push({ label: "Comments", value: facts.comments });
+    if (facts.changes) list.push({ label: "Change Notes", value: facts.changes });
+    if (facts.authors.length > 0)
+      list.push({
+        label: facts.authors.length === 1 ? "Author" : "Authors",
+        value: facts.authors.join(", "),
+        title: "Open this author’s Workshop items",
+        url: `https://steamcommunity.com/profiles/${details.creator}/myworkshopfiles/?appid=${details.consumer_app_id}`
+      });
+    return list;
+  }
+  function previewHints(id, details) {
+    const hints = [];
+    const saved = itemNotes.get(id);
+    if (saved) {
+      const text2 = [saved.note, ...(saved.tags ?? []).map((tag) => `#${tag}`)].filter(Boolean).join(" ");
+      hints.push(`Your note: ${text2}`);
+    }
+    const collections = trackedTitles(id);
+    if (collections.length > 0) hints.push(`In tracked collections: ${collections.join(", ")}`);
+    const conflict = conflictHint(details?.description);
+    if (conflict) hints.push(`Possible conflict: “${conflict}”`);
+    return hints;
+  }
+
+  // src/review-queue.js
+  var REVIEW_KEY = "reviewQueue";
+  var review = GM_getValue(REVIEW_KEY, null);
+  function saveReview(value) {
+    review = value;
+    GM_setValue(REVIEW_KEY, review);
+    refreshReview();
+  }
+  function syncReview() {
+    review = GM_getValue(REVIEW_KEY, null);
+    syncNotInterested();
+    refreshReview();
+  }
+  function toReviewItems(items) {
+    return items.map(({ id, title }) => ({ id, title }));
+  }
+  function unqueuedItems() {
+    const queued = new Set(review?.items.map((item) => item.id));
+    return listedItems.filter((item) => !queued.has(item.id));
+  }
+  function reviewIndex() {
+    if (!review || !IS_DETAILS_PAGE) return -1;
+    const id = new URLSearchParams(location.search).get("id");
+    return review.items.findIndex((item) => item.id === id);
+  }
+  function queueAfter(index, postpone) {
+    const items = [...review.items];
+    if (postpone) items.push(...items.splice(index, 1));
+    return { items, position: postpone ? index : index + 1 };
+  }
+  function refreshReview() {
+    hooks.updateReviewButtons();
+    scheduleApplyFilter();
+    hooks.updatePreview();
   }
 
   // src/collect.js
@@ -2165,6 +2396,9 @@ ${text2}`;
 
   // src/preview.js
   var REVIEW_TAB = "steam-workshop-helper-review";
+  var WIDE_LAYOUT = "(min-width: 1200px)";
+  var UPCOMING_SHOWN = 5;
+  var wide = null;
   var PREVIEW_IMAGE_QUERY = "?imw=640&imh=360&ima=fit&impolicy=Letterbox&letterbox=false";
   var PREVIEW_SHOT_QUERY = "?imw=150&imh=150&ima=fit&impolicy=Letterbox&letterbox=false";
   var preview = null;
@@ -2263,13 +2497,41 @@ ${text2}`;
     }
     updatePreview();
   }
-  function previewMeta(details) {
-    return [
-      `Updated ${new Date(details.time_updated * 1e3).toLocaleDateString()}`,
-      `${(Number(details.file_size) / 1e6).toFixed(1)} MB`,
-      `${details.subscriptions.toLocaleString()} subscribers`,
-      ...details.tags.map(({ tag }) => tag)
-    ].join(" · ");
+  function renderFacts(details, page) {
+    const facts = document.createElement("div");
+    facts.className = "swh-facts";
+    for (const { label, value, title, url } of previewFacts(details, page?.facts)) {
+      const fact = url ? bbLink(url) : document.createElement("span");
+      const number = document.createElement("strong");
+      number.textContent = value;
+      if (title) fact.title = title;
+      fact.append(number, document.createTextNode(label));
+      facts.append(fact);
+    }
+    const tags = document.createElement("div");
+    tags.className = "swh-tags";
+    for (const { tag } of details.tags) {
+      const chip = document.createElement("span");
+      chip.textContent = tag;
+      tags.append(chip);
+    }
+    return [facts, tags];
+  }
+  function showLines(box, lines2) {
+    const key = lines2.join("\n");
+    if (box.dataset.lines === key) return;
+    box.dataset.lines = key;
+    box.hidden = lines2.length === 0;
+    box.replaceChildren(
+      ...lines2.map((line) => {
+        const row = document.createElement("div");
+        row.textContent = line;
+        return row;
+      })
+    );
+  }
+  function upcomingTitles({ items, position }) {
+    return items.slice(position + 1, position + 1 + UPCOMING_SHOWN).map(({ id, title }, index) => `${position + 2 + index}. ${itemDetails.get(id)?.title || title || id}`);
   }
   function updatePreview() {
     if (!preview?.open) return;
@@ -2289,6 +2551,9 @@ ${text2}`;
       previewParts.compatibility.update("");
       setText(previewParts.activeStatus, "");
       setText(previewParts.position, "");
+      showLines(previewParts.hints, []);
+      showLines(previewParts.upcoming, []);
+      for (const name of ["required", "shotsBox", "shotsToggle"]) previewParts[name].hidden = true;
       previewParts.image.removeAttribute("src");
       previewParts.page.removeAttribute("href");
       previewParts.next.disabled = true;
@@ -2304,9 +2569,13 @@ ${text2}`;
     updatePreviewReplacements(previewParts.replacements, rimworldId);
     previewParts.compatibility.update(rimworldId);
     setText(previewParts.activeStatus, activeListStatus(rimworldId, isKnownSubscribed(item.id)));
+    showLines(previewParts.hints, previewHints(item.id, details));
+    showLines(previewParts.upcoming, upcomingTitles(queue));
     const {
       title,
       body,
+      media,
+      side,
       image,
       shotsBox,
       shotsToggle,
@@ -2327,7 +2596,7 @@ ${text2}`;
       noticeSubscriptions([{ id: item.id, title: details.title, appid: details.consumer_app_id }]);
     const missing = missingRequired(item.id);
     const pageState = page === void 0 ? "new" : page === false ? "busy" : page === null ? "failed" : "ready";
-    const shown = `${item.id}:${details !== void 0 || previewFailed}:${pageState}`;
+    const shown = `${item.id}:${details !== void 0 || previewFailed}:${pageState}:${wide.matches}`;
     if (preview.dataset.shown !== shown) {
       preview.dataset.shown = shown;
       title.textContent = details?.title || item.title || item.id;
@@ -2357,13 +2626,14 @@ ${text2}`;
       image.style.display = details?.preview_url ? "" : "none";
       if (details?.preview_url) image.src = details.preview_url + PREVIEW_IMAGE_QUERY;
       if (details) {
-        meta.textContent = previewMeta(details);
+        meta.replaceChildren(...renderFacts(details, page));
         description.replaceChildren(renderBBCode(details.description));
       } else {
         meta.textContent = details === void 0 && !previewFailed ? "Loading…" : "Steam provided no details; use Full Page instead.";
         description.replaceChildren();
       }
-      body.scrollTop = 0;
+      if (wide.matches && shots.length > 1) openShots(shots);
+      for (const scroller of [body, media, side, description]) scroller.scrollTop = 0;
       const upcoming2 = itemDetails.get(items[position + 1]?.id)?.preview_url;
       if (upcoming2) previewPreload.src = upcoming2 + PREVIEW_IMAGE_QUERY;
     }
@@ -2397,32 +2667,39 @@ ${text2}`;
     const queue = previewQueue();
     const { id } = queue.items[queue.position];
     const shots = itemPages.get(id)?.shots ?? [];
-    const { image, shotsBox, shotsToggle } = previewParts;
-    if (!shotsBox.hidden) {
+    const { shotsBox, shotsToggle } = previewParts;
+    if (shotsBox.hidden) openShots(shots);
+    else {
       shotsBox.hidden = true;
       setText(shotsToggle, `Screenshots (${shots.length})`);
-      const previewUrl = itemDetails.get(id)?.preview_url;
-      if (previewUrl) image.src = previewUrl + PREVIEW_IMAGE_QUERY;
-      return;
+      enlargeShot(null);
     }
+  }
+  function openShots(shots) {
+    const { shotsBox, shotsToggle } = previewParts;
     if (shotsBox.childElementCount === 0) {
       shots.forEach((shot, index) => {
         const thumb = document.createElement("img");
         thumb.src = shot + PREVIEW_SHOT_QUERY;
         thumb.alt = `Screenshot ${index + 1} of ${shots.length}`;
         thumb.loading = "lazy";
-        thumb.addEventListener("click", () => {
-          image.style.display = "";
-          image.src = shot + PREVIEW_IMAGE_QUERY;
-          [...shotsBox.children].forEach(
-            (other, otherIndex) => other.classList.toggle("swh-shot-active", otherIndex === index)
-          );
-        });
+        thumb.addEventListener(
+          "click",
+          () => enlargeShot(thumb.classList.contains("swh-shot-active") ? null : thumb, shot)
+        );
         shotsBox.append(thumb);
       });
     }
     shotsBox.hidden = false;
     setText(shotsToggle, `Hide Screenshots (${shots.length})`);
+  }
+  function enlargeShot(thumb, shot) {
+    const { image, shotsBox } = previewParts;
+    const queue = previewQueue();
+    const url = thumb ? shot : itemDetails.get(queue.items[queue.position].id)?.preview_url;
+    image.style.display = url ? "" : "none";
+    if (url) image.src = url + PREVIEW_IMAGE_QUERY;
+    for (const other of shotsBox.children) other.classList.toggle("swh-shot-active", other === thumb);
   }
   var PREVIEW_KEYS = {
     arrowleft: "previous",
@@ -2434,10 +2711,14 @@ ${text2}`;
     o: "page"
   };
   var PREVIEW_SCROLL_KEYS = { arrowup: -80, arrowdown: 80 };
+  function scrollPreview(distance) {
+    previewParts.body.scrollBy(0, distance);
+    previewParts.description.scrollBy(0, distance);
+  }
   function handlePreviewKey(event) {
     if (!preview.open || event.ctrlKey || event.altKey || event.metaKey) return;
     const key = event.key.toLowerCase();
-    if (Object.hasOwn(PREVIEW_SCROLL_KEYS, key)) previewParts.body.scrollBy(0, PREVIEW_SCROLL_KEYS[key]);
+    if (Object.hasOwn(PREVIEW_SCROLL_KEYS, key)) scrollPreview(PREVIEW_SCROLL_KEYS[key]);
     else if (Object.hasOwn(PREVIEW_KEYS, key)) {
       if (!event.repeat) previewParts[PREVIEW_KEYS[key]].click();
     } else return;
@@ -2466,6 +2747,10 @@ ${text2}`;
     previewParts = {
       title,
       body: makePart("div", "body"),
+      media: makePart("div", "media"),
+      side: makePart("div", "side"),
+      hints: makePart("div", "hints"),
+      upcoming: makePart("div", "upcoming"),
       image: makePart("img", "image"),
       shotsBox: makePart("div", "shots"),
       shotsToggle: makeDialogButton("preview-screenshots", "", toggleShots),
@@ -2506,6 +2791,8 @@ ${text2}`;
     };
     const {
       body,
+      media,
+      side,
       image,
       shotsBox,
       shotsToggle,
@@ -2537,17 +2824,21 @@ ${text2}`;
     page.title = "Open the item’s Steam page in the review tab, where the review can continue too (O); middle-click or Ctrl+click opens it in the background";
     next.title = "Move on without deciding (→)";
     image.alt = "";
-    body.append(
-      image,
-      shotsToggle,
-      shotsBox,
-      meta,
-      replacements,
-      previewParts.compatibility.control,
+    media.append(image, meta, shotsToggle, shotsBox);
+    side.append(
       previewParts.activeStatus,
       requiredBox,
-      description
+      replacements,
+      previewParts.hints,
+      previewParts.compatibility.control,
+      previewParts.upcoming
     );
+    body.append(media, side, description);
+    for (const [key, name] of Object.entries(PREVIEW_KEYS))
+      if (key.length === 1) previewParts[name].dataset.key = key.toUpperCase();
+    wide = window.matchMedia(WIDE_LAYOUT);
+    wide.addEventListener("change", updatePreview);
+    previewParts.compatibility.control.open = wide.matches;
     const actions = makePart("div", "actions");
     actions.className = "swh-dialog-row";
     const navigation = document.createElement("div");
@@ -2613,174 +2904,6 @@ ${text2}`;
     compare.classList.toggle("swh-active", selected);
     setControlLabel(compare, selected ? "Remove this item from the comparison" : COMPARE_LABEL);
     actions.querySelector('[data-action="note"]').classList.toggle("swh-active", itemNotes.has(item.id));
-  }
-
-  // src/tracked-collections.js
-  var TRACKED_COLLECTIONS_KEY = "trackedCollections";
-  var trackedCollections = GM_getValue(TRACKED_COLLECTIONS_KEY, {});
-  var trackedIndex = null;
-  function trackedTitles(itemId3) {
-    if (!trackedIndex) {
-      trackedIndex = /* @__PURE__ */ new Map();
-      for (const collection of Object.values(trackedCollections)) {
-        for (const id of collection.ids) {
-          if (!trackedIndex.has(id)) trackedIndex.set(id, []);
-          trackedIndex.get(id).push(collection.title);
-        }
-      }
-    }
-    return trackedIndex.get(itemId3) ?? [];
-  }
-  function saveTrackedCollections() {
-    GM_setValue(TRACKED_COLLECTIONS_KEY, trackedCollections);
-    trackedIndex = null;
-    hooks.applyFilter();
-  }
-  function trackCollection(id, title, ids) {
-    trackedCollections[id] = { title, ids, savedAt: Date.now() };
-    saveTrackedCollections();
-  }
-  function untrackCollection(id) {
-    delete trackedCollections[id];
-    saveTrackedCollections();
-  }
-
-  // src/versions.js
-  var VERSION_TAG_RE = /^(?:(?:build|version|v)\s*\d+(?:\.\d+)*|\d+(?:\.\d+)+)$/i;
-  var VERSIONS_KEY = "gameVersions";
-  var listingApp = null;
-  var version = "";
-  var knownVersions = [];
-  function itemVersions(details) {
-    return (details.tags ?? []).map(({ tag }) => tag).filter((tag) => VERSION_TAG_RE.test(tag)).sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
-  }
-  function selectListingApp(appid) {
-    if (listingApp !== null || appid === null) return;
-    listingApp = appid;
-    version = GM_getValue(VERSIONS_KEY, {})[listingApp] ?? "";
-  }
-  function forgetListingApp() {
-    listingApp = null;
-    version = "";
-  }
-  function saveVersion(value) {
-    version = value;
-    GM_setValue(VERSIONS_KEY, { ...GM_getValue(VERSIONS_KEY, {}), [listingApp]: version });
-  }
-  function updateKnownVersions(items) {
-    const ofListingApp = items.map((item) => itemDetails.get(item.id)).filter((d) => d && isOfListingApp(d));
-    knownVersions = itemVersions({ tags: ofListingApp.flatMap((d) => d.tags ?? []) }).filter(
-      (v, index, all) => v !== all[index - 1]
-    );
-  }
-  function isOfListingApp(details) {
-    return String(details.consumer_app_id) === listingApp;
-  }
-  function matchesVersion(item) {
-    if (!version) return true;
-    const d = itemDetails.get(item.id);
-    return Boolean(d) && (!isOfListingApp(d) || itemVersions(d).includes(version));
-  }
-
-  // src/card-info.js
-  var RELATIVE_TIME = new Intl.RelativeTimeFormat("en");
-  var AGE_UNITS = [
-    ["year", 365],
-    ["month", 30],
-    ["week", 7],
-    ["day", 1]
-  ];
-  function ago(seconds) {
-    const days = Math.floor((Date.now() / 1e3 - seconds) / 86400);
-    const unit = AGE_UNITS.find(([, length]) => days >= length);
-    return unit ? RELATIVE_TIME.format(-Math.floor(days / unit[1]), unit[0]) : "less than a day ago";
-  }
-  function infoLine(details) {
-    const versions = itemVersions(details);
-    const { subscriptions, lifetime_subscriptions: lifetime } = details;
-    const subs = `${COMPACT_NUMBER.format(subscriptions)} ${subscriptions === 1 ? "sub" : "subs"}`;
-    const text2 = [`updated ${ago(details.time_updated)}`, subs];
-    const title = [`Updated ${new Date(details.time_updated * 1e3).toLocaleDateString()}`];
-    if (versions.length > 0) {
-      const more = versions.length > 2 ? ` +${versions.length - 2}` : "";
-      text2.unshift(versions.slice(0, 2).join(", ") + more);
-      title.unshift(`Tagged for ${versions.join(", ")}`);
-    }
-    if (lifetime > 0) {
-      text2.push(`${Math.min(100, Math.floor(subscriptions / lifetime * 100))}% kept`);
-      title.push(
-        `${FULL_NUMBER.format(subscriptions)} current of ${FULL_NUMBER.format(lifetime)} lifetime subscribers`
-      );
-    }
-    return { className: "swh-note-info", parts: text2, title: title.join("\n") };
-  }
-  var CONFLICT_PATTERN = /incompatib|not compatible|conflicts? with|doesn'?t work with|do not use with/i;
-  function conflictHint(description) {
-    if (!description || !CONFLICT_PATTERN.test(description)) return null;
-    const sentence = description.split(/(?<=[.!?\n])/).find((part) => CONFLICT_PATTERN.test(part));
-    return sentence?.trim().slice(0, 300) || null;
-  }
-  function noteLines(item) {
-    const d = itemDetails.get(item.id);
-    const lines2 = [];
-    if (settings.versionMode === "badge" && d !== void 0 && !matchesVersion(item)) {
-      const versions = d ? itemVersions(d) : [];
-      lines2.push({
-        className: "swh-note-badge",
-        text: d ? `Not Tagged ${version}` : "Version Unknown",
-        title: versions.length > 0 ? `Tagged for ${versions.join(", ")}` : "No game version tags"
-      });
-    }
-    if (settings.cardInfo && d) lines2.push(infoLine(d));
-    const conflict = d && conflictHint(d.description);
-    if (conflict) lines2.push({ className: "swh-note-badge", text: "Conflict Hint", title: conflict });
-    const collections = trackedTitles(item.id);
-    if (collections.length > 0) {
-      lines2.push({
-        className: "swh-note-info",
-        text: `In ${collections.length} tracked collection${collections.length === 1 ? "" : "s"}`,
-        title: collections.join("\n")
-      });
-    }
-    const active = String(item.appid) === RIMWORLD_APP_ID ? activeListMatch(item.id) : "";
-    if (active) lines2.push({ className: "swh-note-badge", text: active, title: "Imported active-list snapshot" });
-    const note = itemNotes.get(item.id);
-    if (note) {
-      const tags = (note.tags ?? []).map((tag) => `#${tag}`).join(" ");
-      lines2.push({
-        className: "swh-note-info",
-        text: [note.note, tags].filter(Boolean).join(" "),
-        title: "Your private note"
-      });
-    }
-    return lines2;
-  }
-  function updateNote(card, item) {
-    const lines2 = noteLines(item);
-    const key = lines2.map(({ text: text2, parts }) => text2 ?? parts.join(" · ")).join("\n");
-    const old = card.querySelector(".swh-note");
-    if ((old?.dataset.key ?? "") === key) return;
-    old?.remove();
-    if (!key) return;
-    const note = document.createElement("div");
-    note.className = "swh-note";
-    note.dataset.key = key;
-    for (const { className, text: text2, parts, title } of lines2) {
-      const line = document.createElement("div");
-      line.className = className;
-      line.title = title;
-      if (text2) line.textContent = text2;
-      else
-        parts.forEach((part, index) => {
-          const span = document.createElement("span");
-          span.textContent = index === 0 ? part : `· ${part}`;
-          line.append(span, index < parts.length - 1 ? " " : "");
-        });
-      note.append(line);
-    }
-    const column = card.querySelector(".collectionItemDetails");
-    if (column) column.insertBefore(note, column.querySelector(":scope > .workshopItemShortDesc"));
-    else card.append(note);
   }
 
   // src/seen.js
@@ -4959,11 +5082,136 @@ ${text2}`;
 				color: #67c1f5;
 				overflow-wrap: anywhere;
 			}
+			/* The preview takes the whole window. In percent, as 100vw would
+			   reach under the page's scroll bar. */
+			#hide-subscribed-container #hide-subscribed-preview {
+				width: 100%;
+				height: 100%;
+				padding: 10px 14px;
+				border: none;
+				border-radius: 0;
+				scrollbar-color: #4d6b80 transparent;
+			}
 			#hide-subscribed-preview-image {
 				display: block;
 				max-width: 100%;
 				max-height: 360px;
 				margin: 0 auto 10px;
+			}
+			#hide-subscribed-preview-upcoming {
+				display: none;
+			}
+			#hide-subscribed-preview-hints:not([hidden]) {
+				margin: 0 0 10px;
+				padding: 8px 10px;
+				background: #20303f;
+				border-left: 3px solid #8f98a0;
+				font-size: 13px;
+				overflow-wrap: anywhere;
+			}
+			#hide-subscribed-preview-hints > div + div {
+				margin-top: 6px;
+			}
+			/* Image beside the facts while the description is below them. */
+			@media (min-width: 700px) and (max-width: 1199.98px) {
+				#hide-subscribed-preview-media {
+					display: grid;
+					grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+					column-gap: 14px;
+				}
+				#hide-subscribed-preview-image {
+					max-height: 260px;
+				}
+				#hide-subscribed-preview-shots {
+					grid-column: 1 / -1;
+				}
+			}
+			/* Media | description | notes above the buttons. */
+			@media (min-width: 1200px) {
+				#hide-subscribed-container #hide-subscribed-preview[open] {
+					display: grid;
+					grid-template:
+						"media head head" auto
+						"media text side" minmax(0, 1fr)
+						"media text actions" auto / clamp(340px, 30vw, 900px) minmax(0, 1fr) 280px;
+					gap: 10px 16px;
+				}
+				#hide-subscribed-container #hide-subscribed-preview-body {
+					display: contents;
+				}
+				#hide-subscribed-preview > .swh-dialog-row {
+					grid-area: head;
+				}
+				#hide-subscribed-preview-media {
+					grid-area: media;
+				}
+				#hide-subscribed-preview-description {
+					grid-area: text;
+				}
+				#hide-subscribed-preview-side {
+					grid-area: side;
+				}
+				#hide-subscribed-preview :is(#hide-subscribed-preview-media, #hide-subscribed-preview-description, #hide-subscribed-preview-side) {
+					overflow-y: auto;
+					padding-right: 6px;
+					overscroll-behavior: contain;
+					scrollbar-width: thin;
+				}
+				#hide-subscribed-preview-image {
+					max-height: 45vh;
+				}
+				#hide-subscribed-preview-shots:not([hidden]) {
+					display: grid;
+					grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+				}
+				#hide-subscribed-preview #hide-subscribed-preview-shots img {
+					box-sizing: border-box;
+					width: 100%;
+					height: auto;
+					aspect-ratio: 16 / 9;
+				}
+				#hide-subscribed-container #hide-subscribed-preview-screenshots {
+					display: none;
+				}
+				#hide-subscribed-preview-upcoming:not([hidden]) {
+					display: block;
+					color: #8f98a0;
+					font-size: 12px;
+				}
+				#hide-subscribed-preview-upcoming::before {
+					content: "Up next";
+					color: #67c1f5;
+				}
+				#hide-subscribed-preview-upcoming > div {
+					overflow: hidden;
+					text-overflow: ellipsis;
+					white-space: nowrap;
+				}
+				#hide-subscribed-container #hide-subscribed-preview-actions {
+					grid-area: actions;
+					display: grid;
+					grid-template-columns: 3fr 2fr;
+					align-items: stretch;
+				}
+				#hide-subscribed-preview-actions > .swh-review-button {
+					text-align: center;
+				}
+				#hide-subscribed-preview-actions > :is(#hide-subscribed-preview-subscribe, #hide-subscribed-preview-subscribe-required, .swh-review-navigation) {
+					grid-column: 1 / -1;
+				}
+				#hide-subscribed-preview-actions > .swh-review-button[data-key]::after {
+					content: attr(data-key) / "";
+					margin-left: 6px;
+					opacity: 0.6;
+					font-weight: normal;
+				}
+				#hide-subscribed-preview-actions .swh-review-navigation > * {
+					flex: 1;
+					text-align: center;
+				}
+			}
+			#hide-subscribed-container #hide-subscribed-preview-subscribe {
+				background: #4c6b22;
 			}
 			#hide-subscribed-preview-required {
 				margin: 0 0 10px;
@@ -5056,6 +5304,41 @@ ${text2}`;
 				margin-bottom: 10px;
 				color: #8f98a0;
 				font-size: 12px;
+			}
+			#hide-subscribed-preview-meta .swh-facts {
+				display: grid;
+				grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+				gap: 4px;
+			}
+			#hide-subscribed-preview-meta .swh-facts > * {
+				padding: 4px 8px;
+				color: #8f98a0;
+				background: #20303f;
+				border-radius: 2px;
+				font-size: 11px;
+				line-height: 1.35;
+				text-decoration: none;
+				overflow-wrap: anywhere;
+			}
+			#hide-subscribed-preview-meta .swh-facts strong {
+				display: block;
+				color: #fff;
+				font-size: 13px;
+			}
+			#hide-subscribed-preview-meta .swh-facts a strong {
+				color: #67c1f5;
+			}
+			#hide-subscribed-preview-meta .swh-tags {
+				display: flex;
+				flex-wrap: wrap;
+				gap: 4px;
+				margin-top: 6px;
+			}
+			#hide-subscribed-preview-meta .swh-tags > span {
+				padding: 1px 7px;
+				color: #c6d4df;
+				background: #2a475e;
+				border-radius: 8px;
 			}
 			#hide-subscribed-preview-description {
 				white-space: pre-wrap;

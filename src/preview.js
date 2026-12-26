@@ -10,6 +10,7 @@ import { parseItemPage } from './item-page.js';
 import { isKnownSubscribed, markItemSubscribed } from './listing.js';
 import { notInterested, setNotInterested } from './not-interested.js';
 import { updatePreviewReplacements } from './replacement-suggestions.js';
+import { previewFacts, previewHints } from './preview-facts.js';
 import { RIMWORLD_APP_ID } from './replacements.js';
 import { review, saveReview, syncReview } from './review-queue.js';
 import { leaveItem, toggleNotInterested } from './review.js';
@@ -18,6 +19,10 @@ import { ITEM_URL_PREFIX } from './steam.js';
 import { addSubscriptions, noticeSubscriptions } from './subscription-store.js';
 
 const REVIEW_TAB = 'steam-workshop-helper-review';
+// Three columns; keep in step with the media queries in styles.js.
+const WIDE_LAYOUT = '(min-width: 1200px)';
+const UPCOMING_SHOWN = 5;
+let wide = null;
 // Asks Steam's image server for a scaled-down copy; originals can be megabytes.
 const PREVIEW_IMAGE_QUERY = '?imw=640&imh=360&ima=fit&impolicy=Letterbox&letterbox=false';
 // The strip's thumbnails: a long row of them has to stay cheap.
@@ -148,13 +153,46 @@ async function subscribeFromPreview(includeRequired = false) {
 	updatePreview();
 }
 
-function previewMeta(details) {
-	return [
-		`Updated ${new Date(details.time_updated * 1000).toLocaleDateString()}`,
-		`${(Number(details.file_size) / 1e6).toFixed(1)} MB`,
-		`${details.subscriptions.toLocaleString()} subscribers`,
-		...details.tags.map(({ tag }) => tag),
-	].join(' · ');
+function renderFacts(details, page) {
+	const facts = document.createElement('div');
+	facts.className = 'swh-facts';
+	for (const { label, value, title, url } of previewFacts(details, page?.facts)) {
+		const fact = url ? bbLink(url) : document.createElement('span');
+		const number = document.createElement('strong');
+		number.textContent = value;
+		if (title) fact.title = title;
+		fact.append(number, document.createTextNode(label));
+		facts.append(fact);
+	}
+	const tags = document.createElement('div');
+	tags.className = 'swh-tags';
+	for (const { tag } of details.tags) {
+		const chip = document.createElement('span');
+		chip.textContent = tag;
+		tags.append(chip);
+	}
+	return [facts, tags];
+}
+
+// Called on every filter pass: rebuilt only when a line changed.
+function showLines(box, lines) {
+	const key = lines.join('\n');
+	if (box.dataset.lines === key) return;
+	box.dataset.lines = key;
+	box.hidden = lines.length === 0;
+	box.replaceChildren(
+		...lines.map((line) => {
+			const row = document.createElement('div');
+			row.textContent = line;
+			return row;
+		}),
+	);
+}
+
+function upcomingTitles({ items, position }) {
+	return items
+		.slice(position + 1, position + 1 + UPCOMING_SHOWN)
+		.map(({ id, title }, index) => `${position + 2 + index}. ${itemDetails.get(id)?.title || title || id}`);
 }
 
 export function updatePreview() {
@@ -176,6 +214,9 @@ export function updatePreview() {
 		previewParts.compatibility.update('');
 		setText(previewParts.activeStatus, '');
 		setText(previewParts.position, '');
+		showLines(previewParts.hints, []);
+		showLines(previewParts.upcoming, []);
+		for (const name of ['required', 'shotsBox', 'shotsToggle']) previewParts[name].hidden = true;
 		previewParts.image.removeAttribute('src');
 		previewParts.page.removeAttribute('href');
 		previewParts.next.disabled = true;
@@ -191,10 +232,14 @@ export function updatePreview() {
 	updatePreviewReplacements(previewParts.replacements, rimworldId);
 	previewParts.compatibility.update(rimworldId);
 	setText(previewParts.activeStatus, activeListStatus(rimworldId, isKnownSubscribed(item.id)));
+	showLines(previewParts.hints, previewHints(item.id, details));
+	showLines(previewParts.upcoming, upcomingTitles(queue));
 
 	const {
 		title,
 		body,
+		media,
+		side,
 		image,
 		shotsBox,
 		shotsToggle,
@@ -218,7 +263,7 @@ export function updatePreview() {
 	// Everything re-renders once the page arrives: an empty box while it is
 	// still on its way would otherwise read as "no required items".
 	const pageState = page === undefined ? 'new' : page === false ? 'busy' : page === null ? 'failed' : 'ready';
-	const shown = `${item.id}:${details !== undefined || previewFailed}:${pageState}`;
+	const shown = `${item.id}:${details !== undefined || previewFailed}:${pageState}:${wide.matches}`;
 	if (preview.dataset.shown !== shown) {
 		preview.dataset.shown = shown;
 		title.textContent = details?.title || item.title || item.id;
@@ -252,7 +297,7 @@ export function updatePreview() {
 		image.style.display = details?.preview_url ? '' : 'none';
 		if (details?.preview_url) image.src = details.preview_url + PREVIEW_IMAGE_QUERY;
 		if (details) {
-			meta.textContent = previewMeta(details);
+			meta.replaceChildren(...renderFacts(details, page));
 			description.replaceChildren(renderBBCode(details.description));
 		} else {
 			meta.textContent =
@@ -261,7 +306,8 @@ export function updatePreview() {
 					: 'Steam provided no details; use Full Page instead.';
 			description.replaceChildren();
 		}
-		body.scrollTop = 0;
+		if (wide.matches && shots.length > 1) openShots(shots);
+		for (const scroller of [body, media, side, description]) scroller.scrollTop = 0;
 		const upcoming = itemDetails.get(items[position + 1]?.id)?.preview_url;
 		if (upcoming) previewPreload.src = upcoming + PREVIEW_IMAGE_QUERY;
 	}
@@ -306,32 +352,41 @@ function toggleShots() {
 	const queue = previewQueue();
 	const { id } = queue.items[queue.position];
 	const shots = itemPages.get(id)?.shots ?? [];
-	const { image, shotsBox, shotsToggle } = previewParts;
-	if (!shotsBox.hidden) {
+	const { shotsBox, shotsToggle } = previewParts;
+	if (shotsBox.hidden) openShots(shots);
+	else {
 		shotsBox.hidden = true;
 		setText(shotsToggle, `Screenshots (${shots.length})`);
-		const previewUrl = itemDetails.get(id)?.preview_url;
-		if (previewUrl) image.src = previewUrl + PREVIEW_IMAGE_QUERY;
-		return;
+		enlargeShot(null);
 	}
+}
+
+function openShots(shots) {
+	const { shotsBox, shotsToggle } = previewParts;
 	if (shotsBox.childElementCount === 0) {
 		shots.forEach((shot, index) => {
 			const thumb = document.createElement('img');
 			thumb.src = shot + PREVIEW_SHOT_QUERY;
 			thumb.alt = `Screenshot ${index + 1} of ${shots.length}`;
 			thumb.loading = 'lazy';
-			thumb.addEventListener('click', () => {
-				image.style.display = '';
-				image.src = shot + PREVIEW_IMAGE_QUERY;
-				[...shotsBox.children].forEach((other, otherIndex) =>
-					other.classList.toggle('swh-shot-active', otherIndex === index),
-				);
-			});
+			thumb.addEventListener('click', () =>
+				enlargeShot(thumb.classList.contains('swh-shot-active') ? null : thumb, shot),
+			);
 			shotsBox.append(thumb);
 		});
 	}
 	shotsBox.hidden = false;
 	setText(shotsToggle, `Hide Screenshots (${shots.length})`);
+}
+
+// Without a thumbnail, the item's own preview image comes back.
+function enlargeShot(thumb, shot) {
+	const { image, shotsBox } = previewParts;
+	const queue = previewQueue();
+	const url = thumb ? shot : itemDetails.get(queue.items[queue.position].id)?.preview_url;
+	image.style.display = url ? '' : 'none';
+	if (url) image.src = url + PREVIEW_IMAGE_QUERY;
+	for (const other of shotsBox.children) other.classList.toggle('swh-shot-active', other === thumb);
 }
 
 const PREVIEW_KEYS = {
@@ -345,10 +400,17 @@ const PREVIEW_KEYS = {
 };
 const PREVIEW_SCROLL_KEYS = { arrowup: -80, arrowdown: 80 };
 
+// In the wide layout the description scrolls, otherwise the whole body does;
+// the one that has nothing to scroll ignores the call.
+function scrollPreview(distance) {
+	previewParts.body.scrollBy(0, distance);
+	previewParts.description.scrollBy(0, distance);
+}
+
 function handlePreviewKey(event) {
 	if (!preview.open || event.ctrlKey || event.altKey || event.metaKey) return;
 	const key = event.key.toLowerCase();
-	if (Object.hasOwn(PREVIEW_SCROLL_KEYS, key)) previewParts.body.scrollBy(0, PREVIEW_SCROLL_KEYS[key]);
+	if (Object.hasOwn(PREVIEW_SCROLL_KEYS, key)) scrollPreview(PREVIEW_SCROLL_KEYS[key]);
 	else if (Object.hasOwn(PREVIEW_KEYS, key)) {
 		// A held key must not decide on item after item.
 		if (!event.repeat) previewParts[PREVIEW_KEYS[key]].click();
@@ -383,6 +445,10 @@ export function createPreview() {
 	previewParts = {
 		title,
 		body: makePart('div', 'body'),
+		media: makePart('div', 'media'),
+		side: makePart('div', 'side'),
+		hints: makePart('div', 'hints'),
+		upcoming: makePart('div', 'upcoming'),
 		image: makePart('img', 'image'),
 		shotsBox: makePart('div', 'shots'),
 		shotsToggle: makeDialogButton('preview-screenshots', '', toggleShots),
@@ -421,6 +487,8 @@ export function createPreview() {
 	};
 	const {
 		body,
+		media,
+		side,
 		image,
 		shotsBox,
 		shotsToggle,
@@ -453,17 +521,21 @@ export function createPreview() {
 		'Open the item’s Steam page in the review tab, where the review can continue too (O); middle-click or Ctrl+click opens it in the background';
 	next.title = 'Move on without deciding (→)';
 	image.alt = '';
-	body.append(
-		image,
-		shotsToggle,
-		shotsBox,
-		meta,
-		replacements,
-		previewParts.compatibility.control,
+	media.append(image, meta, shotsToggle, shotsBox);
+	side.append(
 		previewParts.activeStatus,
 		requiredBox,
-		description,
+		replacements,
+		previewParts.hints,
+		previewParts.compatibility.control,
+		previewParts.upcoming,
 	);
+	body.append(media, side, description);
+	for (const [key, name] of Object.entries(PREVIEW_KEYS))
+		if (key.length === 1) previewParts[name].dataset.key = key.toUpperCase();
+	wide = window.matchMedia(WIDE_LAYOUT);
+	wide.addEventListener('change', updatePreview);
+	previewParts.compatibility.control.open = wide.matches;
 	const actions = makePart('div', 'actions');
 	actions.className = 'swh-dialog-row';
 	const navigation = document.createElement('div');
