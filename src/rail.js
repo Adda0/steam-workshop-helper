@@ -10,6 +10,7 @@ import { openHideRules } from './hide-rules.js';
 import { icon } from './icons.js';
 import { openNotes } from './item-notes.js';
 import { changeCollectCount, copyListedItems, openListedItems } from './list-actions.js';
+import { listedItems } from './listing.js';
 import { openNotInterested } from './not-interested-dialog.js';
 import { railButtons, ui } from './panel-parts.js';
 import { updateButton, updateCopyButton, updateRailButtons, updateVersionSelects } from './panel-updates.js';
@@ -213,7 +214,7 @@ export function createRailPanel() {
 		makeRailButton('filter', 'filter', () => ui.button.click()),
 		makeRailButton('filterConfig', 'settings', (event) => openConfig(event.currentTarget, 'filter')),
 		makeRailButton('open', 'open', openListedItems),
-		makeRailButton('review', 'review', startReview),
+		makeRailButton('review', 'review', () => startReview(listedItems)),
 		makeRailButton('resume', 'resume', resumeReview),
 		makeRailButton('paste', 'paste', openPasteList),
 		makeRailButton('notInterested', 'rejectedList', openNotInterested),

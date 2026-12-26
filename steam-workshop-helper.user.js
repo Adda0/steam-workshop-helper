@@ -2164,9 +2164,9 @@ ${text2}`;
   function toReviewItems(items) {
     return items.map(({ id, title }) => ({ id, title }));
   }
-  function unqueuedItems() {
+  function unqueuedItems(items) {
     const queued = new Set(review?.items.map((item) => item.id));
-    return listedItems.filter((item) => !queued.has(item.id));
+    return items.filter((item) => !queued.has(item.id));
   }
   function reviewIndex() {
     if (!review || !IS_DETAILS_PAGE) return -1;
@@ -2478,8 +2478,10 @@ ${text2}`;
   var reviewSummaryBody = null;
   var lastFinishedReview = null;
   var endlessCheckbox = null;
-  function startReview() {
-    if (listedItems.length === 0) return;
+  var offeredItems = [];
+  function startReview(items) {
+    if (items.length === 0) return;
+    offeredItems = toReviewItems(items);
     syncReview();
     if (!review) {
       replaceReview();
@@ -2487,19 +2489,19 @@ ${text2}`;
     }
     const left = review.items.length - review.position;
     reviewChoiceText.textContent = `${left} of ${review.items.length} items are left in your last review.`;
-    const added = unqueuedItems().length;
+    const added = unqueuedItems(offeredItems).length;
     reviewAddChoice.textContent = `Add ${added} New`;
     reviewAddChoice.disabled = added === 0;
     reviewChoice.showModal();
     reviewResumeChoice.focus();
   }
   function replaceReview() {
-    saveReview({ items: toReviewItems(listedItems), position: 0 });
+    saveReview({ items: offeredItems, position: 0 });
     hooks.openPreview();
   }
   function extendReview() {
     syncReview();
-    const items = [...review?.items ?? [], ...toReviewItems(unqueuedItems())];
+    const items = [...review?.items ?? [], ...unqueuedItems(offeredItems)];
     saveReview({ items, position: review?.position ?? 0 });
     hooks.openPreview();
   }
@@ -2624,13 +2626,13 @@ ${text2}`;
     reviewAddChoice = makeChoice(
       "add",
       "",
-      "Add the listed items it does not have yet to its end, and continue where you left it",
+      "Add the new items it does not have yet to its end, and continue where you left it",
       extendReview
     );
     const replace = makeChoice(
       "replace",
       "Start Over",
-      "Forget it and review the items listed now; decisions already made stay",
+      "Forget it and review the new items instead; decisions already made stay",
       replaceReview
     );
     const actions = document.createElement("div");
@@ -4628,9 +4630,8 @@ ${text2}`;
       setText(pasteStatus, "No item IDs found.");
       return;
     }
-    saveReview({ items: ids.map((id) => ({ id, title: "" })), position: 0 });
     pasteDialog.close();
-    hooks.openPreview();
+    startReview(ids.map((id) => ({ id, title: "" })));
   }
   function createPasteDialog() {
     pasteDialog = makeDialog("paste-list", "Review a List", "Cancel").dialog;
@@ -5189,7 +5190,7 @@ ${text2}`;
       makeRailButton("filter", "filter", () => ui.button.click()),
       makeRailButton("filterConfig", "settings", (event) => openConfig(event.currentTarget, "filter")),
       makeRailButton("open", "open", openListedItems),
-      makeRailButton("review", "review", startReview),
+      makeRailButton("review", "review", () => startReview(listedItems)),
       makeRailButton("resume", "resume", resumeReview),
       makeRailButton("paste", "paste", openPasteList),
       makeRailButton("notInterested", "rejectedList", openNotInterested),
@@ -6136,7 +6137,7 @@ ${text2}`;
     ui.reviewButton = makeListButton(
       "review-start",
       "Go through the listed items one at a time in a light preview; asks first if a review is unfinished",
-      startReview,
+      () => startReview(listedItems),
       "flex: 1;"
     );
     ui.resumeButton = makeListButton("review-resume", "Continue the unfinished review where you left it", resumeReview);

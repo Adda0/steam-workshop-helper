@@ -1,6 +1,5 @@
 import { makeDialog, makeDialogButton, setText } from './dom.js';
-import { hooks } from './hooks.js';
-import { saveReview } from './review-queue.js';
+import { startReview } from './review.js';
 import { fetchCollectionIds } from './steam-requests.js';
 
 let pasteDialog = null;
@@ -44,9 +43,8 @@ async function startPastedReview() {
 		setText(pasteStatus, 'No item IDs found.');
 		return;
 	}
-	saveReview({ items: ids.map((id) => ({ id, title: '' })), position: 0 });
 	pasteDialog.close();
-	hooks.openPreview();
+	startReview(ids.map((id) => ({ id, title: '' })));
 }
 
 export function createPasteDialog() {

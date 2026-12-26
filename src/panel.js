@@ -12,6 +12,7 @@ import { createHideRulesDialog, openHideRules } from './hide-rules.js';
 import { icon } from './icons.js';
 import { createNoteEditor, createNotesDialog, openNoteEditor, openNotes } from './item-notes.js';
 import { changeCollectCount, copyListedItems, openListedItems } from './list-actions.js';
+import { listedItems } from './listing.js';
 import { createManagerExportDialog, openManagerExport } from './manager-export.js';
 import { createNotInterestedDialog, openNotInterested } from './not-interested-dialog.js';
 import { IS_PAGED_LIST, ITEM_SUBSCRIBE_SELECTOR } from './page.js';
@@ -185,7 +186,7 @@ function createReviewStartRow() {
 	ui.reviewButton = makeListButton(
 		'review-start',
 		'Go through the listed items one at a time in a light preview; asks first if a review is unfinished',
-		startReview,
+		() => startReview(listedItems),
 		'flex: 1;',
 	);
 	ui.resumeButton = makeListButton('review-resume', 'Continue the unfinished review where you left it', resumeReview);

@@ -1,6 +1,5 @@
 import { isItem, isRecord } from './checks.js';
 import { hooks, scheduleApplyFilter } from './hooks.js';
-import { listedItems } from './listing.js';
 import { syncNotInterested } from './not-interested.js';
 import { IS_DETAILS_PAGE } from './page.js';
 
@@ -38,9 +37,9 @@ export function toReviewItems(items) {
 }
 
 // Items the review already went past count as queued: they are decided.
-export function unqueuedItems() {
+export function unqueuedItems(items) {
 	const queued = new Set(review?.items.map((item) => item.id));
-	return listedItems.filter((item) => !queued.has(item.id));
+	return items.filter((item) => !queued.has(item.id));
 }
 
 // The page itself says where the review is, so the browser's Back button

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { stored } from './userscript-stub.js';
-import { setListedItems } from '../src/listing.js';
 import { findItemIds } from '../src/paste-list.js';
 import { queueAfter, review, saveReview, syncReview, unqueuedItems } from '../src/review-queue.js';
 
@@ -22,9 +21,8 @@ test('moving on advances, postponing sends the item to the end', () => {
 });
 
 test('items the review already went past are not offered again', () => {
-	setListedItems(queue('a', 'b', 'c'));
 	saveReview({ items: queue('a', 'b'), position: 1 });
-	assert.equal(ids(unqueuedItems()), 'c');
+	assert.equal(ids(unqueuedItems(queue('a', 'b', 'c'))), 'c');
 });
 
 test('a review another tab finished is dropped', () => {

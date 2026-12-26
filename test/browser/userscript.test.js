@@ -45,6 +45,25 @@ describe('what the page shows', { concurrency: true }, () => {
 		assert.deepEqual(await visibleCards(page), all);
 	});
 
+	test('a pasted list asks before it replaces an unfinished review', async (t) => {
+		const unfinished = {
+			items: [
+				{ id: '1000001', title: 'A' },
+				{ id: '1000002', title: 'B' },
+			],
+			position: 1,
+		};
+		const page = await open(t, BROWSE, { seed: { reviewQueue: unfinished } });
+		const queued = () => page.evaluate('window.__gm.reviewQueue.items.map(({ id }) => id)');
+		await page.step(click('paste'));
+		await page.evaluate(`document.querySelector('dialog[open] textarea').value = '1000002 1000004'`);
+		await page.step(click('paste-start'));
+		assert.deepEqual(await queued(), ['1000001', '1000002'], 'nothing replaced yet');
+		assert.match(await textOf(page, 'review-choice'), /1 of 2 items are left.*Add 1 New/);
+		await page.step(click('review-choice-add'));
+		assert.deepEqual(await queued(), ['1000001', '1000002', '1000004']);
+	});
+
 	test('a middle click opens an item, a right click does not', async (t) => {
 		const page = await open(t, BROWSE);
 		const auxclick = (id, button) =>

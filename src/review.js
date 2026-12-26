@@ -3,7 +3,6 @@ import { lastLoadedPage, loadPageItems, markPageLoaded } from './collect.js';
 import { makeDialog, makeDialogButton } from './dom.js';
 import { openManagerExport } from './manager-export.js';
 import { hooks } from './hooks.js';
-import { listedItems } from './listing.js';
 import { notInterested, setNotInterested } from './not-interested.js';
 import { pageAppId } from './page.js';
 import {
@@ -28,8 +27,12 @@ let reviewSummaryBody = null;
 let lastFinishedReview = null;
 let endlessCheckbox = null;
 
-export function startReview() {
-	if (listedItems.length === 0) return;
+// The items of the review the prompt is about.
+let offeredItems = [];
+
+export function startReview(items) {
+	if (items.length === 0) return;
+	offeredItems = toReviewItems(items);
 	syncReview();
 	if (!review) {
 		replaceReview();
@@ -37,7 +40,7 @@ export function startReview() {
 	}
 	const left = review.items.length - review.position;
 	reviewChoiceText.textContent = `${left} of ${review.items.length} items are left in your last review.`;
-	const added = unqueuedItems().length;
+	const added = unqueuedItems(offeredItems).length;
 	reviewAddChoice.textContent = `Add ${added} New`;
 	reviewAddChoice.disabled = added === 0;
 	reviewChoice.showModal();
@@ -45,13 +48,13 @@ export function startReview() {
 }
 
 function replaceReview() {
-	saveReview({ items: toReviewItems(listedItems), position: 0 });
+	saveReview({ items: offeredItems, position: 0 });
 	hooks.openPreview();
 }
 
 function extendReview() {
 	syncReview();
-	const items = [...(review?.items ?? []), ...toReviewItems(unqueuedItems())];
+	const items = [...(review?.items ?? []), ...unqueuedItems(offeredItems)];
 	saveReview({ items, position: review?.position ?? 0 });
 	hooks.openPreview();
 }
@@ -190,13 +193,13 @@ export function createReviewChoice() {
 	reviewAddChoice = makeChoice(
 		'add',
 		'',
-		'Add the listed items it does not have yet to its end, and continue where you left it',
+		'Add the new items it does not have yet to its end, and continue where you left it',
 		extendReview,
 	);
 	const replace = makeChoice(
 		'replace',
 		'Start Over',
-		'Forget it and review the items listed now; decisions already made stay',
+		'Forget it and review the new items instead; decisions already made stay',
 		replaceReview,
 	);
 	const actions = document.createElement('div');
