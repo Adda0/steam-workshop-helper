@@ -164,6 +164,7 @@ export function updatePreview() {
 		previewParts.meta.textContent = '';
 		previewParts.description.textContent = '';
 		previewParts.image.removeAttribute('src');
+		previewParts.page.removeAttribute('href');
 		previewParts.next.disabled = true;
 		previewParts.later.disabled = true;
 		previewParts.reject.disabled = true;
@@ -189,6 +190,7 @@ export function updatePreview() {
 		later,
 		next,
 	} = previewParts;
+	previewParts.page.href = ITEM_URL_PREFIX + item.id;
 	if (!itemPages.has(item.id)) loadItemPage(item.id);
 	const page = itemPages.get(item.id);
 	const missing = missingRequired(item.id);
@@ -328,6 +330,22 @@ function handlePreviewKey(event) {
 	event.preventDefault();
 }
 
+// A real link, so that the browser can open it in a background tab. No rel:
+// noopener would open a new tab each time instead of reusing the review's.
+function makePageLink() {
+	const link = document.createElement('a');
+	link.id = 'hide-subscribed-preview-page';
+	// bb_link keeps it from being taken for a card's link.
+	link.className = 'swh-review-button bb_link';
+	link.textContent = 'Full Page';
+	link.addEventListener('click', (event) => {
+		if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+		event.preventDefault();
+		if (link.href) window.open(link.href, singlePreview ? '_blank' : REVIEW_TAB);
+	});
+	return link;
+}
+
 export function createPreview() {
 	const makePart = (tag, name) => {
 		const part = document.createElement(tag);
@@ -357,10 +375,7 @@ export function createPreview() {
 			} else if (toggleNotInterested(review.position)) leavePreviewed();
 		}),
 		later: makeDialogButton('preview-later', 'Later', () => leavePreviewed(true)),
-		page: makeDialogButton('preview-page', 'Full Page', () => {
-			const queue = previewQueue();
-			window.open(ITEM_URL_PREFIX + queue.items[queue.position].id, singlePreview ? '_blank' : REVIEW_TAB);
-		}),
+		page: makePageLink(),
 		next: makeDialogButton('preview-next', '', () => leavePreviewed()),
 		hideAuthor: makeDialogButton('preview-hide-author', 'Hide Author', () => {
 			const queue = previewQueue();
@@ -400,7 +415,8 @@ export function createPreview() {
 	requiredBox.hidden = true;
 	reject.title = 'Hide this item from every list until you restore it, and move on (X)';
 	later.title = 'Move this item to the end of the review (L)';
-	page.title = 'Open the item’s Steam page in the review tab, where the review can continue too (O)';
+	page.title =
+		'Open the item’s Steam page in the review tab, where the review can continue too (O); middle-click or Ctrl+click opens it in the background';
 	next.title = 'Move on without deciding (→)';
 	image.alt = '';
 	body.append(image, shotsToggle, shotsBox, meta, requiredBox, description);

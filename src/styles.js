@@ -110,6 +110,14 @@ export const PANEL_CSS = `
 				white-space: nowrap;
 				cursor: pointer;
 			}
+			/* Buttons and links have different fonts by default. */
+			#hide-subscribed-preview .swh-dialog-row .swh-review-button {
+				font-family: inherit;
+				line-height: normal;
+			}
+			#hide-subscribed-container a.swh-review-button {
+				text-decoration: none;
+			}
 			#hide-subscribed-container .swh-review-button:disabled {
 				opacity: 0.5;
 				cursor: default;
@@ -299,6 +307,7 @@ export const PANEL_CSS = `
 				background: #67c1f5 !important;
 			}
 			#hide-subscribed-container button:focus-visible,
+			#hide-subscribed-container a.swh-review-button:focus-visible,
 			#hide-subscribed-config button:focus-visible,
 			#hide-subscribed-config select:focus-visible,
 			#hide-subscribed-config input:focus-visible {

@@ -1578,6 +1578,7 @@ ${text}`;
       previewParts.meta.textContent = "";
       previewParts.description.textContent = "";
       previewParts.image.removeAttribute("src");
+      previewParts.page.removeAttribute("href");
       previewParts.next.disabled = true;
       previewParts.later.disabled = true;
       previewParts.reject.disabled = true;
@@ -1602,6 +1603,7 @@ ${text}`;
       later,
       next
     } = previewParts;
+    previewParts.page.href = ITEM_URL_PREFIX + item.id;
     if (!itemPages.has(item.id)) loadItemPage(item.id);
     const page = itemPages.get(item.id);
     const missing = missingRequired(item.id);
@@ -1717,6 +1719,18 @@ ${text}`;
     } else return;
     event.preventDefault();
   }
+  function makePageLink() {
+    const link = document.createElement("a");
+    link.id = "hide-subscribed-preview-page";
+    link.className = "swh-review-button bb_link";
+    link.textContent = "Full Page";
+    link.addEventListener("click", (event) => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      if (link.href) window.open(link.href, singlePreview ? "_blank" : REVIEW_TAB);
+    });
+    return link;
+  }
   function createPreview() {
     const makePart = (tag, name) => {
       const part = document.createElement(tag);
@@ -1748,10 +1762,7 @@ ${text}`;
         } else if (toggleNotInterested(review.position)) leavePreviewed();
       }),
       later: makeDialogButton("preview-later", "Later", () => leavePreviewed(true)),
-      page: makeDialogButton("preview-page", "Full Page", () => {
-        const queue = previewQueue();
-        window.open(ITEM_URL_PREFIX + queue.items[queue.position].id, singlePreview ? "_blank" : REVIEW_TAB);
-      }),
+      page: makePageLink(),
       next: makeDialogButton("preview-next", "", () => leavePreviewed()),
       hideAuthor: makeDialogButton("preview-hide-author", "Hide Author", () => {
         const queue = previewQueue();
@@ -1791,7 +1802,7 @@ ${text}`;
     requiredBox.hidden = true;
     reject.title = "Hide this item from every list until you restore it, and move on (X)";
     later.title = "Move this item to the end of the review (L)";
-    page.title = "Open the item’s Steam page in the review tab, where the review can continue too (O)";
+    page.title = "Open the item’s Steam page in the review tab, where the review can continue too (O); middle-click or Ctrl+click opens it in the background";
     next.title = "Move on without deciding (→)";
     image.alt = "";
     body.append(image, shotsToggle, shotsBox, meta, requiredBox, description);
@@ -3680,6 +3691,14 @@ ${text}`;
 				white-space: nowrap;
 				cursor: pointer;
 			}
+			/* Buttons and links have different fonts by default. */
+			#hide-subscribed-preview .swh-dialog-row .swh-review-button {
+				font-family: inherit;
+				line-height: normal;
+			}
+			#hide-subscribed-container a.swh-review-button {
+				text-decoration: none;
+			}
 			#hide-subscribed-container .swh-review-button:disabled {
 				opacity: 0.5;
 				cursor: default;
@@ -3869,6 +3888,7 @@ ${text}`;
 				background: #67c1f5 !important;
 			}
 			#hide-subscribed-container button:focus-visible,
+			#hide-subscribed-container a.swh-review-button:focus-visible,
 			#hide-subscribed-config button:focus-visible,
 			#hide-subscribed-config select:focus-visible,
 			#hide-subscribed-config input:focus-visible {

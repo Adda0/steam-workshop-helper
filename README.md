@@ -52,7 +52,8 @@ The panel offers these actions:
   - **Next Item (3/30)** moves on without deciding; **Previous** goes back, e.g. to undo **Not Interested**.
   - **Full Page** opens the item's Steam page, e.g. for screenshots, required items or comments. The page has its own
     **Next Item**, **Not Interested** and **Later** buttons, which load the next one in the same tab, so you can also
-    review on full pages throughout. **✕** next to them stops the review and forgets the rest.
+    review on full pages throughout. **✕** next to them stops the review and forgets the rest. Middle-click or
+    **Ctrl**+click opens the page in a background tab instead.
 
   Keys: **S** subscribe, **A** subscribe with required, **X** not interested (**←** then **X** to undo), **L** later,
   **→** next, **←** previous, **O** full page, **↑**/**↓** scroll, **Escape** close.
