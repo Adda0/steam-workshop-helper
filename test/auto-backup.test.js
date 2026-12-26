@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { beforeEach, test } from 'node:test';
 import { stored } from './userscript-stub.js';
-import { isBackupDue, isBackupFailing, uploadTime } from '../src/auto-backup.js';
+import { isBackupDue, isBackupFailing, outdatedUploads, uploadTime } from '../src/auto-backup.js';
 import { createBackup } from '../src/backup.js';
 import { folderAddress, readServer, saveServer, uploadFile } from '../src/webdav.js';
 
@@ -58,6 +58,16 @@ test('only files named like an upload are taken for one', () => {
 		'',
 	])
 		assert.equal(uploadTime(name), null, name);
+});
+
+test('old uploads are deleted only beyond those kept, and only once the new one is listed', () => {
+	const uploads = ['g', 'f', 'e', 'd', 'c', 'b', 'a'].map((name) => ({ name }));
+	const outdated = (...args) => outdatedUploads(uploads, ...args).map(({ name }) => name);
+	assert.deepEqual(outdated('last5', 'g'), ['b', 'a']);
+	assert.deepEqual(outdated('last10', 'g'), []);
+	assert.deepEqual(outdated('all', 'g'), []);
+	assert.deepEqual(outdated('last5', 'x'), [], 'the new one is missing');
+	assert.deepEqual(outdated('last5', 'a'), ['b'], 'the new one stays, even with a wrong clock');
 });
 
 test('a backup never holds the server or its password', () => {

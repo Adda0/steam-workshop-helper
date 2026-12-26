@@ -71,6 +71,12 @@ export async function downloadFile(server, name) {
 	return responseText;
 }
 
+export async function deleteFile(server, name) {
+	const { status } = await send(server, 'DELETE', server.folder + name);
+	// 404: another browser deleted it first.
+	if (![200, 204, 404].includes(status)) throw new Error(failureText(status));
+}
+
 // The files in the folder, as { name, size }. Names stay URL-encoded.
 export async function listFiles(server) {
 	const { status, responseText } = await send(server, 'PROPFIND', server.folder, { headers: { Depth: '1' } });

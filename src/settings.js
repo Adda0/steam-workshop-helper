@@ -26,6 +26,12 @@ export const BACKUP_PERIODS = {
 	week: { label: 'Every Week', days: 7 },
 	month: { label: 'Every Month', days: 30 },
 };
+export const BACKUP_KEEP = {
+	all: { label: 'All Uploads', count: Infinity },
+	last5: { label: 'Newest 5', count: 5 },
+	last10: { label: 'Newest 10', count: 10 },
+	last30: { label: 'Newest 30', count: 30 },
+};
 export const SEEN_MODES = { off: { label: 'Ignore Seen' }, fade: { label: 'Fade Seen' }, new: { label: 'Only New' } };
 
 // Positions are distances from the edges the panel is closest to.
@@ -60,6 +66,7 @@ const SETTINGS = {
 	endlessReview: { key: 'reviewEndless', fallback: false },
 	autoBackupFile: { key: 'autoBackupFile', fallback: 'off', options: Object.keys(BACKUP_PERIODS) },
 	autoBackupServer: { key: 'autoBackupServer', fallback: 'off', options: Object.keys(BACKUP_PERIODS) },
+	autoBackupKeep: { key: 'autoBackupKeep', fallback: 'all', options: Object.keys(BACKUP_KEEP) },
 	pasteSkipSubscribed: { key: 'pasteSkipSubscribed', fallback: true },
 };
 

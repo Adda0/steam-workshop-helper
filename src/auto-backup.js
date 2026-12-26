@@ -1,11 +1,11 @@
 import { createBackup } from './backup.js';
 import { downloadJson } from './dom.js';
 import { hooks } from './hooks.js';
-import { BACKUP_PERIODS, settings } from './settings.js';
-import { listFiles, readServer, uploadFile } from './webdav.js';
+import { BACKUP_KEEP, BACKUP_PERIODS, settings } from './settings.js';
+import { deleteFile, listFiles, readServer, uploadFile } from './webdav.js';
 
-// { file, server }, each { savedAt, triedAt, error }: how the last automatic
-// backup went. Read from storage each time, as another tab may have made one.
+// { file, server }, each { savedAt, triedAt, error, cleanupError }: how the last
+// automatic backup went. Read from storage each time, as another tab may have made one.
 const STATE_KEY = 'autoBackupState';
 const DAY_MS = 24 * 60 * 60 * 1000;
 // After a failure, or when the page was left during an upload.
@@ -51,6 +51,27 @@ export async function listUploads() {
 		.sort((a, b) => b.at - a.at);
 }
 
+// What to delete of `uploads`, newest first. Nothing unless the server lists the
+// new one among them.
+export function outdatedUploads(uploads, keep, uploaded) {
+	if (!uploads.some(({ name }) => name === uploaded)) return [];
+	return uploads.slice(BACKUP_KEEP[keep].count).filter(({ name }) => name !== uploaded);
+}
+
+async function deleteOldUploads(uploaded) {
+	let cleanupError = '';
+	try {
+		if (settings.autoBackupKeep !== 'all') {
+			for (const { name } of outdatedUploads(await listUploads(), settings.autoBackupKeep, uploaded))
+				await deleteFile(readServer(), name);
+		}
+	} catch (error) {
+		console.error('[HideSubscribed] deleting old uploads failed:', error);
+		cleanupError = error.message;
+	}
+	saveBackupState('server', { cleanupError });
+}
+
 // Every upload is a new file, so that a browser that lost its data, or a second
 // one, never replaces a good backup.
 export async function uploadBackup() {
@@ -60,6 +81,7 @@ export async function uploadBackup() {
 	try {
 		await uploadFile(readServer(), name, JSON.stringify(backup, null, 2));
 		saveBackupState('server', { savedAt: Date.now(), error: '' });
+		await deleteOldUploads(name);
 	} catch (error) {
 		console.error('[HideSubscribed] uploading a backup failed:', error);
 		saveBackupState('server', { error: error.message });

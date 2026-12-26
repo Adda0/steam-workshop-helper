@@ -1,7 +1,7 @@
 import { backupState, listUploads, runAutoBackups, saveBackupState, uploadBackup } from './auto-backup.js';
 import { makeDialogButton, setText } from './dom.js';
 import { makeItemList } from './item-list.js';
-import { BACKUP_PERIODS, saveSetting, settings } from './settings.js';
+import { BACKUP_KEEP, BACKUP_PERIODS, saveSetting, settings } from './settings.js';
 import { downloadFile, readServer, saveServer } from './webdav.js';
 
 let fileStatus = null;
@@ -18,9 +18,10 @@ export function updateAutoBackup() {
 function serverText() {
 	const repeats = settings.autoBackupServer !== 'off';
 	if (!readServer()) return repeats ? 'Nothing is uploaded yet: enter a folder on your server.' : '';
-	const { savedAt, error } = backupState('server');
+	const { savedAt, error, cleanupError } = backupState('server');
 	const last = savedAt ? `Last uploaded ${new Date(savedAt).toLocaleString()}.` : '';
 	if (error) return `The last upload failed: ${error}. ${last}`;
+	if (cleanupError) return `${last} Deleting old uploads failed: ${cleanupError}.`;
 	return last && !repeats ? `${last} Choose above how often to repeat it.` : last;
 }
 
@@ -52,7 +53,7 @@ function saveFields() {
 	const server = readServer();
 	// What was uploaded elsewhere does not count here.
 	if (server?.folder !== before?.folder || server?.user !== before?.user)
-		saveBackupState('server', { savedAt: 0, error: '' });
+		saveBackupState('server', { savedAt: 0, error: '', cleanupError: '' });
 	if (!server) setText(serverStatus, 'No server is saved.');
 	return Boolean(server);
 }
@@ -125,11 +126,11 @@ function makeField(name, type, placeholder, autocomplete) {
 	return field;
 }
 
-function periodSelect(setting, text) {
+function settingSelect(setting, text, options) {
 	const label = document.createElement('label');
 	const select = document.createElement('select');
 	select.id = `hide-subscribed-${setting}`;
-	for (const [value, { label: name }] of Object.entries(BACKUP_PERIODS)) select.append(new Option(name, value));
+	for (const [value, { label: name }] of Object.entries(options)) select.append(new Option(name, value));
 	select.value = settings[setting];
 	select.addEventListener('change', () => {
 		saveSetting(setting, select.value);
@@ -149,7 +150,7 @@ export function createAutoBackupControls(applyBackup) {
 	fileStatus = document.createElement('span');
 	const fileRow = document.createElement('div');
 	fileRow.className = 'swh-backup-row';
-	fileRow.append(periodSelect('autoBackupFile', 'Save a file to your downloads: '), fileStatus);
+	fileRow.append(settingSelect('autoBackupFile', 'Save a file to your downloads: ', BACKUP_PERIODS), fileStatus);
 	serverFields = {
 		address: makeField('address', 'url', 'https://cloud.example/remote.php/dav/files/USER/backup/', 'off'),
 		user: makeField('user', 'text', 'User name', 'off'),
@@ -168,12 +169,15 @@ export function createAutoBackupControls(applyBackup) {
 	serverRow.append(...Object.values(serverFields), upload, restore);
 	const serverHint = document.createElement('div');
 	serverHint.textContent =
-		'The folder has to exist. Every upload is a new file; old ones are never replaced or deleted. ' +
+		'The folder has to exist. Every upload is a new file. Older ones than you keep are deleted after the next upload. ' +
 		'Use an app password, not your main one: the userscript manager stores it unencrypted. ' +
 		'To forget the server, save an empty address.';
 	const periodRow = document.createElement('div');
 	periodRow.className = 'swh-backup-row';
-	periodRow.append(periodSelect('autoBackupServer', 'Upload to a WebDAV server, such as Nextcloud: '));
+	periodRow.append(
+		settingSelect('autoBackupServer', 'Upload to a WebDAV server, such as Nextcloud: ', BACKUP_PERIODS),
+		settingSelect('autoBackupKeep', 'Keep: ', BACKUP_KEEP),
+	);
 	serverStatus = document.createElement('div');
 	serverStatus.id = 'hide-subscribed-backup-server-status';
 	serverStatus.setAttribute('role', 'status');

@@ -399,6 +399,46 @@ describe('what the page shows', { concurrency: true }, () => {
 		]);
 	});
 
+	test('an upload deletes the oldest ones beyond those kept, and no other files', async (t) => {
+		const name = (day) => `steam-workshop-helper-2025-12-0${day}T08-30-00.json`;
+		const files = new Set([1, 2, 3, 4, 5, 6].map(name).concat('steam-workshop-helper-2020-01-01.json', 'a.json'));
+		let refuse = true;
+		const page = await open(t, BROWSE, {
+			answer: (request, url) => {
+				if (url.host !== 'cloud.example') return null;
+				const file = url.pathname.split('/').at(-1);
+				if (request.method === 'PUT') files.add(file);
+				if (request.method === 'DELETE' && !refuse) files.delete(file);
+				const hrefs = [...files].map((x) => `<response><href>/dav/${x}</href></response>`).join('');
+				return {
+					status: { PUT: 201, DELETE: refuse ? 403 : 204, PROPFIND: 207 }[request.method],
+					type: 'application/xml',
+					body: request.method === 'PROPFIND' ? `<multistatus xmlns="DAV:">${hrefs}</multistatus>` : '',
+				};
+			},
+		});
+		await page.step(click('backup'));
+		await page.step(set('backup-address', 'https://cloud.example/dav/'));
+		await page.step(click('backup-upload'));
+		assert.ok(files.has(name(1)), 'everything is kept by default');
+
+		await page.step(set('autoBackupKeep', 'last5'));
+		await page.step(click('backup-upload'));
+		assert.match(
+			await textOf(page, 'backup-server-status'),
+			/^Last uploaded.*Deleting old uploads failed: the server refused/,
+		);
+		assert.ok(files.has(name(1)));
+		refuse = false;
+		const before = [...files].sort();
+		await page.step(click('backup-upload'));
+		const after = [...files].sort();
+		assert.deepEqual(after.slice(0, 2), ['a.json', 'steam-workshop-helper-2020-01-01.json'], 'not uploads');
+		const uploads = [...new Set([...before, ...after])].sort().slice(2);
+		assert.deepEqual(after.slice(2), uploads.slice(-5), 'the newest five');
+		assert.doesNotMatch(await textOf(page, 'backup-server-status'), /failed/);
+	});
+
 	test('another file restores nothing', async (t) => {
 		const page = await open(t, BROWSE, { file: '{"version":1,"notes":{}}' });
 		await page.step(click('backup'));

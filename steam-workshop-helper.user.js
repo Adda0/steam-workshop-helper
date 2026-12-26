@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.33.0
+// @version      2.34.0
 // @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, review one by one, copy or subscribe to listed items across pages; copy Web API details, show them on cards and sort/filter by them, game version included; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -980,6 +980,12 @@
     week: { label: "Every Week", days: 7 },
     month: { label: "Every Month", days: 30 }
   };
+  var BACKUP_KEEP = {
+    all: { label: "All Uploads", count: Infinity },
+    last5: { label: "Newest 5", count: 5 },
+    last10: { label: "Newest 10", count: 10 },
+    last30: { label: "Newest 30", count: 30 }
+  };
   var SEEN_MODES = { off: { label: "Ignore Seen" }, fade: { label: "Fade Seen" }, new: { label: "Only New" } };
   var bottomCorner = (side) => ({ side, x: 20, edge: "bottom", y: 20 });
   var isPosition = (value) => isRecord(value) && ["left", "right"].includes(value.side) && ["top", "bottom"].includes(value.edge) && [value.x, value.y].every(Number.isFinite);
@@ -1003,6 +1009,7 @@
     endlessReview: { key: "reviewEndless", fallback: false },
     autoBackupFile: { key: "autoBackupFile", fallback: "off", options: Object.keys(BACKUP_PERIODS) },
     autoBackupServer: { key: "autoBackupServer", fallback: "off", options: Object.keys(BACKUP_PERIODS) },
+    autoBackupKeep: { key: "autoBackupKeep", fallback: "all", options: Object.keys(BACKUP_KEEP) },
     pasteSkipSubscribed: { key: "pasteSkipSubscribed", fallback: true }
   };
   function isValid({ fallback, options, valid = (value2) => typeof value2 === typeof fallback }, value) {
@@ -1418,6 +1425,10 @@
     if (status !== 200) throw new Error(failureText(status));
     return responseText;
   }
+  async function deleteFile(server, name) {
+    const { status } = await send(server, "DELETE", server.folder + name);
+    if (![200, 204, 404].includes(status)) throw new Error(failureText(status));
+  }
   async function listFiles(server) {
     const { status, responseText } = await send(server, "PROPFIND", server.folder, { headers: { Depth: "1" } });
     if (status === 200 || status === 405) throw new Error("this address is not a WebDAV folder");
@@ -1460,6 +1471,23 @@
     const files = await listFiles(readServer());
     return files.map((file) => ({ ...file, at: uploadTime(file.name) })).filter(({ at }) => at).sort((a, b) => b.at - a.at);
   }
+  function outdatedUploads(uploads, keep, uploaded) {
+    if (!uploads.some(({ name }) => name === uploaded)) return [];
+    return uploads.slice(BACKUP_KEEP[keep].count).filter(({ name }) => name !== uploaded);
+  }
+  async function deleteOldUploads(uploaded) {
+    let cleanupError = "";
+    try {
+      if (settings.autoBackupKeep !== "all") {
+        for (const { name } of outdatedUploads(await listUploads(), settings.autoBackupKeep, uploaded))
+          await deleteFile(readServer(), name);
+      }
+    } catch (error) {
+      console.error("[HideSubscribed] deleting old uploads failed:", error);
+      cleanupError = error.message;
+    }
+    saveBackupState("server", { cleanupError });
+  }
   async function uploadBackup() {
     saveBackupState("server", { triedAt: Date.now() });
     const backup = createBackup();
@@ -1467,6 +1495,7 @@
     try {
       await uploadFile(readServer(), name, JSON.stringify(backup, null, 2));
       saveBackupState("server", { savedAt: Date.now(), error: "" });
+      await deleteOldUploads(name);
     } catch (error) {
       console.error("[HideSubscribed] uploading a backup failed:", error);
       saveBackupState("server", { error: error.message });
@@ -1533,9 +1562,10 @@
   function serverText() {
     const repeats = settings.autoBackupServer !== "off";
     if (!readServer()) return repeats ? "Nothing is uploaded yet: enter a folder on your server." : "";
-    const { savedAt, error } = backupState("server");
+    const { savedAt, error, cleanupError } = backupState("server");
     const last = savedAt ? `Last uploaded ${new Date(savedAt).toLocaleString()}.` : "";
     if (error) return `The last upload failed: ${error}. ${last}`;
+    if (cleanupError) return `${last} Deleting old uploads failed: ${cleanupError}.`;
     return last && !repeats ? `${last} Choose above how often to repeat it.` : last;
   }
   function fillServerFields() {
@@ -1562,7 +1592,7 @@
     fillServerFields();
     const server = readServer();
     if (server?.folder !== before?.folder || server?.user !== before?.user)
-      saveBackupState("server", { savedAt: 0, error: "" });
+      saveBackupState("server", { savedAt: 0, error: "", cleanupError: "" });
     if (!server) setText(serverStatus, "No server is saved.");
     return Boolean(server);
   }
@@ -1628,11 +1658,11 @@
     field.autocomplete = autocomplete;
     return field;
   }
-  function periodSelect(setting, text2) {
+  function settingSelect(setting, text2, options) {
     const label = document.createElement("label");
     const select = document.createElement("select");
     select.id = `hide-subscribed-${setting}`;
-    for (const [value, { label: name }] of Object.entries(BACKUP_PERIODS)) select.append(new Option(name, value));
+    for (const [value, { label: name }] of Object.entries(options)) select.append(new Option(name, value));
     select.value = settings[setting];
     select.addEventListener("change", () => {
       saveSetting(setting, select.value);
@@ -1650,7 +1680,7 @@
     fileStatus = document.createElement("span");
     const fileRow = document.createElement("div");
     fileRow.className = "swh-backup-row";
-    fileRow.append(periodSelect("autoBackupFile", "Save a file to your downloads: "), fileStatus);
+    fileRow.append(settingSelect("autoBackupFile", "Save a file to your downloads: ", BACKUP_PERIODS), fileStatus);
     serverFields = {
       address: makeField("address", "url", "https://cloud.example/remote.php/dav/files/USER/backup/", "off"),
       user: makeField("user", "text", "User name", "off"),
@@ -1670,10 +1700,13 @@
     serverRow.className = "swh-backup-row";
     serverRow.append(...Object.values(serverFields), upload, restore);
     const serverHint = document.createElement("div");
-    serverHint.textContent = "The folder has to exist. Every upload is a new file; old ones are never replaced or deleted. Use an app password, not your main one: the userscript manager stores it unencrypted. To forget the server, save an empty address.";
+    serverHint.textContent = "The folder has to exist. Every upload is a new file. Older ones than you keep are deleted after the next upload. Use an app password, not your main one: the userscript manager stores it unencrypted. To forget the server, save an empty address.";
     const periodRow = document.createElement("div");
     periodRow.className = "swh-backup-row";
-    periodRow.append(periodSelect("autoBackupServer", "Upload to a WebDAV server, such as Nextcloud: "));
+    periodRow.append(
+      settingSelect("autoBackupServer", "Upload to a WebDAV server, such as Nextcloud: ", BACKUP_PERIODS),
+      settingSelect("autoBackupKeep", "Keep: ", BACKUP_KEEP)
+    );
     serverStatus = document.createElement("div");
     serverStatus.id = "hide-subscribed-backup-server-status";
     serverStatus.setAttribute("role", "status");
