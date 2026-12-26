@@ -1,6 +1,7 @@
 import { hooks } from './hooks.js';
 import { listedItems, markItemSubscribed } from './listing.js';
 import { requestSubscribe, steamSessionId } from './steam-requests.js';
+import { addSubscriptions } from './subscription-store.js';
 
 const BULK_UNDO_KEY = 'lastBulkSubscribe';
 // Items the last Subscribe to Listed run actually subscribed, for undo.
@@ -50,22 +51,27 @@ export async function subscribeToListedItems() {
 	let subscribed = 0;
 	let failed = 0;
 	const doneItems = [];
-	for (let index = 0; index < items.length; index++) {
-		const item = items[index];
-		subscribeProgress = `Subscribing ${index + 1}/${items.length}`;
-		hooks.updateSubscribeAllButton();
-		try {
-			await requestSubscribe(item, sessionid);
-			if (run !== subscribeRun) return;
-			markItemSubscribed(item);
-			doneItems.push(item);
-			subscribed++;
-		} catch (error) {
-			if (run !== subscribeRun) return;
-			failed++;
-			console.error(`[HideSubscribed] subscribing to ${item.id} failed:`, error);
+	try {
+		for (let index = 0; index < items.length; index++) {
+			const item = items[index];
+			subscribeProgress = `Subscribing ${index + 1}/${items.length}`;
+			hooks.updateSubscribeAllButton();
+			try {
+				await requestSubscribe(item, sessionid);
+				doneItems.push(item);
+				if (run !== subscribeRun) return;
+				markItemSubscribed(item);
+				subscribed++;
+			} catch (error) {
+				if (run !== subscribeRun) return;
+				failed++;
+				console.error(`[HideSubscribed] subscribing to ${item.id} failed:`, error);
+			}
+			hooks.applyFilter();
 		}
-		hooks.applyFilter();
+	} finally {
+		// Also when the run was abandoned.
+		addSubscriptions(doneItems);
 	}
 	if (run !== subscribeRun) return;
 	subscribing = false;

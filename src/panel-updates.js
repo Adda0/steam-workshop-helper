@@ -9,7 +9,7 @@ import { icon } from './icons.js';
 import { itemNotes } from './item-notes.js';
 import { knownItems, listedItems } from './listing.js';
 import { isRejected, notInterested } from './not-interested.js';
-import { IS_DETAILS_PAGE, IS_PAGED_LIST, ITEM_SUBSCRIBE_SELECTOR } from './page.js';
+import { IS_DETAILS_PAGE, IS_PAGED_LIST, ITEM_SUBSCRIBE_SELECTOR, IS_USER_LIST } from './page.js';
 import { railButtons, ui } from './panel-parts.js';
 import { review, reviewIndex } from './review-queue.js';
 import { seenIds } from './seen.js';
@@ -219,6 +219,7 @@ export function updateStatus(cardCount, subscribedCount, itemCount) {
 	const ruledCount = knownItems.filter(matchesHideRule).length;
 	if (ruledCount > 0) text += `, ${ruledCount} hidden by rules`;
 	if (collectedPages > 0) text += ` on ${collectedPages + 1} pages`;
+	if (IS_USER_LIST && !mySubs?.fetchedAt) text += '; load Subscriptions first, Steam does not mark them here';
 	if (isLoggedOut()) text += ', not logged into Steam';
 	setText(ui.status, text);
 	const title = hasList ? text : '';

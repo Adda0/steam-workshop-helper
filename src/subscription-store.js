@@ -2,9 +2,11 @@ import { itemSummaries } from './details.js';
 import { hooks } from './hooks.js';
 
 const SUBS_KEY = 'mySubscriptions';
-// { fetchedAt, items: [{ id, title, appid }] } from the account's own list.
+// { fetchedAt, items: [{ id, title, appid }] } from the account's own list, plus
+// what was subscribed to or seen marked since. fetchedAt is null while the list
+// holds only the latter.
 export let mySubs = GM_getValue(SUBS_KEY, null);
-let savedIds = new Set(mySubs?.items.map(({ id }) => id));
+export let savedIds = new Set(mySubs?.items.map(({ id }) => id));
 const UPDATES_KEY = 'subscriptionUpdateTimes';
 // Last seen time_updated per subscribed item, for the What Changed check.
 const updateTimes = GM_getValue(UPDATES_KEY, {});
@@ -12,23 +14,69 @@ const SNAPSHOTS_KEY = 'subscriptionSnapshots';
 // name -> { at, items } snapshots of the subscribed list.
 export const snapshots = GM_getValue(SNAPSHOTS_KEY, {});
 
-function saveSubscriptions(subs) {
+// Items whose mark was noticed on this page.
+const noticedIds = new Set();
+
+function useSubscriptions(subs) {
 	mySubs = subs;
-	savedIds = new Set(subs.items.map(({ id }) => id));
+	savedIds = new Set(subs?.items.map(({ id }) => id));
+}
+
+// Before every change: another tab may have changed the list too.
+function syncSubscriptions() {
+	useSubscriptions(GM_getValue(SUBS_KEY, null));
+}
+
+function saveSubscriptions(subs) {
+	useSubscriptions(subs);
 	GM_setValue(SUBS_KEY, mySubs);
+	hooks.updateReviewButtons();
+}
+
+// Returns whether any item was new.
+function appendSubscriptions(items) {
+	syncSubscriptions();
+	const added = items.filter(({ id }) => !savedIds.has(id));
+	if (added.length === 0) return false;
+	saveSubscriptions({
+		fetchedAt: mySubs?.fetchedAt ?? null,
+		items: [
+			...(mySubs?.items ?? []),
+			...added.map(({ id, title, appid }) => ({ id, title: title || id, appid: String(appid ?? '') })),
+		],
+	});
+	return true;
+}
+
+// Loading takes minutes, so what was added since it started, when the list held
+// `before`, is kept.
+export function replaceSubscriptions(items, before = savedIds) {
+	syncSubscriptions();
+	const loaded = new Set(items.map(({ id }) => id));
+	const added = (mySubs?.items ?? []).filter(({ id }) => !before.has(id) && !loaded.has(id));
+	saveSubscriptions({ fetchedAt: Date.now(), items: [...items, ...added] });
 	hooks.applyFilter();
 }
 
-export function replaceSubscriptions(items) {
-	saveSubscriptions({ fetchedAt: Date.now(), items });
+export function addSubscriptions(items) {
+	if (appendSubscriptions(items)) hooks.applyFilter();
 }
 
-export function addSubscriptions(items) {
-	saveSubscriptions({ ...mySubs, items: [...mySubs.items, ...items] });
+// Saves items Steam marks as subscribed. A mark counts once per page load: it
+// can outlive unsubscribing, and must not bring the item back then. Runs in the
+// filter pass, so it does not start another one.
+export function noticeSubscriptions(items) {
+	const fresh = items.filter(({ id }) => !noticedIds.has(id));
+	for (const { id } of fresh) noticedIds.add(id);
+	const unsaved = fresh.filter(({ id }) => !savedIds.has(id));
+	if (unsaved.length > 0) appendSubscriptions(unsaved);
 }
 
 export function removeSubscription(id) {
-	if (savedIds.has(id)) saveSubscriptions({ ...mySubs, items: mySubs.items.filter((item) => item.id !== id) });
+	syncSubscriptions();
+	if (!savedIds.has(id)) return;
+	saveSubscriptions({ ...mySubs, items: mySubs.items.filter((item) => item.id !== id) });
+	hooks.applyFilter();
 }
 
 export function isSavedSubscription(id) {

@@ -18,7 +18,8 @@
 // User workshop lists (/id/<name>/myworkshopfiles/) are still the old
 // server-rendered page: each card carries a
 // <div class="user_action_history_icon subscribed"> that Steam renders with
-// display:none unless you are subscribed. Those class names are not hashed.
+// display:none unless you are subscribed, though in practice it stays hidden
+// even then. Those class names are not hashed.
 //
 // Collection pages (/sharedfiles/filedetails/?id=<collection>) are old-style
 // too: each item has its own subscribe button, <a class="general_btn

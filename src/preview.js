@@ -10,6 +10,7 @@ import { review, saveReview, syncReview } from './review-queue.js';
 import { leaveItem, toggleNotInterested } from './review.js';
 import { requestSubscribe, steamSessionId } from './steam-requests.js';
 import { ITEM_URL_PREFIX } from './steam.js';
+import { addSubscriptions, noticeSubscriptions } from './subscription-store.js';
 
 const REVIEW_TAB = 'steam-workshop-helper-review';
 // Asks Steam's image server for a scaled-down copy; originals can be megabytes.
@@ -117,14 +118,18 @@ async function subscribeFromPreview(includeRequired = false) {
 	previewParts.next.focus();
 	try {
 		// Steam's own "Subscribe to All": it follows the whole chain itself.
-		await requestSubscribe({ id, appid: itemDetails.get(id).consumer_app_id }, steamSessionId(), includeRequired);
-		markItemSubscribed({ id });
+		const { title, consumer_app_id: appid } = itemDetails.get(id);
+		await requestSubscribe({ id, appid }, steamSessionId(), includeRequired);
+		const added = [{ id, title, appid }];
 		if (includeRequired) {
-			for (const required of itemPages.get(id)?.required ?? []) markItemSubscribed({ id: required.id });
+			// The page does not name their app; required items share it.
+			for (const required of itemPages.get(id)?.required ?? []) added.push({ ...required, appid });
 			// Drop what was read from the page: its required items are
 			// subscribed now, and only Steam knows the chain it added.
 			itemPages.delete(id);
 		}
+		for (const subscribed of added) markItemSubscribed(subscribed);
+		addSubscriptions(added);
 		previewSubscribes.delete(id);
 		if (notInterested.has(id)) setNotInterested(item, false);
 		else hooks.applyFilter();
@@ -192,6 +197,9 @@ export function updatePreview() {
 	previewParts.page.href = ITEM_URL_PREFIX + item.id;
 	if (!itemPages.has(item.id)) loadItemPage(item.id);
 	const page = itemPages.get(item.id);
+	// Saving needs the app, which only the details have.
+	if (page?.subscribed && details)
+		noticeSubscriptions([{ id: item.id, title: details.title, appid: details.consumer_app_id }]);
 	const missing = missingRequired(item.id);
 	// Everything re-renders once the page arrives: an empty box while it is
 	// still on its way would otherwise read as "no required items".

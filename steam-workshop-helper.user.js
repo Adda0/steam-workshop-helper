@@ -203,20 +203,53 @@
   var updateTimes = GM_getValue(UPDATES_KEY, {});
   var SNAPSHOTS_KEY = "subscriptionSnapshots";
   var snapshots = GM_getValue(SNAPSHOTS_KEY, {});
-  function saveSubscriptions(subs) {
+  var noticedIds = /* @__PURE__ */ new Set();
+  function useSubscriptions(subs) {
     mySubs = subs;
-    savedIds = new Set(subs.items.map(({ id }) => id));
+    savedIds = new Set(subs?.items.map(({ id }) => id));
+  }
+  function syncSubscriptions() {
+    useSubscriptions(GM_getValue(SUBS_KEY, null));
+  }
+  function saveSubscriptions(subs) {
+    useSubscriptions(subs);
     GM_setValue(SUBS_KEY, mySubs);
+    hooks.updateReviewButtons();
+  }
+  function appendSubscriptions(items) {
+    syncSubscriptions();
+    const added = items.filter(({ id }) => !savedIds.has(id));
+    if (added.length === 0) return false;
+    saveSubscriptions({
+      fetchedAt: mySubs?.fetchedAt ?? null,
+      items: [
+        ...mySubs?.items ?? [],
+        ...added.map(({ id, title, appid }) => ({ id, title: title || id, appid: String(appid ?? "") }))
+      ]
+    });
+    return true;
+  }
+  function replaceSubscriptions(items, before = savedIds) {
+    syncSubscriptions();
+    const loaded = new Set(items.map(({ id }) => id));
+    const added = (mySubs?.items ?? []).filter(({ id }) => !before.has(id) && !loaded.has(id));
+    saveSubscriptions({ fetchedAt: Date.now(), items: [...items, ...added] });
     hooks.applyFilter();
   }
-  function replaceSubscriptions(items) {
-    saveSubscriptions({ fetchedAt: Date.now(), items });
-  }
   function addSubscriptions(items) {
-    saveSubscriptions({ ...mySubs, items: [...mySubs.items, ...items] });
+    if (appendSubscriptions(items)) hooks.applyFilter();
+  }
+  function noticeSubscriptions(items) {
+    const fresh = items.filter(({ id }) => !noticedIds.has(id));
+    for (const { id } of fresh) noticedIds.add(id);
+    const unsaved = fresh.filter(({ id }) => !savedIds.has(id));
+    if (unsaved.length > 0) appendSubscriptions(unsaved);
   }
   function removeSubscription(id) {
-    if (savedIds.has(id)) saveSubscriptions({ ...mySubs, items: mySubs.items.filter((item) => item.id !== id) });
+    syncSubscriptions();
+    if (!savedIds.has(id)) return;
+    saveSubscriptions({ ...mySubs, items: mySubs.items.filter((item) => item.id !== id) });
+    hooks.applyFilter();
   }
   function isSavedSubscription(id) {
     return savedIds.has(id);
@@ -412,22 +445,26 @@ ${text}`;
     let subscribed = 0;
     let failed = 0;
     const doneItems = [];
-    for (let index = 0; index < items.length; index++) {
-      const item = items[index];
-      subscribeProgress = `Subscribing ${index + 1}/${items.length}`;
-      hooks.updateSubscribeAllButton();
-      try {
-        await requestSubscribe(item, sessionid);
-        if (run !== subscribeRun) return;
-        markItemSubscribed(item);
-        doneItems.push(item);
-        subscribed++;
-      } catch (error) {
-        if (run !== subscribeRun) return;
-        failed++;
-        console.error(`[HideSubscribed] subscribing to ${item.id} failed:`, error);
+    try {
+      for (let index = 0; index < items.length; index++) {
+        const item = items[index];
+        subscribeProgress = `Subscribing ${index + 1}/${items.length}`;
+        hooks.updateSubscribeAllButton();
+        try {
+          await requestSubscribe(item, sessionid);
+          doneItems.push(item);
+          if (run !== subscribeRun) return;
+          markItemSubscribed(item);
+          subscribed++;
+        } catch (error) {
+          if (run !== subscribeRun) return;
+          failed++;
+          console.error(`[HideSubscribed] subscribing to ${item.id} failed:`, error);
+        }
+        hooks.applyFilter();
       }
-      hooks.applyFilter();
+    } finally {
+      addSubscriptions(doneItems);
     }
     if (run !== subscribeRun) return;
     subscribing = false;
@@ -456,6 +493,7 @@ ${text}`;
     url.hash = "";
     return url.href;
   }
+  var IS_USER_LIST = /\/myworkshopfiles/.test(location.pathname);
   var IS_PAGED_LIST = /^\/workshop\/browse\/|\/myworkshopfiles/.test(location.pathname);
   var IS_DETAILS_PAGE = /\/filedetails\/?$/.test(location.pathname);
   var ITEM_SUBSCRIBE_SELECTOR = "#SubscribeItemBtn";
@@ -1551,12 +1589,15 @@ ${text}`;
     updatePreview();
     previewParts.next.focus();
     try {
-      await requestSubscribe({ id, appid: itemDetails.get(id).consumer_app_id }, steamSessionId(), includeRequired);
-      markItemSubscribed({ id });
+      const { title, consumer_app_id: appid } = itemDetails.get(id);
+      await requestSubscribe({ id, appid }, steamSessionId(), includeRequired);
+      const added = [{ id, title, appid }];
       if (includeRequired) {
-        for (const required of itemPages.get(id)?.required ?? []) markItemSubscribed({ id: required.id });
+        for (const required of itemPages.get(id)?.required ?? []) added.push({ ...required, appid });
         itemPages.delete(id);
       }
+      for (const subscribed of added) markItemSubscribed(subscribed);
+      addSubscriptions(added);
       previewSubscribes.delete(id);
       if (notInterested.has(id)) setNotInterested(item, false);
       else hooks.applyFilter();
@@ -1619,6 +1660,8 @@ ${text}`;
     previewParts.page.href = ITEM_URL_PREFIX + item.id;
     if (!itemPages.has(item.id)) loadItemPage(item.id);
     const page = itemPages.get(item.id);
+    if (page?.subscribed && details)
+      noticeSubscriptions([{ id: item.id, title: details.title, appid: details.consumer_app_id }]);
     const missing = missingRequired(item.id);
     const pageState = page === void 0 ? "new" : page === false ? "busy" : page === null ? "failed" : "ready";
     const shown = `${item.id}:${details !== void 0 || previewFailed}:${pageState}`;
@@ -2379,6 +2422,7 @@ ${text}`;
     const ruledCount = knownItems.filter(matchesHideRule).length;
     if (ruledCount > 0) text += `, ${ruledCount} hidden by rules`;
     if (collectedPages > 0) text += ` on ${collectedPages + 1} pages`;
+    if (IS_USER_LIST && !mySubs?.fetchedAt) text += "; load Subscriptions first, Steam does not mark them here";
     if (isLoggedOut()) text += ", not logged into Steam";
     setText(ui.status, text);
     const title = hasList ? text : "";
@@ -2461,9 +2505,12 @@ ${text}`;
   var pageItemSubscribed = false;
   function followItemPage() {
     const subscribed = Boolean(document.querySelector(ITEM_SUBSCRIBE_SELECTOR)?.classList.contains("toggled"));
-    const unsubscribed = pageItemSubscribed && !subscribed;
+    if (subscribed === pageItemSubscribed) return;
     pageItemSubscribed = subscribed;
-    if (unsubscribed) removeSubscription(new URLSearchParams(location.search).get("id"));
+    const item = detailsPageItem();
+    if (!item) return;
+    if (subscribed) addSubscriptions([item]);
+    else removeSubscription(item.id);
   }
   function applyFilter() {
     followItemPage();
@@ -2492,6 +2539,7 @@ ${text}`;
     for (const [id, item] of collected) if (!known.has(id)) known.set(id, item);
     const items = [...known.values()];
     setKnownItems(items, cardsById2);
+    if (!subscribing) noticeSubscriptions(items.filter((item) => item.subscribed));
     updateKnownVersions(items);
     updateVersionSelects();
     if (settings.sortOrder !== "page") {
@@ -3126,11 +3174,13 @@ ${text}`;
   }
   function loadSection(report) {
     const summary = document.createElement("div");
-    summary.textContent = mySubs ? `${mySubs.items.length} subscribed items, loaded ${new Date(mySubs.fetchedAt).toLocaleString()}.` : "Your subscribed items have not been loaded yet.";
-    const refresh = makeDialogButton("subs-refresh", mySubs ? "Reload From Steam" : "Load From Steam", async () => {
+    const loaded = Boolean(mySubs?.fetchedAt);
+    summary.textContent = loaded ? `${mySubs.items.length} subscribed items, loaded ${new Date(mySubs.fetchedAt).toLocaleString()} and kept up to date since.` : `Your subscribed items have not been loaded yet; ${mySubs?.items.length ?? 0} are known so far.`;
+    const refresh = makeDialogButton("subs-refresh", loaded ? "Reload From Steam" : "Load From Steam", async () => {
       refresh.disabled = true;
       try {
-        replaceSubscriptions(await loadMySubscriptions(report));
+        const before = savedIds;
+        replaceSubscriptions(await loadMySubscriptions(report), before);
         renderSubscriptions();
       } catch (error) {
         console.error("[HideSubscribed] loading subscriptions failed:", error);
@@ -3180,7 +3230,7 @@ ${text}`;
   function checkSection(name, label, failure, report, listFindings) {
     const box = document.createElement("div");
     const check = makeDialogButton(name, label, async () => {
-      if (!mySubs) {
+      if (!mySubs?.fetchedAt) {
         report(NOT_LOADED);
         return;
       }
@@ -3259,7 +3309,7 @@ ${text}`;
     nameInput.id = "hide-subscribed-snapshot-name";
     nameInput.placeholder = "Snapshot name…";
     const save = makeDialogButton("subs-save-snapshot", "Save Snapshot", () => {
-      if (!mySubs) {
+      if (!mySubs?.fetchedAt) {
         report(NOT_LOADED);
         return;
       }
@@ -3275,7 +3325,7 @@ ${text}`;
     label.textContent = `${name}: ${snapshot.items.length} items, ${new Date(snapshot.at).toLocaleDateString()} `;
     const compareBox = document.createElement("div");
     const compare = makeDialogButton(null, "Compare", () => {
-      if (!mySubs) {
+      if (!mySubs?.fetchedAt) {
         report(NOT_LOADED);
         return;
       }
@@ -3302,7 +3352,7 @@ ${text}`;
     return listRow(label, compare, restore, exportButton, remove, compareBox);
   }
   async function restoreSnapshot(snapshot, button, report) {
-    if (!mySubs) {
+    if (!mySubs?.fetchedAt) {
       report(NOT_LOADED);
       return;
     }

@@ -1,8 +1,9 @@
-import { abandonBulkSubscribe } from './bulk-subscribe.js';
+import { abandonBulkSubscribe, subscribing } from './bulk-subscribe.js';
 import { updateCardActions } from './card-actions.js';
 import { updateNote } from './card-info.js';
 import { findCards, sortCards } from './cards.js';
 import { resetCollected } from './collect.js';
+import { detailsPageItem } from './compare.js';
 import { itemView, needsDetails } from './item-view.js';
 import { cardItem, collected, setKnownItems, setListedItems } from './listing.js';
 import { log } from './log.js';
@@ -20,7 +21,7 @@ import {
 import { seenIds, watchSeen } from './seen.js';
 import { settings } from './settings.js';
 import { sortComparator } from './sorts.js';
-import { removeSubscription } from './subscription-store.js';
+import { addSubscriptions, noticeSubscriptions, removeSubscription } from './subscription-store.js';
 import { forgetListingApp, selectListingApp, updateKnownVersions } from './versions.js';
 import { allowDetailsRetry, loadMissingDetails } from './view-details.js';
 
@@ -29,13 +30,16 @@ let collectKey = null;
 
 let pageItemSubscribed = false;
 
-// Unsubscribing on an item's own page has to reach the saved list as well, or
-// the item would keep counting as subscribed.
+// What Steam's button on an item's own page says has to reach the saved list as
+// well.
 function followItemPage() {
 	const subscribed = Boolean(document.querySelector(ITEM_SUBSCRIBE_SELECTOR)?.classList.contains('toggled'));
-	const unsubscribed = pageItemSubscribed && !subscribed;
+	if (subscribed === pageItemSubscribed) return;
 	pageItemSubscribed = subscribed;
-	if (unsubscribed) removeSubscription(new URLSearchParams(location.search).get('id'));
+	const item = detailsPageItem();
+	if (!item) return;
+	if (subscribed) addSubscriptions([item]);
+	else removeSubscription(item.id);
 }
 
 export function applyFilter() {
@@ -69,6 +73,8 @@ export function applyFilter() {
 
 	const items = [...known.values()];
 	setKnownItems(items, cardsById);
+	// A bulk run saves its items itself, all at once: the list can be long.
+	if (!subscribing) noticeSubscriptions(items.filter((item) => item.subscribed));
 	updateKnownVersions(items);
 	updateVersionSelects();
 	if (settings.sortOrder !== 'page') {

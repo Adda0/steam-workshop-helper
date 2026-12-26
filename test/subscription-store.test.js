@@ -44,3 +44,40 @@ test('a mod subscribed to after the baseline is followed from the next check on'
 	assert.deepEqual(ids(store.checkForUpdates([one, late])), ['late']);
 	assert.deepEqual(ids(store.checkForUpdates([one, late])), ['late'], 'reported until marked as seen');
 });
+
+test('noticed subscriptions are saved without a loaded list, which stays incomplete', () => {
+	stored.delete('mySubscriptions');
+	store.noticeSubscriptions([{ id: '10', title: '', appid: 440, subscribed: true }]);
+	assert.deepEqual(stored.get('mySubscriptions'), {
+		fetchedAt: null,
+		items: [{ id: '10', title: '10', appid: '440' }],
+	});
+});
+
+test('a mark left on the page does not bring an unsubscribed item back', () => {
+	const item = { id: '11', title: 'Mod', appid: '440' };
+	store.noticeSubscriptions([item]);
+	store.removeSubscription('11');
+	store.noticeSubscriptions([item]);
+	assert.equal(store.isSavedSubscription('11'), false);
+	store.addSubscriptions([item]);
+	assert.equal(store.isSavedSubscription('11'), true, 'subscribing again does');
+});
+
+test('changes keep what another tab saved, and add nothing twice', () => {
+	store.replaceSubscriptions([one]);
+	stored.set('mySubscriptions', { fetchedAt: 1, items: [one, two] });
+	store.addSubscriptions([two, three]);
+	assert.deepEqual(ids(stored.get('mySubscriptions').items), ['1', '2', '3']);
+	stored.set('mySubscriptions', { fetchedAt: 1, items: [one, two] });
+	store.removeSubscription('1');
+	assert.deepEqual(ids(stored.get('mySubscriptions').items), ['2']);
+});
+
+test('loading drops what is gone, but keeps what was subscribed to meanwhile', () => {
+	store.replaceSubscriptions([one, two]);
+	const before = store.savedIds;
+	store.addSubscriptions([three]);
+	store.replaceSubscriptions([two], before);
+	assert.deepEqual(ids(stored.get('mySubscriptions').items), ['2', '3']);
+});

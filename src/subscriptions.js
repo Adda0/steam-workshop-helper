@@ -16,6 +16,7 @@ import {
 	mySubs,
 	removeSubscription,
 	replaceSubscriptions,
+	savedIds,
 	saveSnapshot,
 	snapshots,
 	vanishedSubscriptions,
@@ -47,13 +48,15 @@ function renderSubscriptions(status = '') {
 
 function loadSection(report) {
 	const summary = document.createElement('div');
-	summary.textContent = mySubs
-		? `${mySubs.items.length} subscribed items, loaded ${new Date(mySubs.fetchedAt).toLocaleString()}.`
-		: 'Your subscribed items have not been loaded yet.';
-	const refresh = makeDialogButton('subs-refresh', mySubs ? 'Reload From Steam' : 'Load From Steam', async () => {
+	const loaded = Boolean(mySubs?.fetchedAt);
+	summary.textContent = loaded
+		? `${mySubs.items.length} subscribed items, loaded ${new Date(mySubs.fetchedAt).toLocaleString()} and kept up to date since.`
+		: `Your subscribed items have not been loaded yet; ${mySubs?.items.length ?? 0} are known so far.`;
+	const refresh = makeDialogButton('subs-refresh', loaded ? 'Reload From Steam' : 'Load From Steam', async () => {
 		refresh.disabled = true;
 		try {
-			replaceSubscriptions(await loadMySubscriptions(report));
+			const before = savedIds;
+			replaceSubscriptions(await loadMySubscriptions(report), before);
 			renderSubscriptions();
 		} catch (error) {
 			console.error('[HideSubscribed] loading subscriptions failed:', error);
@@ -110,7 +113,7 @@ function forgetSubscription(item) {
 function checkSection(name, label, failure, report, listFindings) {
 	const box = document.createElement('div');
 	const check = makeDialogButton(name, label, async () => {
-		if (!mySubs) {
+		if (!mySubs?.fetchedAt) {
 			report(NOT_LOADED);
 			return;
 		}
@@ -195,7 +198,7 @@ function snapshotsSection(report) {
 	nameInput.id = 'hide-subscribed-snapshot-name';
 	nameInput.placeholder = 'Snapshot name…';
 	const save = makeDialogButton('subs-save-snapshot', 'Save Snapshot', () => {
-		if (!mySubs) {
+		if (!mySubs?.fetchedAt) {
 			report(NOT_LOADED);
 			return;
 		}
@@ -212,7 +215,7 @@ function snapshotRow(name, snapshot, report) {
 	label.textContent = `${name}: ${snapshot.items.length} items, ${new Date(snapshot.at).toLocaleDateString()} `;
 	const compareBox = document.createElement('div');
 	const compare = makeDialogButton(null, 'Compare', () => {
-		if (!mySubs) {
+		if (!mySubs?.fetchedAt) {
 			report(NOT_LOADED);
 			return;
 		}
@@ -241,7 +244,7 @@ function snapshotRow(name, snapshot, report) {
 }
 
 async function restoreSnapshot(snapshot, button, report) {
-	if (!mySubs) {
+	if (!mySubs?.fetchedAt) {
 		report(NOT_LOADED);
 		return;
 	}

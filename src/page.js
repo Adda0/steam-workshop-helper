@@ -17,6 +17,9 @@ export function listingKey() {
 	return url.href;
 }
 
+// Steam never marks subscribed items on these; only the saved list knows them.
+export const IS_USER_LIST = /\/myworkshopfiles/.test(location.pathname);
+
 export const IS_PAGED_LIST = /^\/workshop\/browse\/|\/myworkshopfiles/.test(location.pathname);
 
 // /filedetails/ serves both collections and single items. A single item

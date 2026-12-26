@@ -139,8 +139,11 @@ including nested collections.
 **Subscriptions (N)** loads your own subscribed items from your Steam workshop pages and caches them with titles.
 Loading requires a Steam login; every button that changes subscriptions acts only when you click it.
 
-- Loaded items count as subscribed everywhere, even where Steam does not mark them. After unsubscribing outside this
-  script, use **Reload From Steam**.
+- Saved items count as subscribed everywhere, even where Steam does not mark them. Steam never does on user workshop lists,
+  so load your subscriptions once for the filter to work there.
+- The saved list keeps itself up to date: it gains what you subscribe to with this script or on an item's own page, and
+  every item a visited page marks as subscribed. **Reload From Steam** is only needed after changes made elsewhere,
+  such as unsubscribing in the Steam client.
 - Each row offers **Unsubscribe**, with a title filter to find candidates; failures offer a retry. Long lists start with
   100 rows, and **Show More** adds the next ones; the filter always searches all of them.
 - **Undo Bulk Subscribe** unsubscribes exactly what the last **Subscribe to Listed** run added, keeping failures for
