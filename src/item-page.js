@@ -1,3 +1,5 @@
+import { ITEM_SUBSCRIBE_SELECTOR } from './page.js';
+
 // Steam links an item's required items as /workshop/filedetails/?id=, so it
 // needs a looser pattern than the card selector.
 const ANY_ITEM_ID_RE = /\/(?:sharedfiles|workshop)\/filedetails\/\?id=(\d+)/;
@@ -12,7 +14,10 @@ export function parseItemPage(html) {
 		const title = link.textContent.trim().replace(/\s+/g, ' ');
 		if (match && title) required.push({ id: match[1], title, subscribed: link.dataset.subscribed === '1' });
 	}
-	return { required, shots: parseScreenshots(html) };
+	const button = page.querySelector(ITEM_SUBSCRIBE_SELECTOR);
+	// Null when the page has no button to tell.
+	const subscribed = button && button.classList.contains('toggled');
+	return { subscribed, required, shots: parseScreenshots(html) };
 }
 
 // Steam lists an item's screenshots in a page script rather than in its

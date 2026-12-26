@@ -29,6 +29,10 @@ export function removeSubscription(id) {
 	if (mySubs) saveSubscriptions({ ...mySubs, items: mySubs.items.filter((item) => item.id !== id) });
 }
 
+export function isSavedSubscription(id) {
+	return Boolean(mySubs?.items.some((item) => item.id === id));
+}
+
 // The items whose details are loaded; the others are gone from the Workshop.
 export function availableSubscriptions() {
 	return mySubs.items.filter((item) => itemSummaries.get(item.id));

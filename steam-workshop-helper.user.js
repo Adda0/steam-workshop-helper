@@ -162,14 +162,16 @@
     const card = cardsById.get(id);
     return subscribedItemIds.has(id) || Boolean(collected.get(id)?.subscribed || card && isSubscribed(card));
   }
-  function markItemSubscribed(item) {
-    subscribedItemIds.add(item.id);
+  function markItemSubscribed(item, subscribed = true) {
+    if (subscribed) subscribedItemIds.add(item.id);
+    else subscribedItemIds.delete(item.id);
     const collectedItem = collected.get(item.id);
-    if (collectedItem) collected.set(item.id, { ...collectedItem, subscribed: true });
+    if (collectedItem) collected.set(item.id, { ...collectedItem, subscribed });
     const card = cardsById.get(item.id);
     if (!card) return;
-    for (const icon2 of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR)) icon2.style.display = "block";
-    card.querySelector(".general_btn.subscribe")?.classList.add("toggled");
+    for (const icon2 of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR))
+      icon2.style.display = subscribed ? "block" : "none";
+    card.querySelector(".general_btn.subscribe")?.classList.toggle("toggled", subscribed);
   }
 
   // src/steam-requests.js
@@ -921,7 +923,9 @@ ${text}`;
       const title = link.textContent.trim().replace(/\s+/g, " ");
       if (match && title) required.push({ id: match[1], title, subscribed: link.dataset.subscribed === "1" });
     }
-    return { required, shots: parseScreenshots(html) };
+    const button = page.querySelector(ITEM_SUBSCRIBE_SELECTOR);
+    const subscribed = button && button.classList.contains("toggled");
+    return { subscribed, required, shots: parseScreenshots(html) };
   }
   function parseScreenshots(html) {
     const block = /rgFullScreenshotURLs\s*=\s*\[([\s\S]*?)\]/.exec(html);
@@ -1397,6 +1401,63 @@ ${text}`;
     return reviewChoice;
   }
 
+  // src/subscription-store.js
+  var SUBS_KEY = "mySubscriptions";
+  var mySubs = GM_getValue(SUBS_KEY, null);
+  var UPDATES_KEY = "subscriptionUpdateTimes";
+  var updateTimes = GM_getValue(UPDATES_KEY, {});
+  var SNAPSHOTS_KEY = "subscriptionSnapshots";
+  var snapshots = GM_getValue(SNAPSHOTS_KEY, {});
+  function saveSubscriptions(subs) {
+    mySubs = subs;
+    GM_setValue(SUBS_KEY, mySubs);
+    hooks.updateReviewButtons();
+  }
+  function replaceSubscriptions(items) {
+    saveSubscriptions({ fetchedAt: Date.now(), items });
+  }
+  function addSubscriptions(items) {
+    saveSubscriptions({ ...mySubs, items: [...mySubs.items, ...items] });
+  }
+  function removeSubscription(id) {
+    if (mySubs) saveSubscriptions({ ...mySubs, items: mySubs.items.filter((item) => item.id !== id) });
+  }
+  function isSavedSubscription(id) {
+    return Boolean(mySubs?.items.some((item) => item.id === id));
+  }
+  function availableSubscriptions() {
+    return mySubs.items.filter((item) => itemSummaries.get(item.id));
+  }
+  function vanishedSubscriptions() {
+    return mySubs.items.filter((item) => !itemSummaries.get(item.id));
+  }
+  function markVersionsSeen(items) {
+    for (const { id } of items) updateTimes[id] = itemSummaries.get(id).time_updated;
+    GM_setValue(UPDATES_KEY, updateTimes);
+  }
+  function checkForUpdates(items) {
+    const fresh = items.filter(({ id }) => updateTimes[id] === void 0);
+    if (fresh.length > 0) markVersionsSeen(fresh);
+    if (fresh.length === items.length) return null;
+    return items.filter(({ id }) => itemSummaries.get(id).time_updated > updateTimes[id]);
+  }
+  function saveSnapshot(name) {
+    snapshots[name] = { at: Date.now(), items: mySubs.items };
+    GM_setValue(SNAPSHOTS_KEY, snapshots);
+  }
+  function deleteSnapshot(name) {
+    delete snapshots[name];
+    GM_setValue(SNAPSHOTS_KEY, snapshots);
+  }
+  function compareWithSnapshot({ items }) {
+    const current = new Set(mySubs.items.map(({ id }) => id));
+    const before = new Set(items.map(({ id }) => id));
+    return {
+      added: mySubs.items.filter(({ id }) => !before.has(id)),
+      missing: items.filter(({ id }) => !current.has(id))
+    };
+  }
+
   // src/preview.js
   var REVIEW_TAB = "steam-workshop-helper-review";
   var PREVIEW_IMAGE_QUERY = "?imw=640&imh=360&ima=fit&impolicy=Letterbox&letterbox=false";
@@ -1453,7 +1514,12 @@ ${text}`;
     try {
       const response = await fetch(ITEM_URL_PREFIX + id, { credentials: "same-origin" });
       if (!response.ok) throw new Error(`Steam answered HTTP ${response.status}`);
-      itemPages.set(id, parseItemPage(await response.text()));
+      const page = parseItemPage(await response.text());
+      itemPages.set(id, page);
+      if (page.subscribed && !isKnownSubscribed(id)) {
+        markItemSubscribed({ id });
+        hooks.applyFilter();
+      }
     } catch (error) {
       console.error(`[HideSubscribed] fetching the page of ${id} failed:`, error);
       itemPages.set(id, null);
@@ -1580,7 +1646,7 @@ ${text}`;
       const upcoming = itemDetails.get(items[position + 1]?.id)?.preview_url;
       if (upcoming) previewPreload.src = upcoming + PREVIEW_IMAGE_QUERY;
     }
-    const subscribed = isKnownSubscribed(item.id);
+    const subscribed = isKnownSubscribed(item.id) || page?.subscribed !== false && isSavedSubscription(item.id);
     const state = previewSubscribes.get(item.id);
     setControlDisabled(subscribeRequired, missing.length === 0 || state === "busy" || !details);
     setTitle(
@@ -2049,60 +2115,6 @@ ${text}`;
   // src/panel-parts.js
   var ui = {};
   var railButtons = {};
-
-  // src/subscription-store.js
-  var SUBS_KEY = "mySubscriptions";
-  var mySubs = GM_getValue(SUBS_KEY, null);
-  var UPDATES_KEY = "subscriptionUpdateTimes";
-  var updateTimes = GM_getValue(UPDATES_KEY, {});
-  var SNAPSHOTS_KEY = "subscriptionSnapshots";
-  var snapshots = GM_getValue(SNAPSHOTS_KEY, {});
-  function saveSubscriptions(subs) {
-    mySubs = subs;
-    GM_setValue(SUBS_KEY, mySubs);
-    hooks.updateReviewButtons();
-  }
-  function replaceSubscriptions(items) {
-    saveSubscriptions({ fetchedAt: Date.now(), items });
-  }
-  function addSubscriptions(items) {
-    saveSubscriptions({ ...mySubs, items: [...mySubs.items, ...items] });
-  }
-  function removeSubscription(id) {
-    if (mySubs) saveSubscriptions({ ...mySubs, items: mySubs.items.filter((item) => item.id !== id) });
-  }
-  function availableSubscriptions() {
-    return mySubs.items.filter((item) => itemSummaries.get(item.id));
-  }
-  function vanishedSubscriptions() {
-    return mySubs.items.filter((item) => !itemSummaries.get(item.id));
-  }
-  function markVersionsSeen(items) {
-    for (const { id } of items) updateTimes[id] = itemSummaries.get(id).time_updated;
-    GM_setValue(UPDATES_KEY, updateTimes);
-  }
-  function checkForUpdates(items) {
-    const fresh = items.filter(({ id }) => updateTimes[id] === void 0);
-    if (fresh.length > 0) markVersionsSeen(fresh);
-    if (fresh.length === items.length) return null;
-    return items.filter(({ id }) => itemSummaries.get(id).time_updated > updateTimes[id]);
-  }
-  function saveSnapshot(name) {
-    snapshots[name] = { at: Date.now(), items: mySubs.items };
-    GM_setValue(SNAPSHOTS_KEY, snapshots);
-  }
-  function deleteSnapshot(name) {
-    delete snapshots[name];
-    GM_setValue(SNAPSHOTS_KEY, snapshots);
-  }
-  function compareWithSnapshot({ items }) {
-    const current = new Set(mySubs.items.map(({ id }) => id));
-    const before = new Set(items.map(({ id }) => id));
-    return {
-      added: mySubs.items.filter(({ id }) => !before.has(id)),
-      missing: items.filter(({ id }) => !current.has(id))
-    };
-  }
 
   // src/view-details.js
   var FIND_VERSIONS = "find";
@@ -3113,7 +3125,7 @@ ${text}`;
         report(`Unsubscribing ${++position}/${items.length}…`);
         try {
           await requestUnsubscribe(item, sessionid);
-          removeSubscription(item.id);
+          forgetSubscription(item);
         } catch (error) {
           console.error(`[HideSubscribed] undoing the subscription to ${item.id} failed:`, error);
           remaining.push(item);
@@ -3126,6 +3138,11 @@ ${text}`;
     });
     section.append(label, undo);
     return section;
+  }
+  function forgetSubscription(item) {
+    removeSubscription(item.id);
+    markItemSubscribed(item, false);
+    hooks.applyFilter();
   }
   function checkSection(name, label, failure, report, listFindings) {
     const box = document.createElement("div");
@@ -3298,7 +3315,7 @@ ${text}`;
       unsubscribe.disabled = true;
       try {
         await requestUnsubscribe(item, steamSessionId());
-        removeSubscription(item.id);
+        forgetSubscription(item);
         row.replaceChildren(doneText);
       } catch (error) {
         console.error(`[HideSubscribed] unsubscribing from ${item.id} failed:`, error);

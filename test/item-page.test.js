@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
+import './userscript-stub.js';
 import { parseItemPage, parseScreenshots } from '../src/item-page.js';
 
 const originalDOMParser = globalThis.DOMParser;
@@ -21,6 +22,20 @@ test('parseScreenshots strips Steam sizing queries and deduplicates URLs', () =>
 	assert.deepEqual(parseScreenshots('<html></html>'), []);
 });
 
+test('parseItemPage tells whether you are subscribed, or that the page does not say', () => {
+	const subscribedOn = (button) => {
+		globalThis.DOMParser = class {
+			parseFromString() {
+				return { querySelectorAll: () => [], querySelector: () => button };
+			}
+		};
+		return parseItemPage('').subscribed;
+	};
+	assert.equal(subscribedOn({ classList: { contains: (name) => name === 'toggled' } }), true);
+	assert.equal(subscribedOn({ classList: { contains: () => false } }), false);
+	assert.equal(subscribedOn(null), null);
+});
+
 test('parseItemPage reads required item IDs, titles and subscription state', () => {
 	const links = [
 		{
@@ -39,6 +54,7 @@ test('parseItemPage reads required item IDs, titles and subscription state', () 
 	globalThis.DOMParser = class {
 		parseFromString() {
 			return {
+				querySelector: () => null,
 				querySelectorAll: () =>
 					links.map((link) => ({
 						textContent: link.textContent,
@@ -51,6 +67,7 @@ test('parseItemPage reads required item IDs, titles and subscription state', () 
 
 	const html = "var rgFullScreenshotURLs = [ {'url':'https://images.example/shot.jpg?imw=5000'} ];";
 	assert.deepEqual(parseItemPage(html), {
+		subscribed: null,
 		required: [
 			{ id: '123', title: 'Required Mod', subscribed: true },
 			{ id: '456', title: 'Other Mod', subscribed: false },

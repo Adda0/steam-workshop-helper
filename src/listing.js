@@ -35,12 +35,14 @@ export function isKnownSubscribed(id) {
 	return subscribedItemIds.has(id) || Boolean(collected.get(id)?.subscribed || (card && isSubscribed(card)));
 }
 
-export function markItemSubscribed(item) {
-	subscribedItemIds.add(item.id);
+export function markItemSubscribed(item, subscribed = true) {
+	if (subscribed) subscribedItemIds.add(item.id);
+	else subscribedItemIds.delete(item.id);
 	const collectedItem = collected.get(item.id);
-	if (collectedItem) collected.set(item.id, { ...collectedItem, subscribed: true });
+	if (collectedItem) collected.set(item.id, { ...collectedItem, subscribed });
 	const card = cardsById.get(item.id);
 	if (!card) return;
-	for (const icon of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR)) icon.style.display = 'block';
-	card.querySelector('.general_btn.subscribe')?.classList.add('toggled');
+	for (const icon of card.querySelectorAll(LEGACY_SUBSCRIBED_SELECTOR))
+		icon.style.display = subscribed ? 'block' : 'none';
+	card.querySelector('.general_btn.subscribe')?.classList.toggle('toggled', subscribed);
 }

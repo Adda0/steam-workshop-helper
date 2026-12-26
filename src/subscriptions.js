@@ -1,7 +1,9 @@
 import { lastBulk, saveLastBulk } from './bulk-subscribe.js';
 import { fetchSummaries, itemSummaries } from './details.js';
 import { makeDialog, makeDialogButton, setText } from './dom.js';
+import { hooks } from './hooks.js';
 import { itemLink, makeItemList } from './item-list.js';
+import { markItemSubscribed } from './listing.js';
 import { fetchChangelog, requestSubscribe, requestUnsubscribe, steamSessionId } from './steam-requests.js';
 import { loadMySubscriptions } from './subscription-loader.js';
 import {
@@ -81,7 +83,7 @@ function undoSection(report) {
 			report(`Unsubscribing ${++position}/${items.length}…`);
 			try {
 				await requestUnsubscribe(item, sessionid);
-				removeSubscription(item.id);
+				forgetSubscription(item);
 			} catch (error) {
 				console.error(`[HideSubscribed] undoing the subscription to ${item.id} failed:`, error);
 				remaining.push(item);
@@ -95,6 +97,12 @@ function undoSection(report) {
 	});
 	section.append(label, undo);
 	return section;
+}
+
+function forgetSubscription(item) {
+	removeSubscription(item.id);
+	markItemSubscribed(item, false);
+	hooks.applyFilter();
 }
 
 // A button that lists its findings, one row per item, in the box below it.
@@ -280,7 +288,7 @@ function subscribedRow(item, label, doneText) {
 		unsubscribe.disabled = true;
 		try {
 			await requestUnsubscribe(item, steamSessionId());
-			removeSubscription(item.id);
+			forgetSubscription(item);
 			row.replaceChildren(doneText);
 		} catch (error) {
 			console.error(`[HideSubscribed] unsubscribing from ${item.id} failed:`, error);
