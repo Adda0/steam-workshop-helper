@@ -42,6 +42,13 @@ export function makeDialog(name, heading, closeLabel) {
 	dialog.className = 'swh-dialog';
 	// Keeps the panel's own tooltip from showing over the dialog.
 	dialog.title = '';
+	// A native dialog retargets backdrop clicks to itself; padding is still inside.
+	dialog.addEventListener('click', (event) => {
+		if (event.target !== dialog) return;
+		const { left, right, top, bottom } = dialog.getBoundingClientRect();
+		if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom)
+			dialog.close();
+	});
 	const title = document.createElement('strong');
 	title.id = `${dialog.id}-title`;
 	title.className = 'swh-dialog-title';

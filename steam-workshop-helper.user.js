@@ -673,6 +673,12 @@ ${text2}`;
     dialog.id = `hide-subscribed-${name}`;
     dialog.className = "swh-dialog";
     dialog.title = "";
+    dialog.addEventListener("click", (event) => {
+      if (event.target !== dialog) return;
+      const { left, right, top, bottom } = dialog.getBoundingClientRect();
+      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom)
+        dialog.close();
+    });
     const title = document.createElement("strong");
     title.id = `${dialog.id}-title`;
     title.className = "swh-dialog-title";
