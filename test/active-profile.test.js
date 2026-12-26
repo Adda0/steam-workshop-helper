@@ -83,7 +83,7 @@ Local Mod [author.local][No url specified]`;
 const find = (id) => dialog.querySelector(`#${id}`);
 let dialog;
 let requests;
-let applies;
+let matchesInLastPass;
 let database;
 
 beforeEach(() => {
@@ -91,9 +91,9 @@ beforeEach(() => {
 	state.setActiveProfile(null);
 	state.matchActivePackages(null);
 	requests = 0;
-	applies = 0;
+	matchesInLastPass = 0;
 	database = { 2009463077: { packageId: 'brrainz.harmony' }, 1234567890: { packageId: 'author.local' } };
-	hooks.applyFilter = () => ++applies;
+	hooks.applyFilter = () => (matchesInLastPass = state.activePackageMatches.size);
 	hooks.updateReviewButtons = () => {};
 	globalThis.GM_xmlhttpRequest = ({ onload }) => {
 		++requests;
@@ -138,7 +138,16 @@ test('imports a manager report, resolves packages on demand, and reports both ki
 		/2 package IDs; 1 explicit Workshop references/,
 	);
 	assert.match(find('hide-subscribed-active-profile-status').textContent, /2 unique package-ID matches/);
-	assert.equal(applies, 1);
+	assert.equal(matchesInLastPass, 2, 'the page shows the matches');
+});
+
+test('later pages show the package matches without loading the database', async () => {
+	find('hide-subscribed-active-profile-text').value = '<li>author.local</li>';
+	await find('hide-subscribed-active-profile-import').click();
+	requests = 0;
+	const nextPage = await import('../src/active-profile.js?next-page');
+	assert.deepEqual([...nextPage.activePackageMatches], ['1234567890']);
+	assert.equal(requests, 0);
 });
 
 test('empty input leaves a previously imported list and storage untouched', async () => {

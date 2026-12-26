@@ -1026,22 +1026,24 @@ ${text2}`;
   var PROFILE_KEY = "activeProfile";
   var activeProfile = GM_getValue(PROFILE_KEY, null);
   var activeWorkshopIds = new Set(activeProfile?.workshopIds ?? []);
-  var activePackageMatches = /* @__PURE__ */ new Set();
+  var activePackageMatches = new Set(activeProfile?.matchedIds ?? []);
   function setActiveProfile(profile) {
     activeProfile = profile;
     activeWorkshopIds = new Set(profile?.workshopIds ?? []);
+    activePackageMatches = new Set(profile?.matchedIds ?? []);
     GM_setValue(PROFILE_KEY, profile);
     hooks.applyFilter();
     hooks.updateReviewButtons();
   }
   function matchActivePackages(database) {
-    const wanted = new Set(activeProfile?.packageIds ?? []);
-    activePackageMatches = /* @__PURE__ */ new Set();
-    if (!database) return activePackageMatches;
+    if (!database || !activeProfile) return activePackageMatches = /* @__PURE__ */ new Set();
+    const wanted = new Set(activeProfile.packageIds);
+    const matchedIds = [];
     for (const [id, mod] of Object.entries(database)) {
       const pkg = String(mod?.packageId ?? mod?.packageid ?? "").toLowerCase();
-      if (pkg && wanted.has(pkg)) activePackageMatches.add(id);
+      if (pkg && wanted.has(pkg)) matchedIds.push(id);
     }
+    setActiveProfile({ ...activeProfile, matchedIds });
     return activePackageMatches;
   }
   var PACKAGE_ID = /^[a-z0-9][a-z0-9._-]*\.[a-z0-9._-]+$/i;

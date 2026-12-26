@@ -7,26 +7,29 @@ const PROFILE_KEY = 'activeProfile';
 // Only used for badges and comparisons; nothing subscribes or sorts mods.
 export let activeProfile = GM_getValue(PROFILE_KEY, null);
 export let activeWorkshopIds = new Set(activeProfile?.workshopIds ?? []);
-export let activePackageMatches = new Set();
+export let activePackageMatches = new Set(activeProfile?.matchedIds ?? []);
 
 export function setActiveProfile(profile) {
 	activeProfile = profile;
 	activeWorkshopIds = new Set(profile?.workshopIds ?? []);
+	activePackageMatches = new Set(profile?.matchedIds ?? []);
 	GM_setValue(PROFILE_KEY, profile);
 	hooks.applyFilter();
 	hooks.updateReviewButtons();
 }
 
 // RimSort's steamDB maps workshop ID -> packageId; the comparison runs in
-// the browser, against the already-loaded database.
+// the browser, against the already-loaded database. The matches are stored with
+// the list, so later pages show them without loading the database.
 export function matchActivePackages(database) {
-	const wanted = new Set(activeProfile?.packageIds ?? []);
-	activePackageMatches = new Set();
-	if (!database) return activePackageMatches;
+	if (!database || !activeProfile) return (activePackageMatches = new Set());
+	const wanted = new Set(activeProfile.packageIds);
+	const matchedIds = [];
 	for (const [id, mod] of Object.entries(database)) {
 		const pkg = String(mod?.packageId ?? mod?.packageid ?? '').toLowerCase();
-		if (pkg && wanted.has(pkg)) activePackageMatches.add(id);
+		if (pkg && wanted.has(pkg)) matchedIds.push(id);
 	}
+	setActiveProfile({ ...activeProfile, matchedIds });
 	return activePackageMatches;
 }
 
