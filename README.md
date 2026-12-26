@@ -214,6 +214,7 @@ Steam refuses on its own, such as a removed one, does not stop them.
 ## Review extras
 
 - **List** (next to Review) starts a review from pasted item IDs or URLs, or from every item of a collection.
+  Items you are subscribed to are left out unless you untick that; load your subscriptions once so that all are known.
 - **Endless** (a toggle in the unfinished-review prompt, or **Keep Going** on the summary) loads the next pages into
   the review instead of stopping at the queue's end.
 - Finishing a review shows a summary: kept and rejected counts, **Copy Kept List**, and **Undo Last Step**, which

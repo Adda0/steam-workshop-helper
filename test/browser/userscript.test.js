@@ -64,6 +64,31 @@ describe('what the page shows', { concurrency: true }, () => {
 		assert.deepEqual(await queued(), ['1000001', '1000002', '1000004']);
 	});
 
+	test('a pasted review skips subscribed items unless told not to', async (t) => {
+		const items = [{ id: '1000004', title: 'Four', appid: '294100' }];
+		const page = await open(t, BROWSE, { seed: { mySubscriptions: { fetchedAt: NOW, items } } });
+		const paste = async (list) => {
+			await page.step(click('paste'));
+			await page.evaluate(`document.querySelector('dialog[open] textarea').value = '${list}'`);
+			await page.step(click('paste-start'));
+		};
+		const queued = () => page.evaluate('window.__gm.reviewQueue?.items.map(({ id }) => id)');
+		await paste('1000004');
+		assert.match(await textOf(page, 'paste-list'), /You are already subscribed to it\./);
+		assert.equal(await queued(), undefined);
+		await paste('1000001 1000002 1000004 1000005');
+		assert.deepEqual(await queued(), ['1000001', '1000005'], 'without the saved and the marked one');
+
+		await page.step(click('preview-close'));
+		await page.step([
+			'keep subscribed',
+			`document.querySelectorAll('#hide-subscribed-paste-list input[type=checkbox]')[1].click()`,
+		]);
+		await paste('1000001 1000004');
+		await page.step(click('review-choice-replace'));
+		assert.deepEqual(await queued(), ['1000001', '1000004']);
+	});
+
 	test('a middle click opens an item, a right click does not', async (t) => {
 		const page = await open(t, BROWSE);
 		const auxclick = (id, button) =>

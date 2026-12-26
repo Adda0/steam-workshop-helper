@@ -52,6 +52,7 @@ const SETTINGS = {
 	cardInfo: { key: 'cardInfo', fallback: false },
 	seenMode: { key: 'seenMode', fallback: 'off', options: Object.keys(SEEN_MODES) },
 	endlessReview: { key: 'reviewEndless', fallback: false },
+	pasteSkipSubscribed: { key: 'pasteSkipSubscribed', fallback: true },
 };
 
 function isValid({ fallback, options, valid = (value) => typeof value === typeof fallback }, value) {

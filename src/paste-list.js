@@ -1,14 +1,20 @@
 import { makeDialog, makeDialogButton, setText } from './dom.js';
+import { isKnownSubscribed } from './listing.js';
 import { startReview } from './review.js';
+import { saveSetting, settings } from './settings.js';
 import { fetchCollectionIds } from './steam-requests.js';
+import { mySubs } from './subscription-store.js';
 
 let pasteDialog = null;
 let pasteText = null;
 let pasteCollection = null;
+let pasteSkip = null;
+let pasteSkipNote = null;
 let pasteStatus = null;
 
 export function openPasteList() {
 	setText(pasteStatus, '');
+	setText(pasteSkipNote, mySubs?.fetchedAt ? '' : ' (only those known so far: load them in Subscriptions first)');
 	pasteDialog.showModal();
 	pasteText.focus();
 }
@@ -43,8 +49,13 @@ async function startPastedReview() {
 		setText(pasteStatus, 'No item IDs found.');
 		return;
 	}
+	const wanted = pasteSkip.checked ? ids.filter((id) => !isKnownSubscribed(id)) : ids;
+	if (wanted.length === 0) {
+		setText(pasteStatus, `You are already subscribed to ${ids.length === 1 ? 'it' : `all ${ids.length} items`}.`);
+		return;
+	}
 	pasteDialog.close();
-	startReview(ids.map((id) => ({ id, title: '' })));
+	startReview(wanted.map((id) => ({ id, title: '' })));
 }
 
 export function createPasteDialog() {
@@ -59,9 +70,16 @@ export function createPasteDialog() {
 	pasteCollection = document.createElement('input');
 	pasteCollection.type = 'checkbox';
 	collectionLabel.append(pasteCollection, ' The input is a collection: review its items');
+	const skipLabel = document.createElement('label');
+	pasteSkip = document.createElement('input');
+	pasteSkip.type = 'checkbox';
+	pasteSkip.checked = settings.pasteSkipSubscribed;
+	pasteSkip.addEventListener('change', () => saveSetting('pasteSkipSubscribed', pasteSkip.checked));
+	pasteSkipNote = document.createElement('span');
+	skipLabel.append(pasteSkip, ' Skip items you are subscribed to', pasteSkipNote);
 	pasteStatus = document.createElement('div');
 	const start = makeDialogButton('paste-start', 'Start Review', startPastedReview);
-	body.append(pasteText, collectionLabel, start, pasteStatus);
+	body.append(pasteText, collectionLabel, skipLabel, start, pasteStatus);
 	pasteDialog.append(body);
 	return pasteDialog;
 }

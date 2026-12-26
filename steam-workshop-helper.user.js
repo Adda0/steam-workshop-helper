@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.27.0
+// @version      2.28.0
 // @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, review one by one, copy or subscribe to listed items across pages; copy Web API details, show them on cards and sort/filter by them, game version included; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -1852,7 +1852,8 @@ ${text2}`;
     versionMode: { key: "versionMode", fallback: "hide", options: Object.keys(VERSION_MODES) },
     cardInfo: { key: "cardInfo", fallback: false },
     seenMode: { key: "seenMode", fallback: "off", options: Object.keys(SEEN_MODES) },
-    endlessReview: { key: "reviewEndless", fallback: false }
+    endlessReview: { key: "reviewEndless", fallback: false },
+    pasteSkipSubscribed: { key: "pasteSkipSubscribed", fallback: true }
   };
   function isValid({ fallback, options, valid = (value2) => typeof value2 === typeof fallback }, value) {
     return options ? options.includes(value) : valid(value);
@@ -4596,9 +4597,12 @@ ${text2}`;
   var pasteDialog = null;
   var pasteText = null;
   var pasteCollection = null;
+  var pasteSkip = null;
+  var pasteSkipNote = null;
   var pasteStatus = null;
   function openPasteList() {
     setText(pasteStatus, "");
+    setText(pasteSkipNote, mySubs?.fetchedAt ? "" : " (only those known so far: load them in Subscriptions first)");
     pasteDialog.showModal();
     pasteText.focus();
   }
@@ -4630,8 +4634,13 @@ ${text2}`;
       setText(pasteStatus, "No item IDs found.");
       return;
     }
+    const wanted = pasteSkip.checked ? ids.filter((id) => !isKnownSubscribed(id)) : ids;
+    if (wanted.length === 0) {
+      setText(pasteStatus, `You are already subscribed to ${ids.length === 1 ? "it" : `all ${ids.length} items`}.`);
+      return;
+    }
     pasteDialog.close();
-    startReview(ids.map((id) => ({ id, title: "" })));
+    startReview(wanted.map((id) => ({ id, title: "" })));
   }
   function createPasteDialog() {
     pasteDialog = makeDialog("paste-list", "Review a List", "Cancel").dialog;
@@ -4645,9 +4654,16 @@ ${text2}`;
     pasteCollection = document.createElement("input");
     pasteCollection.type = "checkbox";
     collectionLabel.append(pasteCollection, " The input is a collection: review its items");
+    const skipLabel = document.createElement("label");
+    pasteSkip = document.createElement("input");
+    pasteSkip.type = "checkbox";
+    pasteSkip.checked = settings.pasteSkipSubscribed;
+    pasteSkip.addEventListener("change", () => saveSetting("pasteSkipSubscribed", pasteSkip.checked));
+    pasteSkipNote = document.createElement("span");
+    skipLabel.append(pasteSkip, " Skip items you are subscribed to", pasteSkipNote);
     pasteStatus = document.createElement("div");
     const start = makeDialogButton("paste-start", "Start Review", startPastedReview);
-    body.append(pasteText, collectionLabel, start, pasteStatus);
+    body.append(pasteText, collectionLabel, skipLabel, start, pasteStatus);
     pasteDialog.append(body);
     return pasteDialog;
   }
