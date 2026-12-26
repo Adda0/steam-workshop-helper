@@ -364,6 +364,33 @@ export const scenarios = [
 		],
 	],
 	[
+		'upkeep',
+		BROWSE,
+		{
+			mySubscriptions: {
+				fetchedAt: NOW,
+				items: ['1000001', '1000002', '1000003'].map((id) => ({ id, title: id, appid: '294100' })),
+			},
+		},
+		[
+			click('subscriptions'),
+			click('subs-find-replacements'),
+			text('subscriptions-list', 'Replace'),
+			click('subs-cleanup'),
+			key('k'),
+			key('s'),
+			key('k'),
+			click('review-summary-close'),
+			click('backup'),
+			set('autoBackupFile', 'month'),
+			set('autoBackupServer', 'day'),
+			set('backup-address', 'https://cloud.example/dav/'),
+			click('backup-upload'),
+			set('backup-address', ''),
+			click('backup-upload'),
+		],
+	],
+	[
 		'versions',
 		BROWSE,
 		{ copyFormat: 'csv', copyTitles: true, versionMode: 'dim' },
