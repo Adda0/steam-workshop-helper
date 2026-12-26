@@ -55,6 +55,9 @@ export function isLoggedOut() {
 }
 
 export function steamSessionId() {
+	// React pages use the session cookie without exposing g_sessionID.
+	const cookie = /(?:^|;\s*)sessionid=([a-z0-9]+)(?:;|$)/.exec(document.cookie);
+	if (cookie) return cookie[1];
 	for (const script of document.scripts) {
 		const match = /\bg_sessionID\s*=\s*"([0-9a-f]+)"/.exec(script.textContent);
 		if (match) return match[1];

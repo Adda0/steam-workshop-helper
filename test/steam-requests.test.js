@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { fetchCollectionIds, requestSubscribe, saysLoggedOut } from '../src/steam-requests.js';
+import { fetchCollectionIds, requestSubscribe, saysLoggedOut, steamSessionId } from '../src/steam-requests.js';
 
 const originalFetch = globalThis.fetch;
 
@@ -70,6 +70,24 @@ test('requestSubscribe sends the session and rejects unless Steam reports succes
 	await assert.rejects(requestSubscribe({ id: '1', appid: '440' }, 'session'), /success 2/);
 	await assert.rejects(requestSubscribe({ id: '1' }, 'session'), /no app ID/);
 	await assert.rejects(requestSubscribe({ id: '1', appid: '440' }, null), /session not found/);
+});
+
+test('workshop browse pages supply the current session through the cookie alone', (t) => {
+	globalThis.document = { cookie: 'other_sessionid=decoy; sessionid=abc123xyz; timezoneName=UTC', scripts: [] };
+	t.after(() => delete globalThis.document);
+
+	assert.equal(steamSessionId(), 'abc123xyz');
+	globalThis.document.cookie = 'sessionid=new456xyz';
+	assert.equal(steamSessionId(), 'new456xyz');
+});
+
+test('legacy Steam pages can supply the session in an inline script', (t) => {
+	globalThis.document = { cookie: 'other_sessionid=decoy', scripts: [{ textContent: 'g_sessionID = "abc123";' }] };
+	t.after(() => delete globalThis.document);
+
+	assert.equal(steamSessionId(), 'abc123');
+	globalThis.document.scripts = [];
+	assert.equal(steamSessionId(), null);
 });
 
 test('a logged-out page is told apart from a logged-in one', () => {

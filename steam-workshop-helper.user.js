@@ -376,6 +376,8 @@ ${text2}`;
     return loggedOut || document.querySelector('header a[href^="/login/"]') !== null;
   }
   function steamSessionId() {
+    const cookie = /(?:^|;\s*)sessionid=([a-z0-9]+)(?:;|$)/.exec(document.cookie);
+    if (cookie) return cookie[1];
     for (const script of document.scripts) {
       const match = /\bg_sessionID\s*=\s*"([0-9a-f]+)"/.exec(script.textContent);
       if (match) return match[1];
