@@ -384,9 +384,15 @@ export const PANEL_CSS = `
 				height: fit-content;
 				max-height: calc(100vh - 32px);
 			}
-			#hide-subscribed-container[data-panel-mode="rail"] :is(#hide-subscribed-item-replacements, #hide-subscribed-item-compatibility) {
-				padding: 6px 2px;
-				font-size: 10px;
+			#hide-subscribed-container:not([data-panel-mode="rail"]) .swh-item-button .swh-icon,
+			#hide-subscribed-container[data-panel-mode="rail"] .swh-item-button > span {
+				display: none;
+			}
+			#hide-subscribed-container[data-panel-mode="rail"] .swh-item-button:not([hidden]) {
+				display: grid;
+				place-items: center;
+				height: 34px;
+				padding: 6px;
 			}
 			#hide-subscribed-preview-compatibility:not([hidden]) {
 				margin: 8px 0;

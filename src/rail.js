@@ -1,20 +1,19 @@
 import { subscribeToListedItems } from './bulk-subscribe.js';
 import { collectedPages, collectPages, forgetCollected } from './collect.js';
 import { openCollection } from './collection-tools.js';
-import { addDetailsItemToCompare, openCompare } from './compare-dialog.js';
+import { openCompare } from './compare-dialog.js';
 import { COPY_FORMATS } from './copy-formats.js';
 import { setControlLabel } from './dom.js';
 import { applyFilter } from './filter-pass.js';
 import { openHideRules } from './hide-rules.js';
 import { icon } from './icons.js';
-import { openNoteEditor, openNotes } from './item-notes.js';
+import { openNotes } from './item-notes.js';
 import { changeCollectCount, copyListedItems, openListedItems } from './list-actions.js';
 import { openNotInterested } from './not-interested-dialog.js';
 import { railButtons, ui } from './panel-parts.js';
-import { openCardPreview } from './preview.js';
 import { updateButton, updateCopyButton, updateRailButtons, updateVersionSelects } from './panel-updates.js';
 import { openPasteList } from './paste-list.js';
-import { rejectPage, resumeReview, startReview } from './review.js';
+import { resumeReview, startReview } from './review.js';
 import { changeSeenMode } from './seen.js';
 import { AGE_FILTERS, FILTER_MODES, saveSetting, SEEN_MODES, settings, VERSION_MODES } from './settings.js';
 import { SORTS } from './sorts.js';
@@ -38,10 +37,6 @@ function makeRailButton(name, iconName, onClick) {
 
 export function isInConfig(node) {
 	return Boolean(configPopover?.contains(node));
-}
-
-function openItemNote() {
-	if (ui.itemNoteButton.item) openNoteEditor(ui.itemNoteButton.item);
 }
 
 export function closeConfig() {
@@ -212,28 +207,25 @@ function openConfig(anchor, kind) {
 export function createRailPanel() {
 	ui.rail = document.createElement('div');
 	ui.rail.id = 'hide-subscribed-rail';
+	// A paired button and its smaller neighbour must follow each other.
 	ui.rail.append(
 		makeRailButton('filter', 'filter', () => ui.button.click()),
 		makeRailButton('filterConfig', 'settings', (event) => openConfig(event.currentTarget, 'filter')),
 		makeRailButton('open', 'open', openListedItems),
 		makeRailButton('review', 'review', startReview),
-		makeRailButton('paste', 'pages', openPasteList),
 		makeRailButton('resume', 'resume', resumeReview),
-		makeRailButton('notInterested', 'reject', openNotInterested),
+		makeRailButton('paste', 'paste', openPasteList),
+		makeRailButton('notInterested', 'rejectedList', openNotInterested),
 		makeRailButton('compare', 'compare', openCompare),
-		makeRailButton('itemCompare', 'compare', addDetailsItemToCompare),
-		makeRailButton('itemPreview', 'eye', () => openCardPreview(ui.itemPreviewButton.item)),
-		makeRailButton('itemReject', 'reject', rejectPage),
-		makeRailButton('itemNote', 'note', openItemNote),
-		makeRailButton('notes', 'note', openNotes),
+		makeRailButton('notes', 'notes', openNotes),
 		makeRailButton('hideRules', 'hide', openHideRules),
-		makeRailButton('collection', 'pages', openCollection),
-		makeRailButton('subscriptions', 'subscribe', openSubscriptions),
-		makeRailButton('subscribe', 'subscribe', subscribeToListedItems),
+		makeRailButton('collection', 'collection', openCollection),
+		makeRailButton('subscriptions', 'subscriptions', openSubscriptions),
+		makeRailButton('subscribe', 'subscribeAll', subscribeToListedItems),
 		makeRailButton('copy', 'copy', copyListedItems),
-		makeRailButton('managerExport', 'copy', () => ui.managerExportButton.click()),
-		makeRailButton('activeProfile', 'pages', () => ui.activeProfileButton.click()),
-		makeRailButton('copyConfig', 'settings', (event) => openConfig(event.currentTarget, 'copy')),
+		makeRailButton('copyConfig', 'format', (event) => openConfig(event.currentTarget, 'copy')),
+		makeRailButton('managerExport', 'mod', () => ui.managerExportButton.click()),
+		makeRailButton('activeProfile', 'import', () => ui.activeProfileButton.click()),
 		makeRailButton('viewConfig', 'sort', (event) => openConfig(event.currentTarget, 'view')),
 		makeRailButton('collectConfig', 'pages', (event) => openConfig(event.currentTarget, 'pages')),
 	);

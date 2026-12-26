@@ -621,8 +621,10 @@ ${text2}`;
     review: '<rect x="3" y="5" width="12" height="14" rx="1"/><path d="M18 7v10M21 9v6"/>',
     eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
     compare: '<rect x="3" y="4" width="7" height="16" rx="1"/><rect x="14" y="4" width="7" height="16" rx="1"/>',
+    compareAdd: '<rect x="3" y="4" width="7" height="16" rx="1"/><path d="M14 12h8M18 8v8"/>',
     grip: '<path d="M9 5v.01M15 5v.01M9 12v.01M15 12v.01M9 19v.01M15 19v.01" stroke-width="3"/>',
     note: '<path d="M4 20l4-1L19 8l-3-3L5 16z"/><path d="m13 6 3 3"/>',
+    notes: '<rect x="6" y="3" width="14" height="18" rx="1"/><path d="M3 7h5M3 12h5M3 17h5M12 8h5M12 12h5"/>',
     hide: '<path d="m3 3 18 18M10.5 10.5a3 3 0 0 0 4 4M6.2 6.2C3.6 8 2 12 2 12s3.5 7 10 7c1.9 0 3.6-.6 5-1.4M12 5c6.5 0 10 7 10 7s-.8 1.7-2.3 3.3"/>',
     resume: '<path d="m7 4 12 8-12 8z"/>',
     previous: '<path d="m15 5-7 7 7 7"/>',
@@ -631,10 +633,20 @@ ${text2}`;
     stop: '<path d="m6 6 12 12M18 6 6 18"/>',
     reject: '<circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/>',
     unreject: '<circle cx="12" cy="12" r="7.5"/><path d="m6.7 6.7 10.6 10.6"/><path d="M22 2 2 22" stroke-width="2.6"/>',
+    rejectedList: '<circle cx="8" cy="8" r="5"/><path d="m4.5 4.5 7 7M16 6h6M16 11h6M3 17h19M3 21h19"/>',
     later: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>',
     subscribe: '<path d="M6 3h12v18l-6-4-6 4z"/><path d="M9 8h6M12 5v6"/>',
     subscribed: '<path d="M6 3h12v18l-6-4-6 4z"/><path d="m9 9 2 2 4-4"/>',
+    subscribeAll: '<path d="M4 7h10v14l-5-3-5 3z"/><path d="M8 3h11v14M9 10v5M6.5 12.5h5"/>',
+    subscriptions: '<path d="M4 3h8v12l-4-3-4 3z"/><path d="M16 5h5M16 10h5M4 20h17"/>',
     copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
+    format: '<path d="M9 4H8a2 2 0 0 0-2 2v4l-2 2 2 2v4a2 2 0 0 0 2 2h1M15 4h1a2 2 0 0 1 2 2v4l2 2-2 2v4a2 2 0 0 1-2 2h-1"/>',
+    mod: '<path d="M4 8h4a2.5 2.5 0 1 1 5 0h4v4a2.5 2.5 0 1 1 0 5v4H4z"/>',
+    import: '<path d="M12 3v11m0 0-4-4m4 4 4-4M4 15v5h16v-5"/>',
+    paste: '<path d="M9 4H6a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-3"/><rect x="9" y="2" width="6" height="4" rx="1"/><path d="M9 11h6M9 15h6"/>',
+    collection: '<path d="M3 6a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',
+    replace: '<path d="M3 8h17m0 0-4-4m4 4-4 4M21 17H4m0 0 4-4m-4 4 4 4"/>',
+    report: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
     sort: '<path d="M8 5v14m0 0-4-4m4 4 4-4M16 19V5m0 0-4 4m4-4 4 4"/>',
     pages: '<rect x="7" y="5" width="13" height="16" rx="1"/><path d="M4 18V3h10M11 10h5M11 14h5"/>',
     rail: '<rect x="3" y="3" width="5" height="18" rx="1"/><path d="M12 6h9M12 12h9M12 18h9"/>',
@@ -683,6 +695,15 @@ ${text2}`;
     control.className = "swh-review-button";
     control.textContent = text2;
     control.addEventListener("click", onClick);
+    return control;
+  }
+  function makeItemButton(name, iconName, text2, onClick) {
+    const control = makeDialogButton(name, "", onClick);
+    control.classList.add("swh-item-button");
+    const label = document.createElement("span");
+    label.textContent = text2;
+    control.append(icon(iconName), label);
+    setControlLabel(control, text2);
     return control;
   }
   function makeDialog(name, heading, closeLabel) {
@@ -1283,7 +1304,7 @@ ${text2}`;
       "Close compatibility reports"
     ).dialog;
     fullDialog.append(reports.body);
-    fullButton = makeDialogButton("item-compatibility", "Mod Reports", () => {
+    fullButton = makeItemButton("item-compatibility", "report", "Mod Reports", () => {
       reports.show(fullItemId);
       fullDialog.showModal();
     });
@@ -1535,7 +1556,7 @@ ${text2}`;
     itemBody = document.createElement("div");
     itemBody.className = "swh-dialog-body swh-replacement";
     itemDialog.append(itemBody);
-    itemButton = makeDialogButton("item-replacements", "Replacements", () => itemDialog.showModal());
+    itemButton = makeItemButton("item-replacements", "replace", "Replacements", () => itemDialog.showModal());
     itemButton.hidden = true;
     return [itemButton, itemDialog];
   }
@@ -2945,7 +2966,7 @@ ${text2}`;
       actions.className = "swh-card-actions";
       actions.append(
         cardAction("note", "note", "Add a private note or tags to this item", () => openNoteEditor(actions.item)),
-        cardAction("compare", "compare", COMPARE_LABEL, () => toggleCompare(actions.item)),
+        cardAction("compare", "compareAdd", COMPARE_LABEL, () => toggleCompare(actions.item)),
         cardAction(
           "preview",
           "eye",
@@ -3144,15 +3165,17 @@ ${text2}`;
     ui.panel.style.padding = settings.panelMode === "rail" ? "6px" : "10px 14px";
     ui.header.style.gap = settings.panelMode === "rail" ? "0" : "8px";
     updateHeader();
-    ui.rail.style.display = settings.panelMode === "rail" && (hasList || ui.itemSubscribeButton.style.display !== "none") ? "grid" : "none";
+    ui.rail.style.display = settings.panelMode === "rail" && hasList ? "grid" : "none";
     ui.collapseButton.replaceChildren(icon(settings.panelMode === "collapsed" ? "expand" : "collapse"));
     setControlLabel(ui.collapseButton, settings.panelMode === "collapsed" ? "Use wide panel" : "Collapse panel");
     ui.layoutButton.replaceChildren(icon(settings.panelMode === "rail" ? "wide" : "rail"));
     setControlLabel(ui.layoutButton, settings.panelMode === "rail" ? "Use wide panel" : "Use icon side panel");
-    ui.itemSubscribeButton.classList.toggle("swh-rail-button", settings.panelMode === "rail");
-    ui.itemPreviewButton.classList.toggle("swh-rail-button", settings.panelMode === "rail");
-    ui.itemCompareButton.classList.toggle("swh-rail-button", settings.panelMode === "rail");
-    for (const control of ui.itemActions.children)
+    for (const control of [
+      ui.itemSubscribeButton,
+      ui.itemPreviewButton,
+      ui.itemCompareButton,
+      ...ui.itemActions.children
+    ])
       control.classList.toggle("swh-rail-button", settings.panelMode === "rail");
     updateItemSubscribeButton();
     updateReviewRow();
@@ -3164,7 +3187,7 @@ ${text2}`;
     ui.ageSelect.value = settings.ageFilter;
     ui.versionModeSelect.value = settings.versionMode;
     ui.cardInfoToggle.checked = settings.cardInfo;
-    ui.rail.style.display = settings.panelMode === "rail" && (hasList || ui.itemSubscribeButton.style.display !== "none") ? "grid" : "none";
+    ui.rail.style.display = settings.panelMode === "rail" && hasList ? "grid" : "none";
     for (const control of Object.values(railButtons)) {
       const shown = hasList && (IS_PAGED_LIST || control !== railButtons.collectConfig);
       control.style.display = shown ? "" : "none";
@@ -3181,15 +3204,6 @@ ${text2}`;
     setControlLabel(railButtons.notInterested, ui.notInterestedButton.textContent);
     setControlDisabled(railButtons.notInterested, notInterested.size === 0);
     setControlLabel(railButtons.compare, ui.compareButton.textContent);
-    railButtons.itemCompare.style.display = IS_DETAILS_PAGE ? "" : "none";
-    railButtons.itemPreview.style.display = ui.itemPreviewButton.style.display;
-    setControlLabel(railButtons.itemPreview, ui.itemPreviewButton.title);
-    setControlDisabled(railButtons.itemPreview, ui.itemPreviewButton.disabled);
-    for (const name of ["itemReject", "itemNote"]) railButtons[name].style.display = ui.itemActions.style.display;
-    setControlLabel(railButtons.itemReject, ui.itemRejectButton.title);
-    setControlLabel(railButtons.itemNote, ui.itemNoteButton.title);
-    setControlDisabled(railButtons.itemReject, ui.itemRejectButton.disabled);
-    setControlLabel(railButtons.itemCompare, "Add this item to the comparison");
     setControlLabel(railButtons.notes, ui.notesButton.textContent);
     setControlLabel(railButtons.hideRules, ui.hideRulesButton.textContent);
     setControlLabel(railButtons.collection, "Collection tools");
@@ -3334,72 +3348,28 @@ ${text2}`;
   }
   function updateItemSubscribeButton() {
     const steamButton = document.querySelector(ITEM_SUBSCRIBE_SELECTOR);
-    const display = steamButton ? "" : "none";
-    if (ui.itemSubscribeButton.style.display !== display) ui.itemSubscribeButton.style.display = display;
+    const item = steamButton && detailsPageItem();
+    for (const [control, shown] of [
+      [ui.itemSubscribeButton, steamButton],
+      [ui.itemCompareButton, item],
+      [ui.itemPreviewButton, item],
+      [ui.itemActions, item]
+    ]) {
+      const display = shown ? "" : "none";
+      if (control.style.display !== display) control.style.display = display;
+    }
     if (!steamButton) {
       updateItemReplacements("");
       updateItemCompatibility("");
       setText(ui.itemActiveStatus, "");
       return false;
     }
-    const item = detailsPageItem();
     const rimworldId = String(item?.appid) === RIMWORLD_APP_ID ? item.id : "";
     updateItemReplacements(rimworldId);
     updateItemCompatibility(rimworldId);
     setText(ui.itemActiveStatus, activeListStatus(rimworldId, steamButton.classList.contains("toggled")));
-    const itemDisplay = steamButton ? "" : "none";
-    ui.itemPreviewButton.style.display = itemDisplay;
-    ui.itemPreviewButton.item = item;
-    setControlDisabled(ui.itemPreviewButton, !item);
-    ui.itemPreviewButton.replaceChildren(
-      settings.panelMode === "rail" ? icon("eye") : document.createTextNode("Preview")
-    );
-    const picked = item !== null && compareSelection.has(item.id);
-    if (ui.itemCompareButton.style.display !== itemDisplay) ui.itemCompareButton.style.display = itemDisplay;
-    setControlDisabled(ui.itemCompareButton, !item || picked);
-    setControlDisabled(railButtons.itemCompare, !item || picked);
-    setControlLabel(
-      ui.itemCompareButton,
-      !item ? "No item to add" : picked ? "This item is already in the comparison" : "Add this item to the comparison"
-    );
-    setControlLabel(
-      railButtons.itemCompare,
-      !item ? "No item to add" : picked ? "Already in the comparison" : "Add this item to the comparison"
-    );
-    ui.itemActions.style.display = item ? "" : "none";
-    ui.itemRejectButton.item = item;
-    ui.itemNoteButton.item = item;
-    if (item) {
-      const rejected = notInterested.has(item.id);
-      const subscribed2 = steamButton.classList.contains("toggled");
-      const state2 = [settings.panelMode, item.id, rejected, subscribed2, itemNotes.has(item.id)].join(":");
-      if (ui.itemActions.dataset.state !== state2) {
-        ui.itemActions.dataset.state = state2;
-        const isRail = settings.panelMode === "rail";
-        for (const control of ui.itemActions.children) {
-          control.classList.toggle("swh-rail-button", isRail);
-          control.classList.toggle("swh-review-button", !isRail);
-        }
-        const rejectText = rejected ? "Undo Not Interested" : "Not Interested";
-        const rejectIcon = rejected ? "unreject" : "reject";
-        ui.itemRejectButton.replaceChildren(isRail ? icon(rejectIcon) : rejectText);
-        railButtons.itemReject.replaceChildren(icon(rejectIcon));
-        for (const control of [ui.itemRejectButton, railButtons.itemReject])
-          control.classList.toggle("swh-undo", rejected);
-        setControlLabel(
-          ui.itemRejectButton,
-          rejected ? rejectText : "Not interested: hide this item from every list"
-        );
-        setControlDisabled(ui.itemRejectButton, subscribed2 && !rejected);
-        const noted = itemNotes.has(item.id);
-        ui.itemNoteButton.replaceChildren(isRail ? icon("note") : noted ? "Edit Note & Tags" : "Note & Tags");
-        setControlLabel(
-          ui.itemNoteButton,
-          noted ? "Edit this item’s private note and tags" : "Add a private note or tags to this item"
-        );
-      }
-    }
     const subscribed = steamButton.classList.contains("toggled");
+    if (item) updateItemButtons(item, subscribed);
     const text2 = subscribed ? "Click to unsubscribe" : "Click to subscribe";
     const state = `${settings.panelMode}:${subscribed}`;
     if (ui.itemSubscribeButton.dataset.state !== state) {
@@ -3411,6 +3381,43 @@ ${text2}`;
       setControlLabel(ui.itemSubscribeButton, text2);
     }
     return true;
+  }
+  function updateItemButtons(item, subscribed) {
+    for (const control of [ui.itemPreviewButton, ui.itemRejectButton, ui.itemNoteButton]) control.item = item;
+    const rejected = notInterested.has(item.id);
+    const noted = itemNotes.has(item.id);
+    const picked = compareSelection.has(item.id);
+    const state = [settings.panelMode, item.id, rejected, subscribed, noted, picked].join(":");
+    if (ui.itemActions.dataset.state === state) return;
+    ui.itemActions.dataset.state = state;
+    const isRail = settings.panelMode === "rail";
+    for (const control of ui.itemActions.children) control.classList.toggle("swh-review-button", !isRail);
+    const draw = (control, iconName, text2, label) => {
+      control.replaceChildren(isRail ? icon(iconName) : text2);
+      setControlLabel(control, label);
+    };
+    draw(
+      ui.itemCompareButton,
+      "compareAdd",
+      picked ? "In Comparison" : "Add to Comparison",
+      picked ? "This item is already in the comparison" : "Add this item to the comparison"
+    );
+    setControlDisabled(ui.itemCompareButton, picked);
+    draw(ui.itemPreviewButton, "eye", "Preview", "Preview this item here, without starting a review");
+    draw(
+      ui.itemRejectButton,
+      rejected ? "unreject" : "reject",
+      rejected ? "Undo Not Interested" : "Not Interested",
+      rejected ? "Undo Not Interested" : "Not interested: hide this item from every list"
+    );
+    ui.itemRejectButton.classList.toggle("swh-undo", rejected);
+    setControlDisabled(ui.itemRejectButton, subscribed && !rejected);
+    draw(
+      ui.itemNoteButton,
+      "note",
+      noted ? "Edit Note & Tags" : "Note & Tags",
+      noted ? "Edit this item’s private note and tags" : "Add a private note or tags to this item"
+    );
   }
   function updateCollectButtons() {
     if (!ui.collectButton) return;
@@ -4726,9 +4733,6 @@ ${text2}`;
   function isInConfig(node) {
     return Boolean(configPopover?.contains(node));
   }
-  function openItemNote() {
-    if (ui.itemNoteButton.item) openNoteEditor(ui.itemNoteButton.item);
-  }
   function closeConfig() {
     configPopover?.remove();
     configPopover = null;
@@ -4889,23 +4893,19 @@ ${text2}`;
       makeRailButton("filterConfig", "settings", (event) => openConfig(event.currentTarget, "filter")),
       makeRailButton("open", "open", openListedItems),
       makeRailButton("review", "review", startReview),
-      makeRailButton("paste", "pages", openPasteList),
       makeRailButton("resume", "resume", resumeReview),
-      makeRailButton("notInterested", "reject", openNotInterested),
+      makeRailButton("paste", "paste", openPasteList),
+      makeRailButton("notInterested", "rejectedList", openNotInterested),
       makeRailButton("compare", "compare", openCompare),
-      makeRailButton("itemCompare", "compare", addDetailsItemToCompare),
-      makeRailButton("itemPreview", "eye", () => openCardPreview(ui.itemPreviewButton.item)),
-      makeRailButton("itemReject", "reject", rejectPage),
-      makeRailButton("itemNote", "note", openItemNote),
-      makeRailButton("notes", "note", openNotes),
+      makeRailButton("notes", "notes", openNotes),
       makeRailButton("hideRules", "hide", openHideRules),
-      makeRailButton("collection", "pages", openCollection),
-      makeRailButton("subscriptions", "subscribe", openSubscriptions),
-      makeRailButton("subscribe", "subscribe", subscribeToListedItems),
+      makeRailButton("collection", "collection", openCollection),
+      makeRailButton("subscriptions", "subscriptions", openSubscriptions),
+      makeRailButton("subscribe", "subscribeAll", subscribeToListedItems),
       makeRailButton("copy", "copy", copyListedItems),
-      makeRailButton("managerExport", "copy", () => ui.managerExportButton.click()),
-      makeRailButton("activeProfile", "pages", () => ui.activeProfileButton.click()),
-      makeRailButton("copyConfig", "settings", (event) => openConfig(event.currentTarget, "copy")),
+      makeRailButton("copyConfig", "format", (event) => openConfig(event.currentTarget, "copy")),
+      makeRailButton("managerExport", "mod", () => ui.managerExportButton.click()),
+      makeRailButton("activeProfile", "import", () => ui.activeProfileButton.click()),
       makeRailButton("viewConfig", "sort", (event) => openConfig(event.currentTarget, "view")),
       makeRailButton("collectConfig", "pages", (event) => openConfig(event.currentTarget, "pages"))
     );
@@ -5324,9 +5324,15 @@ ${text2}`;
 				height: fit-content;
 				max-height: calc(100vh - 32px);
 			}
-			#hide-subscribed-container[data-panel-mode="rail"] :is(#hide-subscribed-item-replacements, #hide-subscribed-item-compatibility) {
-				padding: 6px 2px;
-				font-size: 10px;
+			#hide-subscribed-container:not([data-panel-mode="rail"]) .swh-item-button .swh-icon,
+			#hide-subscribed-container[data-panel-mode="rail"] .swh-item-button > span {
+				display: none;
+			}
+			#hide-subscribed-container[data-panel-mode="rail"] .swh-item-button:not([hidden]) {
+				display: grid;
+				place-items: center;
+				height: 34px;
+				padding: 6px;
 			}
 			#hide-subscribed-preview-compatibility:not([hidden]) {
 				margin: 8px 0;

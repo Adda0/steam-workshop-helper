@@ -35,7 +35,7 @@ export function updateCardActions(card, item) {
 		actions.className = 'swh-card-actions';
 		actions.append(
 			cardAction('note', 'note', 'Add a private note or tags to this item', () => openNoteEditor(actions.item)),
-			cardAction('compare', 'compare', COMPARE_LABEL, () => toggleCompare(actions.item)),
+			cardAction('compare', 'compareAdd', COMPARE_LABEL, () => toggleCompare(actions.item)),
 			cardAction('preview', 'eye', 'Preview this item here, without starting a review', () =>
 				openCardPreview(actions.item),
 			),

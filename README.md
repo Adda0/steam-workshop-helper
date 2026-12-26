@@ -117,9 +117,9 @@ The panel offers these actions:
   to them the same way. Set `N` in the box next to it. Clicking again continues where the last run stopped, and
   clicking while it runs stops it. **✕** forgets the added pages; changing the search, sort or filter starts over.
 - **Subscribe / ✓ Subscribed**, **Not Interested / Undo Not Interested**, **Note & Tags**, and **Add to Comparison**
-  (single item pages) act on the item you are viewing without scrolling through the page. The first three stay visible
-  while the panel is collapsed and are also available in the icon side panel. Notes and tags are the same private ones
-  as on cards.
+  (single item pages) act on the item you are viewing without scrolling through the page. They stay visible while the
+  panel is collapsed, and are icons in the icon side panel, as are **Preview**, **Mod Reports** and **Replacements**.
+  Notes and tags are the same private ones as on cards.
 - **Replacements** (RimWorld item pages and previews) links to known alternatives from
   [Mlie’s Use This Instead database](https://github.com/emipa606/UseThisInstead), with the RimWorld versions the
   database lists for each. The helper fetches the public list without sending it your Steam item IDs or subscriptions.

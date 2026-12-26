@@ -1,5 +1,5 @@
 import { bbLink } from './bbcode.js';
-import { makeDialog, makeDialogButton } from './dom.js';
+import { makeDialog, makeDialogButton, makeItemButton } from './dom.js';
 import {
 	loadMultiplayerReports,
 	loadVersionReports,
@@ -95,7 +95,7 @@ export function createItemCompatibility() {
 		'Close compatibility reports',
 	).dialog;
 	fullDialog.append(reports.body);
-	fullButton = makeDialogButton('item-compatibility', 'Mod Reports', () => {
+	fullButton = makeItemButton('item-compatibility', 'report', 'Mod Reports', () => {
 		reports.show(fullItemId);
 		fullDialog.showModal();
 	});

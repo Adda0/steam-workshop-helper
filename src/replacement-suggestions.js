@@ -1,5 +1,5 @@
 import { bbLink } from './bbcode.js';
-import { makeDialog, makeDialogButton } from './dom.js';
+import { makeDialog, makeItemButton } from './dom.js';
 import { itemLink } from './item-list.js';
 import { loadReplacements, REPLACEMENTS_SOURCE } from './replacements.js';
 
@@ -58,7 +58,7 @@ export function createItemReplacements() {
 	itemBody = document.createElement('div');
 	itemBody.className = 'swh-dialog-body swh-replacement';
 	itemDialog.append(itemBody);
-	itemButton = makeDialogButton('item-replacements', 'Replacements', () => itemDialog.showModal());
+	itemButton = makeItemButton('item-replacements', 'replace', 'Replacements', () => itemDialog.showModal());
 	itemButton.hidden = true;
 	return [itemButton, itemDialog];
 }

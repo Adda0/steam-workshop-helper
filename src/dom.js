@@ -36,6 +36,17 @@ export function makeDialogButton(name, text, onClick) {
 	return control;
 }
 
+// For an item page: its icon in the side panel, its text in the other layouts.
+export function makeItemButton(name, iconName, text, onClick) {
+	const control = makeDialogButton(name, '', onClick);
+	control.classList.add('swh-item-button');
+	const label = document.createElement('span');
+	label.textContent = text;
+	control.append(icon(iconName), label);
+	setControlLabel(control, text);
+	return control;
+}
+
 export function makeDialog(name, heading, closeLabel) {
 	const dialog = document.createElement('dialog');
 	dialog.id = `hide-subscribed-${name}`;
