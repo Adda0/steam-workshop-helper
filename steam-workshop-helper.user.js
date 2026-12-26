@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Helper
 // @namespace    https://github.com/Adda0/steam-workshop-helper
-// @version      2.32.0
+// @version      2.33.0
 // @description  Steam Workshop list helper with wide, collapsed and icon-rail panels: filter, open, review one by one, copy or subscribe to listed items across pages; copy Web API details, show them on cards and sort/filter by them, game version included; subscribe on item pages
 // @author       David Chocholatý
 // @license      GPL-3.0-or-later
@@ -1389,27 +1389,45 @@
     if (status === 507) return "the server is out of space";
     return `the server answered HTTP ${status}`;
   }
-  function uploadFile({ folder, user, password }, name, text2) {
+  function send({ user, password }, method, url, { headers = {}, data } = {}) {
     return new Promise((resolve, reject) => {
       const failed = () => reject(new Error("the server did not answer"));
       GM_xmlhttpRequest({
-        method: "PUT",
-        url: folder + name,
-        data: text2,
-        headers: {
-          "Content-Type": "application/json",
-          ...user ? { Authorization: basicAuth(user, password) } : {}
-        },
+        method,
+        url,
+        data,
+        headers: { ...headers, ...user ? { Authorization: basicAuth(user, password) } : {} },
         // The cookies of a login to Nextcloud would override the password.
         anonymous: true,
         timeout: 6e4,
-        // Not any 2xx: a login page answers 200 and stores nothing.
-        onload: ({ status }) => status === 201 || status === 204 ? resolve() : reject(new Error(failureText(status))),
+        onload: resolve,
         onerror: failed,
         onabort: failed,
         ontimeout: failed
       });
     });
+  }
+  async function uploadFile(server, name, text2) {
+    const headers = { "Content-Type": "application/json" };
+    const { status } = await send(server, "PUT", server.folder + name, { headers, data: text2 });
+    if (status !== 201 && status !== 204) throw new Error(failureText(status));
+  }
+  async function downloadFile(server, name) {
+    const { status, responseText } = await send(server, "GET", server.folder + name);
+    if (status === 404) throw new Error("the file is no longer on the server");
+    if (status !== 200) throw new Error(failureText(status));
+    return responseText;
+  }
+  async function listFiles(server) {
+    const { status, responseText } = await send(server, "PROPFIND", server.folder, { headers: { Depth: "1" } });
+    if (status === 200 || status === 405) throw new Error("this address is not a WebDAV folder");
+    if (status !== 207) throw new Error(failureText(status));
+    const doc = new DOMParser().parseFromString(responseText, "application/xml");
+    const read = (entry2, tag) => entry2.getElementsByTagNameNS("DAV:", tag)[0]?.textContent.trim() ?? "";
+    return [...doc.getElementsByTagNameNS("DAV:", "response")].map((entry2) => ({
+      name: read(entry2, "href").split("/").at(-1),
+      size: Number(read(entry2, "getcontentlength"))
+    }));
   }
 
   // src/auto-backup.js
@@ -1433,10 +1451,19 @@
     const backup = createBackup();
     downloadJson(`steam-workshop-helper-${backup.savedAt.slice(0, 10)}.json`, backup);
   }
+  var uploadName = (savedAt) => `steam-workshop-helper-${savedAt.slice(0, 19).replaceAll(":", "-")}.json`;
+  function uploadTime(name) {
+    const match = /^steam-workshop-helper-(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)\.json$/.exec(name);
+    return match && Date.parse(`${match[1]}T${match[2]}:${match[3]}:${match[4]}Z`);
+  }
+  async function listUploads() {
+    const files = await listFiles(readServer());
+    return files.map((file) => ({ ...file, at: uploadTime(file.name) })).filter(({ at }) => at).sort((a, b) => b.at - a.at);
+  }
   async function uploadBackup() {
     saveBackupState("server", { triedAt: Date.now() });
     const backup = createBackup();
-    const name = `steam-workshop-helper-${backup.savedAt.slice(0, 19).replaceAll(":", "-")}.json`;
+    const name = uploadName(backup.savedAt);
     try {
       await uploadFile(readServer(), name, JSON.stringify(backup, null, 2));
       saveBackupState("server", { savedAt: Date.now(), error: "" });
@@ -1455,10 +1482,49 @@
     if (readServer() && isBackupDue(settings.autoBackupServer, backupState("server"), Date.now())) void uploadBackup();
   }
 
+  // src/item-list.js
+  var ROWS_STEP = 100;
+  function itemLink(id, text2) {
+    const link = bbLink(ITEM_URL_PREFIX + id);
+    link.textContent = text2;
+    return link;
+  }
+  function matchingTitles(items, query) {
+    const wanted = query.trim().toLowerCase();
+    return wanted ? items.filter(({ title }) => title.toLowerCase().includes(wanted)) : items;
+  }
+  function makeItemList(items, makeRow2) {
+    const rows = /* @__PURE__ */ new Map();
+    const box = document.createElement("div");
+    let matches = [];
+    let shown = 0;
+    const more = makeDialogButton(null, "", () => showMore());
+    function rowOf(item) {
+      if (!rows.has(item.id)) rows.set(item.id, makeRow2(item));
+      return rows.get(item.id);
+    }
+    function showMore() {
+      const next = matches.slice(shown, shown + ROWS_STEP);
+      more.before(...next.map(rowOf));
+      shown += next.length;
+      setText(more, `Show More (${matches.length - shown} Left)`);
+      more.style.display = shown < matches.length ? "" : "none";
+    }
+    function show(query) {
+      matches = matchingTitles(items, query);
+      shown = 0;
+      box.replaceChildren(more);
+      showMore();
+    }
+    show("");
+    return { box, show };
+  }
+
   // src/auto-backup-controls.js
   var fileStatus = null;
   var serverStatus = null;
   var serverFields = null;
+  var uploadsBox = null;
   function updateAutoBackup() {
     const { savedAt } = backupState("file");
     setText(fileStatus, savedAt ? `Last saved ${new Date(savedAt).toLocaleString()}.` : "");
@@ -1473,6 +1539,7 @@
     return last && !repeats ? `${last} Choose above how often to repeat it.` : last;
   }
   function fillServerFields() {
+    uploadsBox.replaceChildren();
     const server = readServer();
     const { address, user, password } = serverFields;
     address.value = server?.folder ?? "";
@@ -1480,7 +1547,8 @@
     password.value = "";
     password.placeholder = server?.password ? "Saved; leave empty to keep it" : "App password";
   }
-  async function saveAndUpload(button) {
+  function saveFields() {
+    const before = readServer();
     const { address, user, password } = serverFields;
     const problem = saveServer({
       address: address.value.trim(),
@@ -1489,18 +1557,67 @@
     });
     if (problem) {
       setText(serverStatus, problem);
-      return;
+      return false;
     }
     fillServerFields();
-    saveBackupState("server", { savedAt: 0, error: "" });
-    if (!readServer()) {
-      setText(serverStatus, "No server is saved.");
-      return;
-    }
+    const server = readServer();
+    if (server?.folder !== before?.folder || server?.user !== before?.user)
+      saveBackupState("server", { savedAt: 0, error: "" });
+    if (!server) setText(serverStatus, "No server is saved.");
+    return Boolean(server);
+  }
+  async function saveAndUpload(button) {
+    if (!saveFields()) return;
     button.disabled = true;
     setText(serverStatus, "Uploading…");
     await uploadBackup();
     button.disabled = false;
+  }
+  async function showUploads(button, applyBackup2) {
+    if (!saveFields()) return;
+    button.disabled = true;
+    setText(serverStatus, "Looking for backups…");
+    try {
+      const uploads = await listUploads();
+      setText(
+        serverStatus,
+        uploads.length > 0 ? "Backups on the server, newest first:" : "There are no backups in this folder."
+      );
+      const items = uploads.map((upload) => ({ ...upload, id: upload.name, title: "" }));
+      uploadsBox.replaceChildren(makeItemList(items, (upload) => uploadRow(upload, applyBackup2)).box);
+    } catch (error) {
+      console.error("[HideSubscribed] listing the uploaded backups failed:", error);
+      setText(serverStatus, `Listing the backups failed: ${error.message}.`);
+    } finally {
+      button.disabled = false;
+    }
+  }
+  function uploadRow({ name, at, size }, applyBackup2) {
+    const label = document.createElement("span");
+    label.textContent = `${new Date(at).toLocaleString()}${size > 0 ? ` (${Math.ceil(size / 1e3)} kB)` : ""}`;
+    const restore = makeDialogButton(null, "Restore", async () => {
+      restore.disabled = true;
+      try {
+        const text2 = await downloadFile(readServer(), name);
+        applyBackup2(parseJson(text2));
+      } catch (error) {
+        console.error(`[HideSubscribed] restoring ${name} failed:`, error);
+        setText(serverStatus, `Restoring failed: ${error.message}.`);
+      } finally {
+        restore.disabled = false;
+      }
+    });
+    const row = document.createElement("div");
+    row.className = "swh-list-row";
+    row.append(label, restore);
+    return row;
+  }
+  function parseJson(text2) {
+    try {
+      return JSON.parse(text2);
+    } catch {
+      return null;
+    }
   }
   function makeField(name, type, placeholder, autocomplete) {
     const field = document.createElement("input");
@@ -1525,7 +1642,7 @@
     label.append(text2, select);
     return label;
   }
-  function createAutoBackupControls() {
+  function createAutoBackupControls(applyBackup2) {
     const heading = document.createElement("strong");
     heading.textContent = "Automatic Backup";
     const explanation = document.createElement("div");
@@ -1542,9 +1659,16 @@
     };
     serverFields.address.setAttribute("aria-label", "Address of the WebDAV folder");
     const upload = makeDialogButton("backup-upload", "Save & Upload Now", () => saveAndUpload(upload));
+    const restore = makeDialogButton(
+      "backup-from-server",
+      "Restore From Server",
+      () => showUploads(restore, applyBackup2)
+    );
+    uploadsBox = document.createElement("div");
+    uploadsBox.id = "hide-subscribed-backup-uploads";
     const serverRow = document.createElement("div");
     serverRow.className = "swh-backup-row";
-    serverRow.append(...Object.values(serverFields), upload);
+    serverRow.append(...Object.values(serverFields), upload, restore);
     const serverHint = document.createElement("div");
     serverHint.textContent = "The folder has to exist. Every upload is a new file; old ones are never replaced or deleted. Use an app password, not your main one: the userscript manager stores it unencrypted. To forget the server, save an empty address.";
     const periodRow = document.createElement("div");
@@ -1555,7 +1679,7 @@
     serverStatus.setAttribute("role", "status");
     const section = document.createElement("div");
     section.id = "hide-subscribed-auto-backup";
-    section.append(heading, explanation, fileRow, periodRow, serverRow, serverStatus, serverHint);
+    section.append(heading, explanation, fileRow, periodRow, serverRow, serverStatus, uploadsBox, serverHint);
     return section;
   }
 
@@ -2207,44 +2331,6 @@ ${text2}`;
       if (!shots.includes(url)) shots.push(url);
     }
     return shots;
-  }
-
-  // src/item-list.js
-  var ROWS_STEP = 100;
-  function itemLink(id, text2) {
-    const link = bbLink(ITEM_URL_PREFIX + id);
-    link.textContent = text2;
-    return link;
-  }
-  function matchingTitles(items, query) {
-    const wanted = query.trim().toLowerCase();
-    return wanted ? items.filter(({ title }) => title.toLowerCase().includes(wanted)) : items;
-  }
-  function makeItemList(items, makeRow2) {
-    const rows = /* @__PURE__ */ new Map();
-    const box = document.createElement("div");
-    let matches = [];
-    let shown = 0;
-    const more = makeDialogButton(null, "", () => showMore());
-    function rowOf(item) {
-      if (!rows.has(item.id)) rows.set(item.id, makeRow2(item));
-      return rows.get(item.id);
-    }
-    function showMore() {
-      const next = matches.slice(shown, shown + ROWS_STEP);
-      more.before(...next.map(rowOf));
-      shown += next.length;
-      setText(more, `Show More (${matches.length - shown} Left)`);
-      more.style.display = shown < matches.length ? "" : "none";
-    }
-    function show(query) {
-      matches = matchingTitles(items, query);
-      shown = 0;
-      box.replaceChildren(more);
-      showMore();
-    }
-    show("");
-    return { box, show };
   }
 
   // src/replacements.js
@@ -4223,13 +4309,14 @@ ${text2}`;
   function showStatus(text2, restored = false) {
     setText(backupStatus, text2);
     reloadButton.hidden = !restored;
+    backupStatus.scrollIntoView({ block: "nearest" });
   }
   function saveBackup() {
     downloadBackup();
     showStatus("Backup saved to your downloads.");
   }
-  async function chooseBackup() {
-    const restored = restoreBackup(await pickJsonFile());
+  function applyBackup(data) {
+    const restored = restoreBackup(data);
     if (!restored) {
       showStatus("This is not a Steam Workshop Helper backup; nothing was changed.");
       return;
@@ -4256,13 +4343,13 @@ ${text2}`;
     backupStatus = document.createElement("div");
     backupStatus.id = "hide-subscribed-backup-status";
     backupStatus.setAttribute("role", "status");
-    body.append(explanation, backupStatus, createAutoBackupControls());
+    body.append(explanation, backupStatus, createAutoBackupControls(applyBackup));
     const actions = document.createElement("div");
     actions.className = "swh-dialog-row";
     reloadButton = makeDialogButton("backup-reload", "Reload Page", () => location.reload());
     actions.append(
       makeDialogButton("backup-save", "Save Backup", saveBackup),
-      makeDialogButton("backup-restore", "Restore Backup", chooseBackup),
+      makeDialogButton("backup-restore", "Restore Backup", async () => applyBackup(await pickJsonFile())),
       reloadButton
     );
     backupDialog.append(body, actions);

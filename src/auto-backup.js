@@ -2,7 +2,7 @@ import { createBackup } from './backup.js';
 import { downloadJson } from './dom.js';
 import { hooks } from './hooks.js';
 import { BACKUP_PERIODS, settings } from './settings.js';
-import { readServer, uploadFile } from './webdav.js';
+import { listFiles, readServer, uploadFile } from './webdav.js';
 
 // { file, server }, each { savedAt, triedAt, error }: how the last automatic
 // backup went. Read from storage each time, as another tab may have made one.
@@ -34,12 +34,29 @@ export function downloadBackup() {
 	downloadJson(`steam-workshop-helper-${backup.savedAt.slice(0, 10)}.json`, backup);
 }
 
+const uploadName = (savedAt) => `steam-workshop-helper-${savedAt.slice(0, 19).replaceAll(':', '-')}.json`;
+
+// When the upload of that name was made, or null for any other file.
+export function uploadTime(name) {
+	const match = /^steam-workshop-helper-(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)\.json$/.exec(name);
+	return match && Date.parse(`${match[1]}T${match[2]}:${match[3]}:${match[4]}Z`);
+}
+
+// The backups on the server, newest first.
+export async function listUploads() {
+	const files = await listFiles(readServer());
+	return files
+		.map((file) => ({ ...file, at: uploadTime(file.name) }))
+		.filter(({ at }) => at)
+		.sort((a, b) => b.at - a.at);
+}
+
 // Every upload is a new file, so that a browser that lost its data, or a second
 // one, never replaces a good backup.
 export async function uploadBackup() {
 	saveBackupState('server', { triedAt: Date.now() });
 	const backup = createBackup();
-	const name = `steam-workshop-helper-${backup.savedAt.slice(0, 19).replaceAll(':', '-')}.json`;
+	const name = uploadName(backup.savedAt);
 	try {
 		await uploadFile(readServer(), name, JSON.stringify(backup, null, 2));
 		saveBackupState('server', { savedAt: Date.now(), error: '' });

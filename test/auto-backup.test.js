@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { beforeEach, test } from 'node:test';
 import { stored } from './userscript-stub.js';
-import { isBackupDue, isBackupFailing } from '../src/auto-backup.js';
+import { isBackupDue, isBackupFailing, uploadTime } from '../src/auto-backup.js';
 import { createBackup } from '../src/backup.js';
 import { folderAddress, readServer, saveServer, uploadFile } from '../src/webdav.js';
 
@@ -48,6 +48,16 @@ test('a saved password stays with its server and account', () => {
 	assert.deepEqual(readServer(), kept);
 	saveServer({ address: '', user: '', password: '' });
 	assert.equal(readServer(), null);
+});
+
+test('only files named like an upload are taken for one', () => {
+	assert.equal(uploadTime('steam-workshop-helper-2026-01-02T08-30-05.json'), Date.UTC(2026, 0, 2, 8, 30, 5));
+	for (const name of [
+		'steam-workshop-helper-2026-01-02.json',
+		'x-steam-workshop-helper-2026-01-02T08-30-05.json',
+		'',
+	])
+		assert.equal(uploadTime(name), null, name);
 });
 
 test('a backup never holds the server or its password', () => {

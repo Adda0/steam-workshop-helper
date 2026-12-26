@@ -158,8 +158,8 @@ export async function openPage(browser, url, { bundle = BUNDLE, seed = {}, file 
 			responseHeaders: [
 				{ name: 'content-type', value: reply.type },
 				{ name: 'access-control-allow-origin', value: '*' },
-				{ name: 'access-control-allow-methods', value: 'PUT' },
-				{ name: 'access-control-allow-headers', value: 'authorization, content-type' },
+				{ name: 'access-control-allow-methods', value: 'PUT, PROPFIND, DELETE' },
+				{ name: 'access-control-allow-headers', value: 'authorization, content-type, depth' },
 			],
 			body: Buffer.from(reply.body).toString('base64'),
 		}).catch(() => {}); // The page moved on.

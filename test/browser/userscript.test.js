@@ -354,6 +354,51 @@ describe('what the page shows', { concurrency: true }, () => {
 		assert.match(await serverStatus(), /failed: the server refused the user name or password\. Last uploaded/);
 	});
 
+	test('a new browser restores a backup from the server without uploading first', async (t) => {
+		const name = (day) => `steam-workshop-helper-2026-01-${day}T08-30-00.json`;
+		const files = [name('02'), name('11'), 'steam-workshop-helper-2026-01-12.json', 'holiday.json'];
+		const entry = (file, size) =>
+			`<d:response><d:href>/dav/${file}</d:href><d:propstat><d:prop><d:getcontentlength>${size}</d:getcontentlength></d:prop></d:propstat></d:response>`;
+		const backup = {
+			format: 'steam-workshop-helper-backup',
+			version: 1,
+			notes: { 1000001: { note: 'from the server', tags: [] } },
+		};
+		const requests = [];
+		let answers = 207;
+		const page = await open(t, BROWSE, {
+			answer: (request, url) => {
+				if (url.host !== 'cloud.example') return null;
+				requests.push(`${request.method} ${url.pathname}`);
+				if (request.method !== 'PROPFIND') return json(url.pathname.includes('01-11') ? backup : 'damaged');
+				const body = `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">${entry('', '')}${files.map((file) => entry(file, 12345)).join('')}</d:multistatus>`;
+				return { status: answers, type: 'application/xml', body };
+			},
+		});
+		await page.step(click('backup'));
+		await page.step(set('backup-address', 'https://cloud.example/dav/'));
+		answers = 404;
+		await page.step(click('backup-from-server'));
+		assert.match(await textOf(page, 'backup-server-status'), /the folder does not exist on the server/);
+		answers = 207;
+		await page.step(click('backup-from-server'));
+		const rows = await rowTexts(page, '#hide-subscribed-backup-uploads');
+		assert.equal(rows.length, 2, 'only uploads of the script');
+		assert.match(rows[0], /11.*13 kB/, 'newest first');
+
+		await page.step(text('backup-uploads', 'Restore', 1));
+		assert.match(await textOf(page, 'backup-status'), /not a Steam Workshop Helper backup; nothing was changed/);
+		await page.step(text('backup-uploads', 'Restore', 0));
+		assert.match(await textOf(page, 'backup-status'), /Restored notes: 1\./);
+		assert.match(await page.evaluate(`document.getElementById('grid').textContent`), /from the server/);
+		assert.deepEqual(requests, [
+			'PROPFIND /dav/',
+			'PROPFIND /dav/',
+			`GET /dav/${name('02')}`,
+			`GET /dav/${name('11')}`,
+		]);
+	});
+
 	test('another file restores nothing', async (t) => {
 		const page = await open(t, BROWSE, { file: '{"version":1,"notes":{}}' });
 		await page.step(click('backup'));

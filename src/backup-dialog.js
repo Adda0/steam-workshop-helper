@@ -16,6 +16,8 @@ const EXPLANATION =
 function showStatus(text, restored = false) {
 	setText(backupStatus, text);
 	reloadButton.hidden = !restored;
+	// The button may be far down, below a list of uploads.
+	backupStatus.scrollIntoView({ block: 'nearest' });
 }
 
 function saveBackup() {
@@ -23,8 +25,8 @@ function saveBackup() {
 	showStatus('Backup saved to your downloads.');
 }
 
-async function chooseBackup() {
-	const restored = restoreBackup(await pickJsonFile());
+function applyBackup(data) {
+	const restored = restoreBackup(data);
 	if (!restored) {
 		showStatus('This is not a Steam Workshop Helper backup; nothing was changed.');
 		return;
@@ -53,13 +55,13 @@ export function createBackupDialog() {
 	backupStatus = document.createElement('div');
 	backupStatus.id = 'hide-subscribed-backup-status';
 	backupStatus.setAttribute('role', 'status');
-	body.append(explanation, backupStatus, createAutoBackupControls());
+	body.append(explanation, backupStatus, createAutoBackupControls(applyBackup));
 	const actions = document.createElement('div');
 	actions.className = 'swh-dialog-row';
 	reloadButton = makeDialogButton('backup-reload', 'Reload Page', () => location.reload());
 	actions.append(
 		makeDialogButton('backup-save', 'Save Backup', saveBackup),
-		makeDialogButton('backup-restore', 'Restore Backup', chooseBackup),
+		makeDialogButton('backup-restore', 'Restore Backup', async () => applyBackup(await pickJsonFile())),
 		reloadButton,
 	);
 	backupDialog.append(body, actions);

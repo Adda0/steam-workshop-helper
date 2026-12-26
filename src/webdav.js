@@ -38,26 +38,48 @@ function failureText(status) {
 	return `the server answered HTTP ${status}`;
 }
 
-export function uploadFile({ folder, user, password }, name, text) {
+function send({ user, password }, method, url, { headers = {}, data } = {}) {
 	return new Promise((resolve, reject) => {
 		const failed = () => reject(new Error('the server did not answer'));
 		GM_xmlhttpRequest({
-			method: 'PUT',
-			url: folder + name,
-			data: text,
-			headers: {
-				'Content-Type': 'application/json',
-				...(user ? { Authorization: basicAuth(user, password) } : {}),
-			},
+			method,
+			url,
+			data,
+			headers: { ...headers, ...(user ? { Authorization: basicAuth(user, password) } : {}) },
 			// The cookies of a login to Nextcloud would override the password.
 			anonymous: true,
 			timeout: 60000,
-			// Not any 2xx: a login page answers 200 and stores nothing.
-			onload: ({ status }) =>
-				status === 201 || status === 204 ? resolve() : reject(new Error(failureText(status))),
+			onload: resolve,
 			onerror: failed,
 			onabort: failed,
 			ontimeout: failed,
 		});
 	});
+}
+
+export async function uploadFile(server, name, text) {
+	const headers = { 'Content-Type': 'application/json' };
+	const { status } = await send(server, 'PUT', server.folder + name, { headers, data: text });
+	// Not any 2xx: a login page answers 200 and stores nothing.
+	if (status !== 201 && status !== 204) throw new Error(failureText(status));
+}
+
+export async function downloadFile(server, name) {
+	const { status, responseText } = await send(server, 'GET', server.folder + name);
+	if (status === 404) throw new Error('the file is no longer on the server');
+	if (status !== 200) throw new Error(failureText(status));
+	return responseText;
+}
+
+// The files in the folder, as { name, size }. Names stay URL-encoded.
+export async function listFiles(server) {
+	const { status, responseText } = await send(server, 'PROPFIND', server.folder, { headers: { Depth: '1' } });
+	if (status === 200 || status === 405) throw new Error('this address is not a WebDAV folder');
+	if (status !== 207) throw new Error(failureText(status));
+	const doc = new DOMParser().parseFromString(responseText, 'application/xml');
+	const read = (entry, tag) => entry.getElementsByTagNameNS('DAV:', tag)[0]?.textContent.trim() ?? '';
+	return [...doc.getElementsByTagNameNS('DAV:', 'response')].map((entry) => ({
+		name: read(entry, 'href').split('/').at(-1),
+		size: Number(read(entry, 'getcontentlength')),
+	}));
 }

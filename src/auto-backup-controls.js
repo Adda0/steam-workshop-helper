@@ -1,11 +1,13 @@
-import { backupState, runAutoBackups, saveBackupState, uploadBackup } from './auto-backup.js';
+import { backupState, listUploads, runAutoBackups, saveBackupState, uploadBackup } from './auto-backup.js';
 import { makeDialogButton, setText } from './dom.js';
+import { makeItemList } from './item-list.js';
 import { BACKUP_PERIODS, saveSetting, settings } from './settings.js';
-import { readServer, saveServer } from './webdav.js';
+import { downloadFile, readServer, saveServer } from './webdav.js';
 
 let fileStatus = null;
 let serverStatus = null;
 let serverFields = null;
+let uploadsBox = null;
 
 export function updateAutoBackup() {
 	const { savedAt } = backupState('file');
@@ -24,6 +26,7 @@ function serverText() {
 
 // Empty when the dialog opens again: a saved password is never shown.
 export function fillServerFields() {
+	uploadsBox.replaceChildren();
 	const server = readServer();
 	const { address, user, password } = serverFields;
 	address.value = server?.folder ?? '';
@@ -32,7 +35,9 @@ export function fillServerFields() {
 	password.placeholder = server?.password ? 'Saved; leave empty to keep it' : 'App password';
 }
 
-async function saveAndUpload(button) {
+// Returns whether there is a server to talk to now.
+function saveFields() {
+	const before = readServer();
 	const { address, user, password } = serverFields;
 	const problem = saveServer({
 		address: address.value.trim(),
@@ -41,18 +46,73 @@ async function saveAndUpload(button) {
 	});
 	if (problem) {
 		setText(serverStatus, problem);
-		return;
+		return false;
 	}
 	fillServerFields();
-	saveBackupState('server', { savedAt: 0, error: '' });
-	if (!readServer()) {
-		setText(serverStatus, 'No server is saved.');
-		return;
-	}
+	const server = readServer();
+	// What was uploaded elsewhere does not count here.
+	if (server?.folder !== before?.folder || server?.user !== before?.user)
+		saveBackupState('server', { savedAt: 0, error: '' });
+	if (!server) setText(serverStatus, 'No server is saved.');
+	return Boolean(server);
+}
+
+async function saveAndUpload(button) {
+	if (!saveFields()) return;
 	button.disabled = true;
 	setText(serverStatus, 'Uploading…');
 	await uploadBackup();
 	button.disabled = false;
+}
+
+async function showUploads(button, applyBackup) {
+	if (!saveFields()) return;
+	button.disabled = true;
+	setText(serverStatus, 'Looking for backups…');
+	try {
+		const uploads = await listUploads();
+		setText(
+			serverStatus,
+			uploads.length > 0 ? 'Backups on the server, newest first:' : 'There are no backups in this folder.',
+		);
+		const items = uploads.map((upload) => ({ ...upload, id: upload.name, title: '' }));
+		uploadsBox.replaceChildren(makeItemList(items, (upload) => uploadRow(upload, applyBackup)).box);
+	} catch (error) {
+		console.error('[HideSubscribed] listing the uploaded backups failed:', error);
+		setText(serverStatus, `Listing the backups failed: ${error.message}.`);
+	} finally {
+		button.disabled = false;
+	}
+}
+
+function uploadRow({ name, at, size }, applyBackup) {
+	const label = document.createElement('span');
+	label.textContent = `${new Date(at).toLocaleString()}${size > 0 ? ` (${Math.ceil(size / 1000)} kB)` : ''}`;
+	const restore = makeDialogButton(null, 'Restore', async () => {
+		restore.disabled = true;
+		try {
+			const text = await downloadFile(readServer(), name);
+			applyBackup(parseJson(text));
+		} catch (error) {
+			console.error(`[HideSubscribed] restoring ${name} failed:`, error);
+			setText(serverStatus, `Restoring failed: ${error.message}.`);
+		} finally {
+			restore.disabled = false;
+		}
+	});
+	const row = document.createElement('div');
+	row.className = 'swh-list-row';
+	row.append(label, restore);
+	return row;
+}
+
+// Null for a damaged file, which is then refused like any other wrong one.
+function parseJson(text) {
+	try {
+		return JSON.parse(text);
+	} catch {
+		return null;
+	}
 }
 
 function makeField(name, type, placeholder, autocomplete) {
@@ -80,7 +140,8 @@ function periodSelect(setting, text) {
 	return label;
 }
 
-export function createAutoBackupControls() {
+// `applyBackup` restores the content of a backup file and tells how it went.
+export function createAutoBackupControls(applyBackup) {
 	const heading = document.createElement('strong');
 	heading.textContent = 'Automatic Backup';
 	const explanation = document.createElement('div');
@@ -97,9 +158,14 @@ export function createAutoBackupControls() {
 	};
 	serverFields.address.setAttribute('aria-label', 'Address of the WebDAV folder');
 	const upload = makeDialogButton('backup-upload', 'Save & Upload Now', () => saveAndUpload(upload));
+	const restore = makeDialogButton('backup-from-server', 'Restore From Server', () =>
+		showUploads(restore, applyBackup),
+	);
+	uploadsBox = document.createElement('div');
+	uploadsBox.id = 'hide-subscribed-backup-uploads';
 	const serverRow = document.createElement('div');
 	serverRow.className = 'swh-backup-row';
-	serverRow.append(...Object.values(serverFields), upload);
+	serverRow.append(...Object.values(serverFields), upload, restore);
 	const serverHint = document.createElement('div');
 	serverHint.textContent =
 		'The folder has to exist. Every upload is a new file; old ones are never replaced or deleted. ' +
@@ -113,6 +179,6 @@ export function createAutoBackupControls() {
 	serverStatus.setAttribute('role', 'status');
 	const section = document.createElement('div');
 	section.id = 'hide-subscribed-auto-backup';
-	section.append(heading, explanation, fileRow, periodRow, serverRow, serverStatus, serverHint);
+	section.append(heading, explanation, fileRow, periodRow, serverRow, serverStatus, uploadsBox, serverHint);
 	return section;
 }
